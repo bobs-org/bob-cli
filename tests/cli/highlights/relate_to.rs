@@ -59,9 +59,14 @@ fn files(name: &str) -> Files {
 }
 
 impl Files {
+    fn config(&self, contents: &str) {
+        write_file(&self.temp.path().join("config.yml"), contents);
+    }
+
     fn create_from(&self, source: &Path, args: &[&str]) -> Output {
         create_command(&self.temp, &self.vault, source, &self.pdf, &self.pandoc)
             .env("NO_COLOR", "1")
+            .env("BOB_CONFIG_FILE", self.temp.path().join("config.yml"))
             .args(args)
             .output()
             .expect("run bob ref create")
@@ -93,6 +98,122 @@ impl Files {
     fn status(&self) -> String {
         stdout(&git_in(&self.vault, ["status", "--porcelain"]))
     }
+}
+
+const LABEL_CONFIG: &str = "\
+highlights:
+  report_task_relation: '  closed   after: '
+relations:
+  close_after_labels: [closed after]
+questions:
+  type: QUESTION
+  album: question
+";
+
+#[test]
+fn a_report_gets_the_label_even_when_the_asking_task_is_done() {
+    for (id, link) in
+        [(TASK, LINK), ("sase_bob:shipped", "[[sase_bob#^shipped]]")]
+    {
+        let files = files("labeled");
+        files.config(LABEL_CONFIG);
+        assert_eq!(
+            files.preview(&["-R", id]),
+            json!({"requested": id, "link": link, "label": "closed after", "problem": null})
+        );
+        let dry = files.create(&["-d", "-R", id]);
+        assert_success(&dry);
+        assert!(
+            stdout(&dry).contains(&format!("relate_to: closed after {link}\n"))
+        );
+        let output = files.create(&["-R", id]);
+        assert_success(&output);
+        assert!(warnings(&output).is_empty(), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains(&format!("linked: closed after {link}\n"))
+        );
+        let note = files.read("sase.md");
+        assert!(
+            note.contains("- [ ] #task #ref [[ref/chat/report|"),
+            "{note}"
+        );
+        assert!(
+            note.ends_with(&format!(
+                " ^ref-report\n  - 🪢 **LINKS:** closed after {link}\n"
+            )),
+            "{note}"
+        );
+        assert_eq!(files.read("sase_bob.md"), ASKED);
+    }
+}
+
+#[test]
+fn a_question_gets_a_plain_report_link_even_when_its_type_is_inherited() {
+    let files = files("question");
+    files.config(LABEL_CONFIG);
+    write_file(
+        &files.vault.join("sase_bob.md"),
+        &ASKED.replace("type: ", "task_type: QUESTION\ntype: "),
+    );
+    files.commit();
+    assert_eq!(
+        files.preview(&["-R", TASK]),
+        json!({"requested": TASK, "link": LINK, "problem": null})
+    );
+    let output = files.create(&["-R", TASK]);
+    assert_success(&output);
+    assert!(warnings(&output).is_empty(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(&format!("linked: {LINK}\n")));
+    assert_eq!(linked_tasks(&files.read("sase.md")).len(), 1);
+}
+
+#[test]
+fn the_report_label_is_independent_of_the_close_after_list() {
+    let files = files("report-config");
+    for off in ["null", "''", "'   '"] {
+        files.config(&format!("highlights: {{report_task_relation: {off}}}\n"));
+        let output = files.create(&["-d", "-j", "-R", TASK]);
+        assert_success(&output);
+        assert!(warnings(&output).is_empty(), "{}", stderr(&output));
+        assert_eq!(
+            parsed(&output)["relate_to"],
+            json!({"requested": TASK, "link": LINK, "problem": null})
+        );
+    }
+    files.config("highlights: {report_task_relation: research for}\n");
+    assert_eq!(files.preview(&["-R", TASK])["label"], "research for");
+}
+
+#[test]
+fn an_invalid_or_immediate_label_warns_once_and_keeps_the_link() {
+    let files = files("bad-label");
+    for label in [
+        "'bad | name'",
+        "[bad]",
+        "recurred from",
+        "CANCEL",
+        "finish",
+        "merged into",
+    ] {
+        files.config(&format!(
+            "highlights: {{report_task_relation: {label}}}\n\
+             relations: {{cancel_labels: [cancel], complete_labels: [finish], merge_labels: [merged into]}}\n"
+        ));
+        let output = files.create(&["-d", "-j", "-R", TASK]);
+        assert_success(&output);
+        assert_eq!(
+            parsed(&output)["relate_to"],
+            json!({"requested": TASK, "link": LINK, "problem": null}),
+            "{label}"
+        );
+        let problems = warnings(&output);
+        assert_eq!(problems.len(), 1, "{label}: {problems:?}");
+        assert!(problems[0].contains("highlights.report_task_relation"));
+    }
+    let output = files.create(&["-R", TASK]);
+    assert_success(&output);
+    assert_eq!(warnings(&output).len(), 1, "{}", stderr(&output));
+    assert_eq!(linked_tasks(&files.read("sase.md")).len(), 1);
 }
 
 fn parsed(output: &Output) -> Value {

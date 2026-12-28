@@ -138,6 +138,8 @@ fn json(output: &std::process::Output) -> Value {
 #[test]
 fn accept_completes_the_task_and_retries_as_a_no_op() {
     let vault = review_vault("accept");
+    // Without the setting, even the same words on a LINKS line are inert.
+    write_note(vault.path(), "reports.md", WAITING);
     let output =
         writer(vault.path(), &["accept", "-a", "bob-cli-k3", "-f", "json"]);
     assert_success(&output);
@@ -148,6 +150,8 @@ fn accept_completes_the_task_and_retries_as_a_no_op() {
     assert_eq!(payload["state"], "accepted");
     assert_eq!(payload["task_changed"], true);
     assert_eq!(payload.get("task_left_open"), None);
+    assert_eq!(payload.get("close_after"), None);
+    assert_eq!(read(vault.path(), "reports.md"), WAITING);
     let work = read(vault.path(), "work.md");
     assert!(
         work.contains("- [x] #task Fix images from Google Keep!"),
@@ -167,6 +171,127 @@ fn accept_completes_the_task_and_retries_as_a_no_op() {
     assert_eq!(payload["state"], "accepted");
     assert_eq!(read(vault.path(), "work.md"), work);
     assert_eq!(read(vault.path(), NOTE), note);
+}
+
+const CLOSE_AFTER: &str = "\
+agents: {writer: athena}
+relations: {close_after_labels: [closed after]}
+questions: {type: QUESTION, album: question}
+";
+const WAITING: &str = "- [ ] #task Read report ^read\n  - 🪢 **LINKS:** closed after [[work#^gkeep-images]]\n";
+
+#[test]
+fn accept_reports_only_closed_and_held_tasks_and_shares_the_close_minute() {
+    let vault = review_vault("accept-waiting");
+    let root = vault.path();
+    let untouched = "\
+- [ ] #task Answer it [type:: QUESTION] ^q
+  - 🪢 **LINKS:** closed after [[work#^gkeep-images]]
+- [ ] #task In the plan ^planned
+  - 🪢 **LINKS:** closed after [[work#^gkeep-images]]
+- [ ] #task Waiting for both ^both
+  - 🪢 **LINKS:** closed after [[work#^gkeep-images]] • closed after [[work#^neighbor]]
+";
+    write_note(root, "reports.md", &format!("{WAITING}{untouched}"));
+    write_note(
+        root,
+        "2026/20261214.md",
+        "## Pomodoros\n\n- [ ] CAPTURE ()\n  - [[reports#^planned]]\n",
+    );
+    let args = ["accept", "-a", "bob-cli-k3", "-f", "json"];
+    let output = agents_on(root, "athena", CLOSE_AFTER, &[], &args);
+    assert_success(&output);
+    let payload = json(&output);
+    let notice = &payload["close_after"];
+    assert_eq!(notice["closed"].as_array().unwrap().len(), 1, "{notice}");
+    let row = &notice["closed"][0];
+    assert_eq!(row["path"], "reports.md");
+    assert_eq!(row["block_id"], "read");
+    assert_eq!(row["before"], "- [ ] #task Read report ^read");
+    let after = "- [x] #task Read report [closed_at:: 2026-12-14T19:10] [completion:: 2026-12-14] ^read";
+    assert_eq!(row["after"], after);
+    let reports = read(root, "reports.md");
+    assert!(
+        reports.starts_with(after) && reports.ends_with(untouched),
+        "{reports}"
+    );
+    assert!(read(root, "work.md").contains("[closed_at:: 2026-12-14T19:10]"));
+    assert_eq!(notice["held"].as_array().unwrap().len(), 2, "{notice}");
+    assert_eq!(notice["held"][0]["reason"], "question");
+    assert_eq!(notice["held"][1]["reason"], "planned_today");
+    assert!(notice.get("waiting").is_none());
+    assert!(notice["message"]
+        .as_str()
+        .unwrap()
+        .contains("also closed “Read report”"));
+
+    write_note(root, "reports.md", WAITING);
+    let retry = agents_on(root, "athena", CLOSE_AFTER, &[], &args);
+    assert_success(&retry);
+    assert_eq!(json(&retry).get("close_after"), None);
+    assert_eq!(read(root, "reports.md"), WAITING);
+}
+
+#[test]
+fn accept_follows_an_embedded_close_back_into_the_bound_note() {
+    let vault = review_vault("accept-embedded");
+    let root = vault.path();
+    let work = WORK.replace(
+        "^gkeep-images\n",
+        "^gkeep-images\n  - ![[extra#^embedded]]\n",
+    );
+    write_note(
+        root,
+        "work.md",
+        &format!("{work}  - 🪢 **LINKS:** closed after [[extra#^embedded]]\n"),
+    );
+    write_note(root, "extra.md", "- [ ] #task Extra ^embedded\n");
+    write_note(root, "reports.md", "- [ ] #task No ID\r\n  - 🪢 **LINKS:** closed after [[work#^neighbor]]");
+    let output = agents_on(
+        root,
+        "athena",
+        CLOSE_AFTER,
+        &[],
+        &["accept", "-a", "bob-cli-k3"],
+    );
+    assert_success(&output);
+    let work = read(root, "work.md");
+    assert_eq!(work.matches("[x]").count(), 2, "{work}");
+    assert!(read(root, "extra.md").contains("[x] #task Extra"));
+    assert_eq!(read(root, "reports.md"), "- [x] #task No ID [closed_at:: 2026-12-14T19:10] [completion:: 2026-12-14]\r\n  - 🪢 **LINKS:** closed after [[work#^neighbor]]");
+    assert!(
+        stdout(&output)
+            .contains("also closed “Untouched neighbor” and “No ID”"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn an_interrupted_accept_finishes_the_bound_task_before_any_waiting_file() {
+    let vault = review_vault("accept-interrupted");
+    let root = vault.path();
+    // This path sorts before work.md.
+    write_note(root, "ahead.md", WAITING);
+    let args = ["accept", "-a", "bob-cli-k3", "-f", "json"];
+    let output = agents_on(
+        root,
+        "athena",
+        CLOSE_AFTER,
+        &[("BOB_AGENTS_TEST_FAIL_AFTER_TASK_WRITE", "1")],
+        &args,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    assert_eq!(json(&output)["error"]["code"], "fault_injected");
+    assert!(read(root, "work.md").contains("[x] #task Fix images"));
+    assert_eq!(read(root, "ahead.md"), WAITING);
+    assert_eq!(read(root, NOTE), REVIEW);
+
+    let retry = agents_on(root, "athena", CLOSE_AFTER, &[], &args);
+    assert_success(&retry);
+    assert_eq!(json(&retry)["state"], "accepted");
+    assert_eq!(json(&retry).get("close_after"), None);
+    assert_eq!(read(root, "ahead.md"), WAITING);
 }
 
 const MAIL: &str = "\

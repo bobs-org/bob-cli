@@ -116,6 +116,13 @@ pub(super) fn print_settle(
         if let Some(kind) = report.task_left_open {
             payload["task_left_open"] = json!(kind);
         }
+        if let Some(plan) = &report.close_after {
+            payload["close_after"] = json!({
+                "closed": plan.closed,
+                "held": plan.held,
+                "message": plan.message,
+            });
+        }
         println!("{payload}");
         return 0;
     }
@@ -133,6 +140,9 @@ pub(super) fn print_settle(
         format!("Updated {path} ({})", after.as_str())
     };
     println!("{} {line}", styler.success_prefix(false));
+    if let Some(plan) = &report.close_after {
+        println!("  {}", plan.message);
+    }
     if report.task_left_open.is_some() {
         println!(
             "  The email task is still open. Close it yourself when you are \

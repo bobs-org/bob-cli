@@ -483,8 +483,20 @@ changed since it rendered. An already-accepted note is a no-op
 (`changed: false`), even when `-s` still names the pre-accept state.
 
 Under one vault lock, Bob checks the bound task, completes it if open,
+finishes eligible [waiting tasks](task-relations.md#25-close-after-labels),
 then sets the agent note to `accepted` with a timeline entry and
 `state_since`. If the task is already Done, Bob updates only the note.
+
+When the bound task or an embedded task finishes, Bob checks tasks that
+link to it with a label in `relations.close_after_labels`. A waiting task that
+finishes gets the same close minute. Accept names what also closed and
+why any held task stayed open. A task still waiting on another link stays
+quiet. The next `bob task reconcile` frees dependents as usual.
+
+Bob writes the bound task before any waiting tasks. If an interruption
+leaves a waiting task open, run `bob task close-after note:block-id` on
+the finished task, then accept again to settle the agent note. Retrying
+Accept alone never repeats a close.
 
 Bob checks these restrictions **before** skipping a Done task or leaving a
 [Gmail Task](#accept-email) open.
@@ -1296,7 +1308,7 @@ have no such key otherwise.
 
 | Command | Shape |
 | --- | --- |
-| `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open |
+| `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open. When [waiting tasks](#accept) finish or are held, `close_after` contains `closed[]`, `held[]`, and the human `message`. |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note` |

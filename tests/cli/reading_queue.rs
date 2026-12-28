@@ -263,6 +263,49 @@ fn the_link_to_the_task_that_asked_travels_with_the_reading_task() {
 }
 
 #[test]
+fn the_server_chooses_the_report_label_before_queueing_the_reading_task() {
+    let library = enrolled("report-label");
+    let (mac, server) = (&library.fleet.mac, &library.fleet.athena);
+    let config = server.root.join("config.yml");
+    let existing = fs::read_to_string(&config).unwrap();
+    write_file(
+        &config,
+        &format!(
+            "{existing}highlights: {{report_task_relation: closed after}}\n\
+         relations: {{close_after_labels: [closed after]}}\n\
+         questions: {{type: QUESTION, album: question}}\n"
+        ),
+    );
+    share(
+        &library.fleet,
+        "- [ ] #task Order seed trays ^order\n- [ ] #task Which seeds [type:: QUESTION] ^ask\n",
+    );
+    for (name, id, label) in [
+        ("order-report", "order", "closed after "),
+        ("answer", "ask", ""),
+    ] {
+        let report = library
+            .create(server, &["-N", name, "-R", &format!("garden:{id}")]);
+        let entry = format!("{label}[[garden#^{id}]]");
+        assert!(
+            report.contains(&format!("linked: {entry}\ntask: queued")),
+            "{report}"
+        );
+        let block = format!(" ^ref-{name}\n  - 🪢 **LINKS:** {entry}");
+        let events = queued(server, "athena");
+        let operation = &events.last().unwrap()["operation"];
+        assert_eq!(operation["v"], 1);
+        assert!(
+            operation["block"].as_str().unwrap().ends_with(&block),
+            "{operation}"
+        );
+        assert!(!server.read("sase.md").contains(&block));
+        mac.sync();
+        assert!(mac.read("sase.md").contains(&block));
+    }
+}
+
+#[test]
 fn only_a_server_of_an_enrolled_machine_queues() {
     // Nobody is enrolled, so a server writes directly, as it always has.
     let library = library(Fleet::new("reading-direct"), "direct");

@@ -2955,7 +2955,9 @@ fn execute_v2_reading_action(
                     )
                 });
             extra_children.extend(
-                plan.reading_link.as_deref().map(relate_to::child_line),
+                plan.reading_link
+                    .as_ref()
+                    .map(relate_to::ReadingLink::child_line),
             );
             let inputs = ReadingInsertInputs {
                 bob_dir: &config.bob_dir,

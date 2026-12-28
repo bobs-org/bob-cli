@@ -5,7 +5,7 @@
 //! never again: Bryan may remove it. A task that cannot be linked does not
 //! hold the reference back. It files as usual, and a warning says why.
 
-use std::{fs, path::Path};
+use std::{fmt, fs, path::Path};
 
 use clap::{Arg, ArgMatches};
 
@@ -15,12 +15,18 @@ use super::{
     CommandError, Config, PdfSyncPlan, Result,
 };
 use crate::native::{
-    meetings,
+    config, meetings,
     note_queue::projection::Projection,
     note_tasks, ob,
+    pomodoro_homes::{DiskHomeSource, HomeResolver},
+    questions::is_question_task,
+    relation_labels::relation_label_key,
     task_dependencies::format::cross_note_link,
     task_locator::{self, TaskLocator},
-    task_relations::format::format_links_line,
+    task_relations::{
+        format::format_links_line, is_chain_label,
+        label::normalize_relation_label,
+    },
 };
 
 const TASK_EXISTS: &str = "the reading task already exists";
@@ -31,14 +37,35 @@ const NOT_KEPT: &str =
     "the link is not kept for the later scan; add it with `bob task relate`";
 
 /// The link a new reading task gets, or why it gets none.
-pub(super) type Relation = std::result::Result<String, String>;
+pub(super) type Relation = std::result::Result<ReadingLink, String>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReadingLink {
+    link: String,
+    label: Option<String>,
+}
+
+impl fmt::Display for ReadingLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(label) = &self.label {
+            write!(f, "{label} ")?;
+        }
+        f.write_str(&self.link)
+    }
+}
+
+impl ReadingLink {
+    pub(super) fn child_line(&self) -> String {
+        format_links_line("  ", &[(self.link.clone(), self.label.clone())])
+    }
+}
 
 pub(super) fn arg() -> Arg {
     Arg::new("relate-to")
         .long("relate-to")
         .short('R')
         .value_name("TASK")
-        .help("Link the new reading task to this task, without a label")
+        .help("Link the new reading task to this task using highlights.report_task_relation if set. Questions keep a plain link")
 }
 
 /// A `-R` value.
@@ -111,7 +138,22 @@ impl RelateTo {
         let task =
             task_locator::find_task(&text, path, &self.locator, &settings)
                 .map_err(|error| error.message)?;
-        Ok(cross_note_link(&task.path, &self.locator.block_id, &index))
+        let line = text
+            .lines()
+            .nth(task.task.line_index)
+            .expect("located task");
+        let label = report_label(vault, &task.path, line).unwrap_or_else(|why| {
+            eprintln!(
+                "warning: -R {} uses a plain link: highlights.report_task_relation in {}: {why}",
+                self.requested,
+                config::config_path().display()
+            );
+            None
+        });
+        Ok(ReadingLink {
+            link: cross_note_link(&task.path, &self.locator.block_id, &index),
+            label,
+        })
     }
 
     /// Say on stderr that the reference has no link, and why.
@@ -146,9 +188,39 @@ fn note_text(
         .map_err(|error| format!("cannot read `{name}`: {error}"))
 }
 
-/// The child line of a reading task that is born with `link`.
-pub(super) fn child_line(link: &str) -> String {
-    format_links_line("  ", &[(link.to_string(), None)])
+/// Reporting a problem with the label must never discard a resolved link.
+fn report_label(
+    vault: &Path,
+    path: &Path,
+    line: &str,
+) -> std::result::Result<Option<String>, String> {
+    let file = config::config_path();
+    let highlights = config::load_highlights_config(&file)
+        .map_err(|error| error.to_string())?;
+    let Some(raw) = highlights.report_task_relation()? else {
+        return Ok(None);
+    };
+    let plan =
+        config::load_plan_config(&file).map_err(|error| error.to_string())?;
+    let mut homes = HomeResolver::new(DiskHomeSource::new(vault));
+    if is_question_task(&mut homes, &plan, path, line) {
+        return Ok(None);
+    }
+    let label = normalize_relation_label(raw).map_err(|error| {
+        format!("invalid label {raw:?} ({})", error.as_str())
+    })?;
+    let key = relation_label_key(&label);
+    if is_chain_label(&key) {
+        return Err(format!("{label:?} is reserved for recurring task chains"));
+    }
+    let relations = config::load_relations_config(&file)
+        .map_err(|error| error.to_string())?;
+    if relations.close_effect(&key).is_some() {
+        return Err(format!(
+            "{label:?} would close the reading task immediately"
+        ));
+    }
+    Ok(Some(label))
 }
 
 /// Why a PDF that intake leaves alone gets no link.
@@ -203,11 +275,16 @@ impl<'a> Preview<'a> {
     }
 
     fn json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let resolved = self.relation.as_ref().ok();
+        let mut value = serde_json::json!({
             "requested": self.wanted.requested,
-            "link": self.relation.as_ref().ok(),
+            "link": resolved.map(|entry| &entry.link),
             "problem": self.relation.as_ref().err(),
-        })
+        });
+        if let Some(label) = resolved.and_then(|entry| entry.label.as_ref()) {
+            value["label"] = serde_json::json!(label);
+        }
+        value
     }
 }
 
@@ -247,7 +324,11 @@ mod tests {
     #[test]
     fn writes_a_plain_child_of_the_task() {
         assert_eq!(
-            child_line("[[sase_bob#^link-refs]]"),
+            ReadingLink {
+                link: "[[sase_bob#^link-refs]]".into(),
+                label: None,
+            }
+            .child_line(),
             "  - 🪢 **LINKS:** [[sase_bob#^link-refs]]"
         );
     }

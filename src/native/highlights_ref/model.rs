@@ -773,9 +773,9 @@ pub(super) struct PdfSyncPlan {
     /// The reading task this plan adds is queued for the enrolled machine and
     /// not written. Intake decides that, under its locks.
     pub(super) queues_reading: bool,
-    /// The task, as `[[note#^block-id]]`, that the reading task this plan
-    /// adds is linked to. Intake resolves it, under its locks.
-    pub(super) reading_link: Option<String>,
+    /// The reading task's link and optional label, resolved under the
+    /// intake locks before the direct write or queued insert.
+    pub(super) reading_link: Option<relate_to::ReadingLink>,
 }
 
 /// A v2 scan that overwrote a present frontmatter parent with residence.

@@ -247,6 +247,7 @@ pub(crate) struct HighlightsConfig {
     table_layout: String,
     table_prose_words: u32,
     annotation_task_relation: Option<String>,
+    report_task_relation: Option<serde_yaml::Value>,
     podcast_enrich: PodcastEnrich,
     youtube_enrich: YoutubeEnrich,
     youtube_api_key: Option<String>,
@@ -268,6 +269,7 @@ impl Default for HighlightsConfig {
             table_layout: DEFAULT_TABLE_LAYOUT.to_string(),
             table_prose_words: DEFAULT_TABLE_PROSE_WORDS,
             annotation_task_relation: None,
+            report_task_relation: None,
             podcast_enrich: PodcastEnrich::Auto,
             youtube_enrich: YoutubeEnrich::Auto,
             youtube_api_key: None,
@@ -434,6 +436,18 @@ impl HighlightsConfig {
     /// label is used, never in `parse_highlights_config`.
     pub(crate) fn annotation_task_relation(&self) -> Option<&str> {
         self.annotation_task_relation.as_deref()
+    }
+
+    /// Only a report that would use the label should warn about a bad
+    /// setting. Even a non-string value must let Highlights file the PDF.
+    pub(crate) fn report_task_relation(
+        &self,
+    ) -> Result<Option<&str>, &'static str> {
+        let Some(value) = &self.report_task_relation else {
+            return Ok(None);
+        };
+        let label = value.as_str().ok_or("expected a label string")?.trim();
+        Ok((!label.is_empty()).then_some(label))
     }
 
     /// `highlights.podcasts.enrich` (default `auto`).
@@ -709,6 +723,8 @@ struct RawHighlights {
     url_routing: Option<RawUrlRouting>,
     #[serde(default)]
     annotation_task_relation: Option<String>,
+    #[serde(default)]
+    report_task_relation: Option<serde_yaml::Value>,
     #[serde(default)]
     podcasts: Option<RawPodcasts>,
     #[serde(default)]
@@ -1188,6 +1204,10 @@ pub(crate) fn parse_highlights_config(
         table_layout,
         table_prose_words,
         annotation_task_relation,
+        report_task_relation: config
+            .highlights
+            .as_ref()
+            .and_then(|highlights| highlights.report_task_relation.clone()),
         podcast_enrich,
         youtube_enrich,
         youtube_api_key,

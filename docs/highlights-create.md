@@ -117,9 +117,32 @@ with the link, on a server through the
   - 🪢 **LINKS:** [[sase_bob#^link-refs]]
 ```
 
-It is a [link without a label](task-relations.md). bob writes it once and does not add it again
-if you remove it. The asking task may be closed or archived. Its **LINKED FROM** line follows
-with the next reconcile. Create prints `linked: [[sase_bob#^link-refs]]` below `ingested:`.
+By default this is a plain [task relation](task-relations.md). Bob writes it once and
+leaves it out if you remove it. The asking task may be closed or archived. Its
+**LINKED FROM** line follows with the next reconcile.
+
+To finish a report's reading task when you finish the work that asked for it, set
+both keys in Bob's config.
+
+```yaml
+relations:
+  close_after_labels: [closed after]
+highlights:
+  report_task_relation: closed after
+```
+
+`highlights.report_task_relation` chooses the label. Create prints
+`linked: closed after [[sase_bob#^link-refs]]` below `ingested:` and writes that same
+entry on the **LINKS** line. The server includes the label in the queued task.
+`relations.close_after_labels` gives it the
+[close-after effect](task-relations.md#25-close-after-labels). Finishing the reading
+task this way marks the reference read. If the asking task is already Done, or
+finishes while the report is still queued, the reading task arrives open and stays open.
+
+A [question](questions.md) always gets a plain link so you can read the report
+after filing the answer. Leaving the setting unset or blank keeps every link
+plain. If the label is invalid or would immediately cancel, complete, or merge
+the reading task, Bob warns once and files the report with a plain link.
 
 `-R` never holds a reference back. If there is no link, create files the reference as usual,
 exits 0, and says why on stderr, as in `warning: -R sase_bob:link-refs adds no link: <reason>`.
@@ -681,7 +704,8 @@ output as a credit does.
 The short object contains `ok`, `dry_run`, and `writes: "none"`. A credit adds `agent` and
 `agent_url` (null without a URL). With [`-R`](#relate-to), every JSON plan has `relate_to` with
 `requested`, `link`, and `problem`: `link` is the task as `[[note#^block-id]]`, or null when
-`problem` says why there is none. The human preview prints `relate_to:` and the link.
+`problem` says why there is none. A labeled entry also has a separate `label` string.
+The human preview prints `relate_to:` followed by the label, when present, and the link.
 
 For a vault note eligible for
 [automatic versioning](snapshots.md#keeping-from-bob-ref-create), a

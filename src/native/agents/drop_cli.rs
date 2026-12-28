@@ -124,6 +124,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         located,
         task_changed: false,
         task_left_open: None,
+        close_after: None,
     };
     print_drop(format, &report)
 }
