@@ -236,13 +236,19 @@ impl DependencyContext {
             // marker-positive text is batch-scoped and only needed when
             // relations are configured; ordinary dependency-only batches
             // keep the old prefiltered-memory fast path.
-            let relations_enabled = !self.close_policy().successor.is_empty()
-                && self.link_unblocked();
+            // Even the first close may start a chain through another
+            // note or a replacement. Keep LINKS candidates in this same
+            // byte pass and filter by label in the staged view.
+            let after = !self.relations().close_after_labels.is_empty();
+            let relations_enabled = after
+                || (!self.relations().successor_labels.is_empty()
+                    && self.link_unblocked());
             let tokens = self
                 .relation_event_tokens
                 .get()
+                .filter(|_| !after)
                 .map(Vec::as_slice)
-                .unwrap_or(&[]);
+                .unwrap_or_default();
             SharedNoteBytes::build(
                 &self.bob_dir,
                 self.catalog(),
@@ -336,6 +342,14 @@ impl DependencyContext {
         self.close_policy.get_or_init(load_close_policy)
     }
 
+    pub(super) fn close_policy_warning(&self) -> Option<String> {
+        self.close_policy().warning.clone()
+    }
+
+    pub(super) fn relations(&self) -> &config::RelationsConfig {
+        &self.close_policy().relations
+    }
+
     /// Cancel-label policy (`docs/task-relations.md` §17 CL2), read once
     /// per batch as part of the shared close policy: `relations.cancel_labels`,
     /// defaulting to `[]`. Entries that fail validation are skipped with a
@@ -343,7 +357,7 @@ impl DependencyContext {
     /// per batch through [`Self::cancel_labels_warning`].
     pub(super) fn cancel_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        &self.close_policy().cancel
+        &self.relations().cancel_labels
     }
 
     /// Complete-label policy (`docs/task-relations.md` §18 CP2), read once
@@ -352,7 +366,7 @@ impl DependencyContext {
         &self,
     ) -> &[config::relations::CompleteLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        &self.close_policy().complete
+        &self.relations().complete_labels
     }
 
     /// Effective successor labels (`docs/task-relations.md` §20 SU2) from
@@ -360,14 +374,14 @@ impl DependencyContext {
     /// invalid entries have already been removed by the relations parser.
     pub(super) fn successor_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        &self.close_policy().successor
+        &self.relations().successor_labels
     }
 
     /// Effective merge labels (`docs/task-relations.md` §21) from the
     /// shared config parse. Overlapping or invalid entries are removed.
     pub(super) fn merge_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        &self.close_policy().merge
+        &self.relations().merge_labels
     }
 
     /// Whether `relations` in the config gives this label key an effect.
@@ -376,7 +390,7 @@ impl DependencyContext {
             .iter()
             .chain(self.complete_labels())
             .chain(self.successor_labels())
-            .chain(&self.close_policy().close_after)
+            .chain(&self.relations().close_after_labels)
             .chain(self.merge_labels())
             .any(|label| label.key == key)
             || self.agent_waits().holds_label(key)
@@ -470,7 +484,10 @@ impl DependencyContext {
         labels: Vec<config::relations::CancelLabel>,
     ) {
         let _ = self.close_policy.set(ClosePolicy {
-            successor: labels,
+            relations: config::RelationsConfig {
+                successor_labels: labels,
+                ..Default::default()
+            },
             ..ClosePolicy::default()
         });
     }
@@ -478,11 +495,14 @@ impl DependencyContext {
     #[cfg(test)]
     pub(super) fn set_close_policy_warning_for_test(&self) {
         let _ = self.close_policy.set(ClosePolicy {
-            successor: vec![config::relations::CancelLabel {
-                key: "starts-after".to_string(),
-                name: "starts after".to_string(),
-                dependents: config::relations::DependentsPolicy::Free,
-            }],
+            relations: config::RelationsConfig {
+                successor_labels: vec![config::relations::CancelLabel {
+                    key: "starts-after".to_string(),
+                    name: "starts after".to_string(),
+                    dependents: config::relations::DependentsPolicy::Free,
+                }],
+                ..Default::default()
+            },
             warning: Some("invalid relations config".to_string()),
             ..ClosePolicy::default()
         });

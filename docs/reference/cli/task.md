@@ -17,6 +17,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
+  close-after    Finish tasks waiting on completed tasks
   demote         Turn a task back into a requirement or a note
   merge          Fold tasks into a task, drawer, record, notebook, or section
   move           Move open tasks between notes and repair vault links
@@ -33,6 +34,7 @@ Options:
 
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task close-after -d db:ship  Preview what finishing Ship would close
   bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links
@@ -75,6 +77,48 @@ options:
   -h, --help       show this help message and exit
   -t, --threshold N
                    optional minimum selected-root batch per source note
+```
+
+## bob task close-after
+
+Finish tasks waiting on completed tasks
+
+```text title="bob task close-after --help"
+Finish tasks whose close-after links are now satisfied. Supply the tasks you finished. Bob follows replacements, reports what stays open and leaves the supplied tasks unchanged. Preview an open task with --dry-run to see what finishing it would close.
+
+Usage: bob task close-after [OPTIONS] <TASK>...
+
+Arguments:
+  <TASK>...
+          Finished task locators, or open tasks with --dry-run
+
+Options:
+  -d, --dry-run
+          Plan and print only; never lock, sync, create, or write
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -o, --offline
+          Skip both sync cycles; commit locally without pushing
+
+  -r, --retry-timeout <SECONDS>
+          Lock wait and re-plan budget after concurrent edits; 0 fails fast
+
+          [default: 60]
+
+Examples:
+  bob task close-after work:ship             Repair a missed close
+  bob task close-after -d -f json work:ship  Preview the waiting tasks
+  bob task close-after -o work:a work:b      Commit locally for two finishes
+
+Use note:block-id or [[note#^block-id]]. Set relations.close_after_labels to enable this rule.
 ```
 
 ## bob task demote

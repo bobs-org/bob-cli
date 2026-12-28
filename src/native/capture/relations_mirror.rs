@@ -49,11 +49,7 @@ impl MirrorSkipReason {
 /// What the labels in `relations` do, as one capture reads them.
 #[derive(Debug, Default)]
 pub(super) struct ClosePolicy {
-    pub(super) cancel: Vec<config::relations::CancelLabel>,
-    pub(super) complete: Vec<config::relations::CompleteLabel>,
-    pub(super) successor: Vec<config::relations::CancelLabel>,
-    pub(super) close_after: Vec<config::relations::CancelLabel>,
-    pub(super) merge: Vec<config::relations::CancelLabel>,
+    pub(super) relations: config::RelationsConfig,
     pub(super) agent_waits: WaitRule,
     pub(super) close_after_replacements: Option<Replacements>,
     pub(super) warning: Option<String>,
@@ -95,11 +91,7 @@ pub(super) fn load_close_policy() -> ClosePolicy {
             ClosePolicy {
                 agent_waits: WaitRule::from_config(&loaded).unwrap_or_default(),
                 close_after_replacements,
-                cancel: loaded.cancel_labels,
-                complete: loaded.complete_labels,
-                successor: loaded.successor_labels,
-                close_after: loaded.close_after_labels,
-                merge: loaded.merge_labels,
+                relations: loaded,
                 warning,
             }
         }

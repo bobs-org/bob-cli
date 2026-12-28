@@ -1,4 +1,4 @@
-//! Transactional CLI for capture-equivalent task relation gestures.
+//! Transactional CLI shared by task relate and task close-after.
 
 use std::{
     ffi::OsString,
@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::native::{
     capture::{
-        prepare_relation_gesture, PreparedRelationGesture,
+        prepare_close_after, prepare_relation_gesture, PreparedRelationGesture,
         RelationGestureError, RelationGestureRequest,
     },
     collect_done::link_repair_markdown_files,
@@ -21,10 +21,12 @@ use crate::native::{
     task_command_shell::{self, TaskCommandShell},
     task_status_hooks_write::{
         apply_plan, ApplyOutcome, ApplySession, PlannedWrite, ReasonCode,
+        WritePlan,
     },
 };
 
 const COMMAND_NAME: &str = "bob task relate";
+const CLOSE_AFTER: &str = "bob task close-after";
 const TOOL_NAME: &str = "task-relate";
 const DEFAULT_RETRY_TIMEOUT_SECS: u64 = 60;
 
@@ -34,15 +36,32 @@ enum Format {
     Json,
 }
 
+enum Action {
+    Relate {
+        target: String,
+        label: Option<String>,
+    },
+    CloseAfter,
+}
+
+struct Prepared {
+    fields: Value,
+    warnings: Vec<Value>,
+    human: String,
+    subject: String,
+    cancels_project: bool,
+    changed_paths: Vec<PathBuf>,
+    write_plan: WritePlan,
+}
+
 struct Report {
     vault: PathBuf,
     format: Format,
     dry_run: bool,
     offline: bool,
     sources: Vec<String>,
-    target: String,
-    label: Option<String>,
-    prepared: Option<PreparedRelationGesture>,
+    action: Action,
+    prepared: Option<Prepared>,
     applied: Vec<String>,
     deferred: Vec<String>,
     recovery: Option<String>,
@@ -63,27 +82,121 @@ struct ReportError {
 }
 
 pub(crate) fn build_cli() -> ClapCommand {
-    ClapCommand::new(COMMAND_NAME)
+    command(true)
+}
+
+pub(crate) fn close_after_cli() -> ClapCommand {
+    command(false)
+}
+
+fn command(relate: bool) -> ClapCommand {
+    let command = if relate {
+        ClapCommand::new(COMMAND_NAME)
         .about("Relate source tasks to a target task")
         .long_about("Add or relabel task relations with the same planner and configured effects as bob capture. A live run uses the task maintenance lock, guarded writes, one scoped commit, and vault sync; --dry-run prints the same relation plan without changing the vault.")
         .after_help("Examples:\n  bob task relate -t db:upgrade inbox:bench\n                                 Link Bench task to Upgrade Postgres\n  bob task relate -l \"starts after\" -t work:launch work:research\n                                 Add a configured successor relation\n  bob task relate -d -f json -t db:upgrade inbox:bench\n                                 Preview the relation as JSON\n\nA task locator is note:block-id or [[note#^block-id]].")
+    } else {
+        ClapCommand::new(CLOSE_AFTER)
+            .about("Finish tasks waiting on completed tasks")
+            .long_about("Finish tasks whose close-after links are now satisfied. Supply the tasks you finished. Bob follows replacements, reports what stays open and leaves the supplied tasks unchanged. Preview an open task with --dry-run to see what finishing it would close.")
+            .after_help("Examples:\n  bob task close-after work:ship             Repair a missed close\n  bob task close-after -d -f json work:ship  Preview the waiting tasks\n  bob task close-after -o work:a work:b      Commit locally for two finishes\n\nUse note:block-id or [[note#^block-id]]. Set relations.close_after_labels to enable this rule.")
+    };
+    let mut command = command
         .disable_help_flag(true)
-        .arg(Arg::new("dry-run").long("dry-run").short('d').action(ArgAction::SetTrue).help("Plan and print only; never lock, sync, create, or write"))
-        .arg(Arg::new("format").long("format").short('f').value_name("FORMAT").value_parser(["human", "json"]).default_value("human").help("Output format: human or json"))
-        .arg(Arg::new("help").long("help").short('h').action(ArgAction::Help).help("Show help"))
-        .arg(Arg::new("label").long("label").short('l').value_name("LABEL").help("Relation label; omit for a plain link"))
-        .arg(Arg::new("offline").long("offline").short('o').action(ArgAction::SetTrue).help("Skip both sync cycles; commit locally without pushing"))
-        .arg(Arg::new("pull-in").long("pull-in").short('p').value_name("PICKS").help("all, none, or a comma list of offer numbers and keys"))
-        .arg(Arg::new("retry-timeout").long("retry-timeout").short('r').value_name("SECONDS").value_parser(clap::value_parser!(u64)).default_value("60").help("Lock wait and re-plan budget after concurrent edits; 0 fails fast"))
-        .arg(Arg::new("to").long("to").short('t').value_name("TASK").required(true).help("Target task locator"))
-        .arg(Arg::new("sources").value_name("SOURCE").required(true).num_args(1..).help("Source task locators in authored order"))
+        .arg(
+            Arg::new("dry-run")
+                .long("dry-run")
+                .short('d')
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Plan and print only; never lock, sync, create, or write",
+                ),
+        )
+        .arg(
+            Arg::new("format")
+                .long("format")
+                .short('f')
+                .value_name("FORMAT")
+                .value_parser(["human", "json"])
+                .default_value("human")
+                .help("Output format: human or json"),
+        )
+        .arg(
+            Arg::new("help")
+                .long("help")
+                .short('h')
+                .action(ArgAction::Help)
+                .help("Show help"),
+        );
+    if relate {
+        command = command.arg(
+            Arg::new("label")
+                .long("label")
+                .short('l')
+                .value_name("LABEL")
+                .help("Relation label; omit for a plain link"),
+        );
+    }
+    command = command.arg(
+        Arg::new("offline")
+            .long("offline")
+            .short('o')
+            .action(ArgAction::SetTrue)
+            .help("Skip both sync cycles; commit locally without pushing"),
+    );
+    if relate {
+        command = command.arg(
+            Arg::new("pull-in")
+                .long("pull-in")
+                .short('p')
+                .value_name("PICKS")
+                .help("all, none, or a comma list of offer numbers and keys"),
+        );
+    }
+    command = command
+        .arg(Arg::new("retry-timeout").long("retry-timeout").short('r').value_name("SECONDS").value_parser(clap::value_parser!(u64)).default_value("60").help("Lock wait and re-plan budget after concurrent edits; 0 fails fast"));
+    if relate {
+        command
+            .arg(
+                Arg::new("to")
+                    .long("to")
+                    .short('t')
+                    .value_name("TASK")
+                    .required(true)
+                    .help("Target task locator"),
+            )
+            .arg(
+                Arg::new("sources")
+                    .value_name("SOURCE")
+                    .required(true)
+                    .num_args(1..)
+                    .help("Source task locators in authored order"),
+            )
+    } else {
+        command.arg(
+            Arg::new("tasks")
+                .value_name("TASK")
+                .required(true)
+                .num_args(1..)
+                .help("Finished task locators, or open tasks with --dry-run"),
+        )
+    }
+}
+
+pub(crate) fn run_close_after(args: Vec<OsString>) -> i32 {
+    run_command(args, close_after_cli())
 }
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
-    let mut command = build_cli();
-    let matches = match command.try_get_matches_from_mut(
-        iter::once(OsString::from(COMMAND_NAME)).chain(args),
-    ) {
+    run_command(args, build_cli())
+}
+
+fn run_command(args: Vec<OsString>, mut command: ClapCommand) -> i32 {
+    let name = command.get_name().to_owned();
+    let relate = name == COMMAND_NAME;
+    let matches = match command
+        .try_get_matches_from_mut(iter::once(OsString::from(name)).chain(args))
+    {
         Ok(matches) => matches,
         Err(error) => return print_clap_error(error),
     };
@@ -100,21 +213,31 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         .get_one::<u64>("retry-timeout")
         .copied()
         .unwrap_or(DEFAULT_RETRY_TIMEOUT_SECS);
-    let target = matches.get_one::<String>("to").cloned().unwrap_or_default();
+    let (action, pull_in) = if relate {
+        (
+            Action::Relate {
+                target: matches
+                    .get_one::<String>("to")
+                    .cloned()
+                    .unwrap_or_default(),
+                label: matches.get_one::<String>("label").cloned(),
+            },
+            matches.get_one::<String>("pull-in").cloned(),
+        )
+    } else {
+        (Action::CloseAfter, None)
+    };
     let sources = matches
-        .get_many::<String>("sources")
+        .get_many::<String>(if relate { "sources" } else { "tasks" })
         .map(|values| values.cloned().collect())
         .unwrap_or_default();
-    let label = matches.get_one::<String>("label").cloned();
-    let pull_in = matches.get_one::<String>("pull-in").cloned();
     let mut report = Report {
         vault: bob_env::bob_dir(),
         format,
         dry_run,
         offline,
         sources,
-        target,
-        label,
+        action,
         prepared: None,
         applied: Vec::new(),
         deferred: Vec::new(),
@@ -148,7 +271,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
                     report.prepared = Some(prepared);
                 }
             }
-            Err(error) => report.error = Some(plan_error(error)),
+            Err(error) => {
+                report.error = Some(plan_error(&report.action, error))
+            }
         }
         print_report(&report);
         return i32::from(report.error.is_some());
@@ -161,14 +286,66 @@ fn prepare(
     report: &Report,
     pull_in: Option<&str>,
     preview: bool,
-) -> Result<PreparedRelationGesture, RelationGestureError> {
-    prepare_relation_gesture(RelationGestureRequest {
+) -> Result<Prepared, RelationGestureError> {
+    let Action::Relate { target, label } = &report.action else {
+        let change =
+            prepare_close_after(&report.vault, &report.sources, preview)?;
+        let mut fields = json!(change.plan);
+        fields["tasks"] = json!(change.tasks);
+        let human = if change.plan.message.is_empty() {
+            "No waiting tasks to finish.".to_string()
+        } else if preview {
+            format!("Preview · {}", change.plan.message)
+        } else {
+            change.plan.message
+        };
+        return Ok(Prepared {
+            fields,
+            human,
+            subject: format!("{CLOSE_AFTER}: {}", report.sources.join(", ")),
+            warnings: change.warnings.into_iter().map(Value::String).collect(),
+            cancels_project: false,
+            changed_paths: change
+                .write_plan
+                .outputs
+                .iter()
+                .map(|file| file.path.clone())
+                .collect(),
+            write_plan: change.write_plan,
+        });
+    };
+    let change = prepare_relation_gesture(RelationGestureRequest {
         vault: &report.vault,
         sources: &report.sources,
-        target: &report.target,
-        label: report.label.as_deref(),
+        target,
+        label: label.as_deref(),
         preview,
         pull_in,
+    })?;
+    let mut fields = json!({
+        "relation_updates": change.relation_updates,
+        "relation_cancels": change.relation_cancels,
+        "relation_completes": change.relation_completes,
+        "merges": change.merges,
+        "pull_in": change.pull_in,
+    });
+    if let Some(value) = &change.question_close {
+        fields["question_close"] = value.clone();
+    }
+    if let Some(value) = &change.close_after {
+        fields["close_after"] = value.clone();
+    }
+    Ok(Prepared {
+        fields,
+        subject: relation_subject(&change, &report.sources, label.as_deref()),
+        cancels_project: change.relation_cancels.iter().any(|cancel| {
+            cancel.pointer("/source/block_id").and_then(Value::as_str)
+                == Some("prj")
+        }),
+        human: change.human,
+        warnings: change.warnings,
+        changed_paths: change.changed_paths,
+        write_plan: change.write_plan,
     })
 }
 
@@ -217,12 +394,16 @@ fn execute_live(report: &mut Report, pull_in: Option<&str>, retry: u64) -> i32 {
     }
 
     let timeout = Duration::from_secs(retry);
+    let tool = match report.action {
+        Action::Relate { .. } => TOOL_NAME,
+        Action::CloseAfter => "task-close-after",
+    };
     let mut session_factory = |vault: &Path| {
         let rescan_root = vault.to_path_buf();
         let mut session = ApplySession::production(Box::new(move || {
             link_repair_markdown_files(&rescan_root)
         }));
-        session.tool = TOOL_NAME;
+        session.tool = tool;
         session
     };
     let (applied_paths, partial) =
@@ -230,18 +411,8 @@ fn execute_live(report: &mut Report, pull_in: Option<&str>, retry: u64) -> i32 {
 
     report.applied = display_paths(&report.vault, &applied_paths);
     if !applied_paths.is_empty() && shell.worktree {
-        let subject = report
-            .prepared
-            .as_ref()
-            .map(|prepared| {
-                relation_subject(
-                    prepared,
-                    &report.sources,
-                    report.label.as_deref(),
-                )
-            })
-            .unwrap_or_else(|| "bob task relate".into());
-        match shell.commit(&report.vault, &applied_paths, &subject) {
+        let subject = &report.prepared.as_ref().expect("applied plan").subject;
+        match shell.commit(&report.vault, &applied_paths, subject) {
             Ok(commit) => report.commit = commit,
             Err(message) => {
                 report.error = Some(ReportError {
@@ -253,12 +424,10 @@ fn execute_live(report: &mut Report, pull_in: Option<&str>, retry: u64) -> i32 {
             }
         }
     }
-    let cancels_project = report.prepared.as_ref().is_some_and(|prepared| {
-        prepared.relation_cancels.iter().any(|cancel| {
-            cancel.pointer("/source/block_id").and_then(Value::as_str)
-                == Some("prj")
-        })
-    });
+    let cancels_project = report
+        .prepared
+        .as_ref()
+        .is_some_and(|prepared| prepared.cancels_project);
     if !applied_paths.is_empty() && cancels_project {
         let settled = crate::native::projects::sync_engine::settle_lifecycles(
             &report.vault,
@@ -314,7 +483,7 @@ fn plan_and_apply(
                 continue
             }
             Err(error) => {
-                report.error = Some(plan_error(error));
+                report.error = Some(plan_error(&report.action, error));
                 break;
             }
         };
@@ -386,11 +555,15 @@ fn plan_and_apply_with_session_factory(
     plan_and_apply(report, pull_in, timeout, session_factory)
 }
 
-fn plan_error(error: RelationGestureError) -> ReportError {
+fn plan_error(action: &Action, error: RelationGestureError) -> ReportError {
+    let fallback = match action {
+        Action::Relate { .. } => "relate_plan_failed",
+        Action::CloseAfter => "close_after_plan_failed",
+    };
     let details = error.extra().cloned().map(Value::Object);
     ReportError {
         stage: "plan".into(),
-        code: error.code().unwrap_or("relate_plan_failed").into(),
+        code: error.code().unwrap_or(fallback).into(),
         message: error.message().to_string(),
         details,
     }
@@ -498,28 +671,30 @@ fn print_report(report: &Report) {
                 && prepared.write_plan.outputs.is_empty()
         });
     if !refused {
-        let verb = if report.dry_run {
-            "Would relate"
-        } else if partial {
-            "Partially related"
-        } else if unchanged {
-            "Unchanged"
-        } else {
-            "Related"
-        };
-        println!(
-            "{}",
-            styler.bold(&format!(
-                "⛓ {verb} {} {} to {}",
-                report.sources.len(),
-                if report.sources.len() == 1 {
-                    "task"
-                } else {
-                    "tasks"
-                },
-                report.target
-            ))
-        );
+        if let Action::Relate { target, .. } = &report.action {
+            let verb = if report.dry_run {
+                "Would relate"
+            } else if partial {
+                "Partially related"
+            } else if unchanged {
+                "Unchanged"
+            } else {
+                "Related"
+            };
+            println!(
+                "{}",
+                styler.bold(&format!(
+                    "⛓ {verb} {} {} to {}",
+                    report.sources.len(),
+                    if report.sources.len() == 1 {
+                        "task"
+                    } else {
+                        "tasks"
+                    },
+                    target
+                ))
+            );
+        }
         match report.prepared.as_ref() {
             Some(prepared) if !partial => {
                 if !prepared.human.is_empty() {
@@ -655,11 +830,6 @@ fn json_document(report: &Report) -> Value {
         "ok": report.error.is_none(),
         "mode": report.mode,
         "dry_run": report.dry_run,
-        "relation_updates": prepared.map(|plan| &plan.relation_updates).unwrap_or(&empty),
-        "relation_cancels": prepared.map(|plan| &plan.relation_cancels).unwrap_or(&empty),
-        "relation_completes": prepared.map(|plan| &plan.relation_completes).unwrap_or(&empty),
-        "merges": prepared.map(|plan| &plan.merges).unwrap_or(&empty),
-        "pull_in": prepared.map(|plan| &plan.pull_in).cloned().unwrap_or(Value::Null),
         "warnings": prepared.map(|plan| &plan.warnings).unwrap_or(&empty),
         "commit": report.commit.as_ref().map(|commit| json!({
             "sha": commit.sha,
@@ -675,9 +845,12 @@ fn json_document(report: &Report) -> Value {
         "recovery": report.recovery,
         "error": error,
     });
-    if let Some(report) = prepared.and_then(|plan| plan.question_close.as_ref())
-    {
-        document["question_close"] = report.clone();
+    let fields = prepared.map(|plan| plan.fields.clone()).unwrap_or_else(|| match report.action {
+        Action::Relate { .. } => json!({"relation_updates": [], "relation_cancels": [], "relation_completes": [], "merges": [], "pull_in": null}),
+        Action::CloseAfter => json!({"tasks": [], "closed": [], "held": [], "waiting": [], "message": ""}),
+    });
+    if let Value::Object(fields) = fields {
+        document.as_object_mut().expect("report").extend(fields);
     }
     if !report.project_cascades.is_empty() {
         document["project_cascades"] = json!(report.project_cascades);
@@ -779,8 +952,10 @@ mod tests {
                 dry_run: false,
                 offline: true,
                 sources: vec!["source:src1".into()],
-                target: "target:tgt".into(),
-                label: None,
+                action: Action::Relate {
+                    target: "target:tgt".into(),
+                    label: None,
+                },
                 prepared: None,
                 applied: Vec::new(),
                 deferred: Vec::new(),

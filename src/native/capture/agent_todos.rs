@@ -66,20 +66,20 @@ struct Before {
 
 /// Scans of note texts. The same text comes up again and again: as a step's
 /// source, as the next one's start, and as the final note.
-struct Scans<'a> {
+pub(super) struct Scans<'a> {
     settings: &'a NoteTaskSettings,
     by_text: HashMap<&'a str, Rc<NoteTaskScan>>,
 }
 
 impl<'a> Scans<'a> {
-    fn new(settings: &'a NoteTaskSettings) -> Self {
+    pub(super) fn new(settings: &'a NoteTaskSettings) -> Self {
         Self {
             settings,
             by_text: HashMap::new(),
         }
     }
 
-    fn of(&mut self, text: &'a str) -> Rc<NoteTaskScan> {
+    pub(super) fn of(&mut self, text: &'a str) -> Rc<NoteTaskScan> {
         let settings = self.settings;
         let scan = self
             .by_text
@@ -210,7 +210,22 @@ impl TaskLineage {
         updated: &str,
         settings: &NoteTaskSettings,
     ) -> BTreeMap<usize, (PathBuf, usize)> {
-        let scans = &mut Scans::new(settings);
+        self.origins_with_scans(
+            path,
+            original,
+            updated,
+            &mut Scans::new(settings),
+        )
+    }
+
+    /// Share the scans of both versions with callers comparing task states.
+    pub(super) fn origins_with_scans<'a>(
+        &'a self,
+        path: &Path,
+        original: &'a str,
+        updated: &'a str,
+        scans: &mut Scans<'a>,
+    ) -> BTreeMap<usize, (PathBuf, usize)> {
         let mut note = self
             .follow(scans)
             .remove(path)

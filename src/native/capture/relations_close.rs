@@ -646,7 +646,7 @@ fn explain_close_after_links(
         if update.action == RelationAction::Unchanged
             || !update.label.as_deref().is_some_and(|label| {
                 let key = relation_label_key(label);
-                policy.close_after.iter().any(|label| label.key == key)
+                policy.relations.is_close_after_label(&key)
             })
         {
             continue;

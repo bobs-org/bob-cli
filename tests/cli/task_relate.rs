@@ -39,11 +39,20 @@ fn init_local_git(vault: &Path) {
 }
 
 fn relate_command(temp: &TempDir, vault: &Path, args: &[&str]) -> Command {
+    task_command(temp, vault, "relate", args)
+}
+
+fn task_command(
+    temp: &TempDir,
+    vault: &Path,
+    name: &str,
+    args: &[&str],
+) -> Command {
     let home = temp.path().join("home");
     fs::create_dir_all(&home).expect("create isolated home");
     let mut command = bob_command();
     command
-        .args(["task", "relate"])
+        .args(["task", name])
         .args(args)
         .env("BOB_DIR", vault)
         .env("BOB_CONFIG_FILE", vault.join("config.yml"))
@@ -1441,5 +1450,209 @@ fn close_after_explains_a_relabel_once_and_only_in_the_new_direction() {
     assert_eq!(updates[0]["close_after_message"], expected);
     assert_eq!(updates[1]["action"], "unchanged");
     assert!(updates[1].get("close_after_message").is_none());
+    assert_eq!(markdown_tree(&vault), before);
+}
+
+fn close_after(
+    temp: &TempDir,
+    vault: &Path,
+    args: &[&str],
+) -> serde_json::Value {
+    let output = task_command(temp, vault, "close-after", args)
+        .env("BOB_DAY_FILE", vault.join("day.md"))
+        .output()
+        .expect("run close-after");
+    assert_success(&output);
+    parse_json(&output)
+}
+
+const WAIT: &str = "- [ ] #task Report ^report\n  - 🪢 **LINKS:** closed after [[source#^src1]]\n";
+
+#[test]
+fn close_after_is_guarded_scoped_and_idempotent() {
+    let temp = TempDir::new("bob-task-close-after");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  close_after_labels: [closed after]\n",
+    );
+    write_file(&vault.join("source.md"), "- [x] #task Build [closed_at:: 2026-11-02T08:45] [completion:: 2026-11-02] ^src1\n");
+    write_file(&vault.join("report.md"), &WAIT.replace('\n', "\r\n"));
+    write_file(&vault.join("more.md"), concat!(
+        "- [ ] #task Read\r\n  - 🪢 **LINKS:** closed after [[report#^report]]\r\n",
+        "- [ ] #task Later ^later\r\n  - 🪢 **LINKS:** closed after [[source#^src1]] • closed after [[target#^tgt]]\r\n",
+    ));
+    init_local_git(&vault);
+    let before = markdown_tree(&vault);
+    let dry =
+        close_after(&temp, &vault, &["-d", "-f", "json", "[[source#^src1]]"]);
+    assert_eq!(markdown_tree(&vault), before);
+    assert_eq!(dry["schema_version"], 1);
+    assert_eq!(dry["tasks"][0]["title"], "Build");
+    assert_eq!(dry["waiting"][0]["title"], "Later");
+    assert_eq!(dry["closed"][1]["block_id"], serde_json::Value::Null);
+    assert_eq!(dry["closed"][0]["before"], "- [ ] #task Report ^report");
+    assert_eq!(dry["closed"][0]["line"], 1);
+    assert!(dry["closed"][0]["after"]
+        .as_str()
+        .unwrap()
+        .contains("2026-11-02T08:45"));
+    assert_eq!(dry["applied"], serde_json::json!([]));
+    assert_eq!(dry["write_images"].as_array().unwrap().len(), 2);
+    let args = &["-o", "-f", "json", "source:src1"];
+    let live = close_after(&temp, &vault, args);
+    for key in [
+        "tasks",
+        "closed",
+        "held",
+        "waiting",
+        "message",
+        "planned_paths",
+        "write_images",
+    ] {
+        assert_eq!(live[key], dry[key], "{key}");
+    }
+    assert_eq!(live["applied"].as_array().unwrap().len(), 2);
+    assert!(live["commit"]["sha"].is_string());
+    assert_eq!(live["commit"]["paths"].as_array().unwrap().len(), 2);
+    assert!(fs::read_to_string(vault.join("more.md"))
+        .unwrap()
+        .contains("]\r\n  - 🪢"));
+    let again = close_after(&temp, &vault, args);
+    assert_eq!(again["planned_paths"], serde_json::json!([]));
+    assert_eq!(again["applied"], serde_json::json!([]));
+    assert_eq!(again["message"], "");
+    assert!(again["commit"].is_null());
+}
+
+#[test]
+fn close_after_previews_open_targets_without_staging_them_and_reports_cancels()
+{
+    let temp = TempDir::new("bob-task-close-after-preview");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  close_after_labels: [closed after]\n",
+    );
+    write_file(
+        &vault.join("source.md"),
+        &format!("- [ ] #task Build ^src1\n{WAIT}"),
+    );
+    let before = markdown_tree(&vault);
+    let dry = close_after(&temp, &vault, &["-d", "-f", "json", "source:src1"]);
+    assert_eq!(dry["message"], "✓ Build · also closed “Report”");
+    assert_eq!(dry["closed"][0]["line"], 2);
+    let refusal = task_command(
+        &temp,
+        &vault,
+        "close-after",
+        &["-o", "-f", "json", "source:src1"],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(refusal.status.code(), Some(1));
+    assert_eq!(parse_json(&refusal)["error"]["code"], "task_not_done");
+    assert_eq!(markdown_tree(&vault), before);
+
+    let canceled = format!("- [-] #task Build ^src1\n{WAIT}");
+    write_file(&vault.join("source.md"), &canceled);
+    let live = close_after(&temp, &vault, &["-o", "-f", "json", "source:src1"]);
+    assert_eq!(live["held"][0]["reason"], "canceled");
+    assert_eq!(
+        live["message"],
+        "“Report” was waiting for this · still open"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("source.md")).unwrap(),
+        canceled
+    );
+}
+
+#[test]
+fn relate_close_after_follows_a_move_and_releases_on_free() {
+    for (policy, done) in [("move", false), ("move", true), ("free", false)] {
+        let temp = TempDir::new("bob-task-relate-close-after");
+        let (vault, day) = setup(&temp, "vault");
+        let config = vault.join("config.yml");
+        write_file(&config, &format!("relations:\n  close_after_labels: [closed after]\n  complete_labels:\n    - {{label: implemented by, dependents: {policy}}}\n"));
+        write_file(&vault.join("report.md"), WAIT);
+        if done {
+            write_file(&vault.join("target.md"), "- [x] #task Target ^tgt\n");
+        }
+        let output = run_relate(
+            &temp,
+            &vault,
+            &[
+                "-o",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&output);
+        let mut doc = parse_json(&output);
+        if policy == "move" && !done {
+            assert!(doc.get("close_after").is_none(), "{doc}");
+            assert_eq!(
+                fs::read_to_string(vault.join("report.md")).unwrap(),
+                WAIT
+            );
+            doc = capture_live_config(&vault, &day, &config, "!target:tgt");
+        }
+        assert_eq!(doc["close_after"]["closed"][0]["title"], "Report", "{doc}");
+        assert!(fs::read_to_string(vault.join("report.md"))
+            .unwrap()
+            .starts_with("- [x]"));
+    }
+}
+
+#[test]
+fn close_after_validates_the_whole_request_and_obeys_the_maintenance_lock() {
+    let temp = TempDir::new("bob-task-close-after-many");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  close_after_labels: [closed after]\n",
+    );
+    write_file(&vault.join("source.md"), "- [x] #task Build ^src1\n");
+    write_file(&vault.join("report.md"), WAIT);
+    let before = markdown_tree(&vault);
+    let args = &["-o", "-f", "json", "-r", "0", "source:src1", "target:tgt"];
+    let refused = task_command(&temp, &vault, "close-after", args)
+        .output()
+        .unwrap();
+    assert_eq!(parse_json(&refused)["error"]["code"], "task_not_done");
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(temp.path().join("bob_sync.lock"))
+        .unwrap();
+    lock.lock_exclusive().unwrap();
+    let locked = task_command(&temp, &vault, "close-after", args)
+        .output()
+        .unwrap();
+    assert_eq!(parse_json(&locked)["error"]["code"], "maintenance_lock");
+    let dry = close_after(
+        &temp,
+        &vault,
+        &[
+            "-d",
+            "-f",
+            "json",
+            "source:src1",
+            "target:tgt",
+            "[[source#^src1]]",
+        ],
+    );
+    FileExt::unlock(&lock).unwrap();
+    assert_eq!(dry["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(dry["closed"].as_array().unwrap().len(), 1);
     assert_eq!(markdown_tree(&vault), before);
 }

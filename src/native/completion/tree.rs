@@ -359,6 +359,9 @@ impl NativeCommand {
             NativeCommand::TemplatesShow => {
                 crate::native::task_templates::build_cli_show()
             }
+            NativeCommand::TaskCloseAfter => {
+                crate::native::task_relate::close_after_cli()
+            }
             NativeCommand::TaskDemote => {
                 crate::native::task_demote::build_cli()
             }

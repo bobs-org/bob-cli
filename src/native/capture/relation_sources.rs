@@ -253,7 +253,7 @@ fn event_paths_for_notes(events: &[&RelationEvent]) -> BTreeSet<PathBuf> {
 /// notes that hold `[id::]` / `(id::)` for its `dependsOn` IDs. Unrelated
 /// `id::` notes stay out so `plan_successors` does not parse the whole
 /// dependents snapshot on a relation-only close.
-fn dependency_proof_notes(
+pub(super) fn dependency_proof_notes(
     snapshot: &DependentsSnapshot,
     staged: &BTreeMap<PathBuf, Option<String>>,
     source_notes: &[(PathBuf, String)],

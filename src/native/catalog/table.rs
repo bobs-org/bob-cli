@@ -825,6 +825,19 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        slots: &[("TASK", "task"), ("tasks", "task")],
+        invalidates: &["tasks"],
+        ..writes(
+            "task-close-after",
+            &["task", "close-after"],
+            "Finish waiting tasks",
+            &["close", "after", "relation", "tasks"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            180,
+        )
+    },
+    Row {
         slots: &[("TASK", "task")],
         invalidates: &["relations", "tasks"],
         ..writes(

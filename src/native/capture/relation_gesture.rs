@@ -66,6 +66,7 @@ pub(crate) struct PreparedRelationGesture {
     pub human: String,
     /// Questions a real run refuses to finish. Previews only.
     pub question_close: Option<Value>,
+    pub close_after: Option<Value>,
     pub changed_paths: Vec<PathBuf>,
     pub write_plan: WritePlan,
 }
@@ -587,6 +588,9 @@ fn finish_prepared(
         render_item_human(&item.result, &mut human_lines);
     }
     render_offer_human(&batch, &mut human_lines);
+    if let Some(report) = &batch.close_after {
+        human_lines.push(format!("  {}", report.message));
+    }
     if let Some(report) = &question_close {
         human_lines.extend(question_close_lines(report, &Styler::detect()));
     }
@@ -621,6 +625,7 @@ fn finish_prepared(
         warnings,
         human: human_lines.join("\n"),
         question_close,
+        close_after: batch.close_after.map(|report| serde_json::json!(report)),
         changed_paths,
         write_plan,
     })
@@ -748,7 +753,7 @@ fn render_dependents(
     }
 }
 
-fn write_plan_from_batch(
+pub(super) fn write_plan_from_batch(
     vault: &Path,
     text_files: &[StagedTextFile],
     read_guards: &BatchReadGuards,

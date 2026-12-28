@@ -160,6 +160,7 @@ pub(super) struct PlannedCaptureBatch {
     pub(super) req_aware: bool,
     /// Applied requirement receipts, filled after the final plan.
     pub(super) req_outcomes: Vec<super::req_choice::ReqOutcomeJson>,
+    pub(super) close_after: Option<super::close_after::Notice>,
     /// Guarded Gmail Task closes in the final plan. Absent when nothing
     /// is guarded.
     pub(super) mail_close: Option<MailCloseReport>,
@@ -1692,8 +1693,16 @@ fn plan_capture_batch_once(
     // successor net post-pass and before inbox-route detection, so the
     // closed rows read as ordinary status changes downstream. The single
     // `write_staged_files` commit still guards external edits.
+    // A probe includes rows released by close-after. They only become
+    // eligible for a verdict once that recovery has run on this plan.
+    let (immediate, deferred): (Vec<_>, Vec<_>) =
+        request.offer_verdicts.iter().cloned().partition(|verdict| {
+            dependency_ctx.relations().close_after_labels.is_empty()
+                || super::offer_verdicts::find_offer_row(&items, &verdict.key)
+                    .is_some()
+        });
     let mut offer_closes = super::offer_verdicts::plan_offer_verdict_post_pass(
-        &request.offer_verdicts,
+        &immediate,
         &mut items,
         &mut planner,
         &request.bob_dir,
@@ -1885,6 +1894,53 @@ fn plan_capture_batch_once(
         &request.bob_dir,
         &dependency_ctx,
     )?;
+    let task_lineage = planner.task_lineage(final_draft);
+    let close_after = super::close_after::finish_batch(
+        request,
+        &mut planner,
+        &dependency_ctx,
+        &task_lineage,
+        &mut items,
+        &deferred,
+    )?;
+    if close_after
+        .as_ref()
+        .is_some_and(|report| !report.closed.is_empty())
+    {
+        // Offer verdicts can themselves release a waiting task, after
+        // the first pass. Filter the final rows before numbering them.
+        apply_successor_net_post_pass(
+            &mut items,
+            &mut planner,
+            &dependency_ctx,
+            &request.bob_dir,
+            &keep_moving_trace,
+            &all_project_moves,
+        );
+    }
+    if !deferred.is_empty() {
+        let before = task_tracker.snapshot_pre(&planner);
+        offer_closes.extend(
+            super::offer_verdicts::plan_offer_verdict_post_pass(
+                &deferred,
+                &mut items,
+                &mut planner,
+                &request.bob_dir,
+                &dependency_ctx,
+                today,
+                &day_file,
+                Path::new(&day_relative),
+                request.dry_run,
+            )?,
+        );
+        task_tracker.track_successor_post_pass(&planner, &before);
+        offer_closes.sort_by_key(|row| {
+            request
+                .offer_verdicts
+                .iter()
+                .position(|verdict| verdict.key == row.key)
+        });
+    }
     super::relations_dependents::finalize_relation_lines(
         &planner,
         &request.bob_dir,
@@ -2094,9 +2150,8 @@ fn plan_capture_batch_once(
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
-        task_lineage: planner.task_lineage(
-            expanded_text.as_deref().unwrap_or(&request.raw_text),
-        ),
+        task_lineage,
+        close_after,
         read_guards: std::mem::take(&mut planner.read_guards),
         questions,
         #[cfg(test)]

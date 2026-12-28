@@ -571,3 +571,171 @@ fn capture_merges_stamp_the_retired_source() {
         f.assert_companions_resolve();
     }
 }
+
+#[test]
+fn close_after_runs_once_for_each_kind_of_finish() {
+    for (f, link, draft, flags) in [
+        (
+            Fixture::today("close-after-bang"),
+            "a#^alpha",
+            "!a:alpha",
+            &[][..],
+        ),
+        (
+            Fixture::today("close-after-label"),
+            "a#^alpha",
+            r#"@a+alpha ~b:beta|"implemented by""#,
+            &[][..],
+        ),
+        (
+            running_fixture(
+                "close-after-pomodoro",
+                "20261214",
+                "(**1915-1940** [t:: 25m])",
+            ),
+            "bob#^a1",
+            "x!1",
+            &[][..],
+        ),
+        (
+            offer_fixture("close-after-offer"),
+            "deps#^alpha",
+            "!sase:bar",
+            &["-x", "1"][..],
+        ),
+    ] {
+        f.write(
+            "config.yml",
+            &format!("{LABELS}  close_after_labels: [closed after]\n"),
+        );
+        f.write("a.md", "- [ ] #task Alpha ^alpha\n");
+        f.write("b.md", "- [ ] #task Beta ^beta\n");
+        f.write("report.md", &format!("- [ ] #task Report ^read\n  - 🪢 **LINKS:** closed after [[{link}]]\n"));
+        let result = f.capture(flags, draft);
+        let notice = &result["close_after"];
+        assert_eq!(notice["closed"].as_array().unwrap().len(), 1, "{draft}");
+        let edit = &notice["closed"][0];
+        assert_eq!(edit["block_id"], "read");
+        assert_eq!(edit["before"], "- [ ] #task Report ^read");
+        let report = f.read("report.md");
+        assert_eq!(edit["after"], report.lines().next().unwrap());
+        assert!(report.contains(DONE), "{draft}: {report}");
+        assert!(notice.get("waiting").is_none());
+        assert!(notice["held"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn close_after_observes_all_finishes_and_the_final_ledger_and_frees_dependents()
+{
+    let f = Fixture::new(
+        "close-after-batch",
+        "20261214",
+        "## Pomodoros\n- [ ] () — FIX\n  - [[held#^h]]\n",
+    );
+    f.write("config.yml", "relations:\n  close_after_labels: [closed after]\n  successor_labels: [starts after]\n");
+    f.write(
+        "work.md",
+        "- [ ] #task Build [id:: a] ^a\n- [ ] #task Ship ^b\n",
+    );
+    f.write("report.md", concat!(
+        "- [?] #task Read [dependsOn:: a] [id:: r] ^r\n",
+        "  - 🪢 **LINKS:** closed after [[work#^a]] • closed after [[work#^b]]\n",
+    ));
+    f.write("deps.md", "- [?] #task Archive [dependsOn:: r] ^archive\n");
+    let held =
+        "- [ ] #task Planned ^h\n  - 🪢 **LINKS:** closed after [[work#^b]]\n";
+    f.write("held.md", held);
+    let json = f.capture(&[], "!work:a\n\n!work:b");
+    assert_eq!(json["close_after"]["closed"][0]["block_id"], "r");
+    assert_eq!(json["close_after"]["held"][0]["reason"], "planned_today");
+    assert_eq!(f.read("held.md"), held);
+    assert!(f.read("report.md").starts_with("- [x]"));
+    assert!(f.read("deps.md").starts_with("- [ ]"));
+    let offers: Vec<_> = json["captures"]
+        .as_array()
+        .expect("batch")
+        .iter()
+        .filter_map(|item| item["task_complete"]["unblocked"].as_array())
+        .flatten()
+        .filter(|row| row["offer"].is_object())
+        .map(|row| row["block_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(offers, ["archive"], "{json}");
+    assert_eq!(json["pull_in"]["offer_count"], 1);
+}
+
+#[test]
+fn close_after_is_silent_for_an_old_finish_or_an_unmet_link() {
+    let f = Fixture::today("close-after-quiet");
+    f.write(
+        "config.yml",
+        "relations:\n  close_after_labels: [closed after]\n",
+    );
+    f.write("work.md", "- [x] #task Old ^old\n- [ ] #task New ^new\n- [ ] #task Other ^other\n");
+    let notes = concat!(
+        "- [ ] #task Reopened ^r\n  - 🪢 **LINKS:** closed after [[work#^old]]\n",
+        "- [ ] #task Later ^l\n  - 🪢 **LINKS:** closed after [[work#^new]] • closed after [[work#^other]]\n",
+    );
+    f.write("reports.md", notes);
+    let json = f.capture(&[], "!work:new");
+    assert!(json.get("close_after").is_none(), "{json}");
+    assert_eq!(f.read("reports.md"), notes);
+}
+
+#[test]
+fn close_after_never_fires_on_link_creation_and_a_cancel_only_reports() {
+    let f = Fixture::today("close-after-cancel");
+    f.write(
+        "config.yml",
+        &format!("{LABELS}  close_after_labels: [closed after]\n"),
+    );
+    f.write("a.md", "- [ ] #task Alpha ^alpha\n");
+    f.write("b.md", "- [x] #task Beta ^beta\n");
+    let added = f.capture(&[], r#"@a+alpha ~b:beta|"closed after""#);
+    assert!(added.get("close_after").is_none());
+    assert!(f.read("a.md").starts_with("- [ ]"));
+    f.write("c.md", "- [ ] #task Gamma ^gamma\n");
+    let waiting =
+        "- [ ] #task Read\n  - 🪢 **LINKS:** closed after [[a#^alpha]]\n";
+    f.write("report.md", waiting);
+    let canceled = f.capture(&[], r#"@a+alpha ~c:gamma|"duplicate of""#);
+    assert_eq!(canceled["close_after"]["held"][0]["reason"], "canceled");
+    assert_eq!(f.read("report.md"), waiting);
+}
+
+#[test]
+fn close_after_card_actions_apply_to_the_offers_that_survive() {
+    for (name, flags) in [
+        ("close-after-pick", ["-p", "all"]),
+        ("close-after-verdict", ["-x", "1"]),
+        ("close-after-cancel-verdict", ["-X", "1"]),
+    ] {
+        let f = Fixture::today(name);
+        f.write(
+            "config.yml",
+            "relations:\n  close_after_labels: [closed after]\n",
+        );
+        f.write("work.md", "- [ ] #task Build [id:: a] ^a\n");
+        f.write("report.md", "- [?] #task Read [dependsOn:: a] [id:: r] ^r\n  - 🪢 **LINKS:** closed after [[work#^a]]\n");
+        f.write("deps.md", "- [?] #task Archive [dependsOn:: r] ^archive\n");
+        f.write("index.md", "- [ ] #task Index\n  - 🪢 **LINKS:** closed after [[deps#^archive]]\n");
+        let json = f.capture(&flags, "!work:a");
+        assert!(f.read("report.md").starts_with("- [x]"), "{json}");
+        assert!(!f.read_day().contains("[[report#^r]]"));
+        if flags[0] == "-p" {
+            assert!(f.read_day().contains("[[deps#^archive]]"), "{json}");
+            assert_eq!(json["pull_in"]["picked_count"], 1);
+            continue;
+        }
+        assert_eq!(json["offer_closes"][0]["block_id"], "archive");
+        if flags[0] == "-x" {
+            assert!(f.read("deps.md").starts_with("- [x]"));
+            assert!(f.read("index.md").starts_with("- [x]"));
+        } else {
+            assert!(f.read("deps.md").starts_with("- [-]"));
+            assert_eq!(json["close_after"]["held"][0]["reason"], "canceled");
+            assert!(f.read("index.md").starts_with("- [ ]"));
+        }
+    }
+}

@@ -81,6 +81,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob tags list`](tags.md#bob-tags-list) | List the task-tag catalog (default) |
 | [`bob task`](task.md) | Task maintenance: archive, merge, move, reconcile, reroll, split, tidy, and more |
 | [`bob task archive`](task.md#bob-task-archive) | Move done and canceled tasks from area and project notes |
+| [`bob task close-after`](task.md#bob-task-close-after) | Finish tasks waiting on completed tasks |
 | [`bob task demote`](task.md#bob-task-demote) | Turn a task back into a requirement or a note |
 | [`bob task merge`](task.md#bob-task-merge) | Fold tasks into a task, drawer, record, notebook, or section |
 | [`bob task move`](task.md#bob-task-move) | Move open tasks between notes and repair vault links |

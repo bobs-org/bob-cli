@@ -167,41 +167,15 @@ fn completed_tasks(
     changes: &[NoteChange<'_>],
     settings: &note_tasks::NoteTaskSettings,
 ) -> BTreeMap<String, RelationTargetJson> {
-    let before: HashMap<PathBuf, note_tasks::NoteTaskScan> = changes
-        .iter()
-        .map(|change| {
-            (
-                bob_dir.join(change.relative),
-                note_tasks::scan(change.before, settings),
-            )
-        })
-        .collect();
     let mut done = BTreeMap::new();
-    for change in changes {
-        let scan = note_tasks::scan(change.after, settings);
-        // Only a task with a block ID can be waited for.
-        let mut closed = scan
-            .tasks()
-            .iter()
-            .filter(|task| task_lane(task) == Lane::Done)
-            .filter_map(|task| Some((task, task.block_id.as_deref()?)))
-            .peekable();
-        if closed.peek().is_none() {
-            continue;
-        }
-        let origins = batch.task_lineage.origins(
-            &bob_dir.join(change.relative),
-            change.before,
-            change.after,
-            settings,
-        );
-        let path = display_relative(change.relative);
-        for (task, block_id) in closed {
-            let was_open = origins
-                .get(&task.line_index)
-                .and_then(|(note, line)| before.get(note)?.task_at(*line))
-                .is_some_and(|task| !task_lane(task).is_closed());
-            if was_open {
+    newly_closed(
+        bob_dir,
+        &batch.task_lineage,
+        changes,
+        settings,
+        |relative, task, block_id| {
+            if task_lane(task) == Lane::Done {
+                let path = display_relative(relative);
                 done.insert(
                     format!("{path}#^{block_id}"),
                     RelationTargetJson {
@@ -211,9 +185,55 @@ fn completed_tasks(
                     },
                 );
             }
+        },
+    );
+    done
+}
+
+/// Newly terminal, addressable tasks. Moving, reordering or editing a
+/// previously closed task does not count as another close.
+pub(super) fn newly_closed(
+    bob_dir: &Path,
+    lineage: &TaskLineage,
+    changes: &[NoteChange<'_>],
+    settings: &note_tasks::NoteTaskSettings,
+    mut visit: impl FnMut(&Path, &note_tasks::NoteTask, &str),
+) {
+    let mut scans = super::agent_todos::Scans::new(settings);
+    let before: HashMap<PathBuf, _> = changes
+        .iter()
+        .map(|change| (bob_dir.join(change.relative), scans.of(change.before)))
+        .collect();
+    for change in changes {
+        let scan = scans.of(change.after);
+        // Only a task with a block ID can be waited for.
+        let mut closed = scan
+            .tasks()
+            .iter()
+            .filter(|task| {
+                matches!(task_lane(task), Lane::Done | Lane::Cancelled)
+            })
+            .filter_map(|task| Some((task, task.block_id.as_deref()?)))
+            .peekable();
+        if closed.peek().is_none() {
+            continue;
+        }
+        let origins = lineage.origins_with_scans(
+            &bob_dir.join(change.relative),
+            change.before,
+            change.after,
+            &mut scans,
+        );
+        for (task, block_id) in closed {
+            let was_open = origins
+                .get(&task.line_index)
+                .and_then(|(note, line)| before.get(note)?.task_at(*line))
+                .is_some_and(|task| !task_lane(task).is_closed());
+            if was_open {
+                visit(change.relative, task, block_id);
+            }
         }
     }
-    done
 }
 
 /// Count one agent on the line that reports `task` as completed. A task that

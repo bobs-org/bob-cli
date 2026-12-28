@@ -282,18 +282,17 @@ completion row is `%sase:` · SASE recipe · “Save a recipe on this task”,
 replacement `%sase: `, `cursor_after` 31, and no continuation. The expanded
 draft `Fix @work:demo %o:agent %sase: ` paints a `directive` span over
 `[24,30)` and a zero-width `sase_block_payload` at `[31,31)`. A
-`capture --dry-run -f json` on a resolved `@route+id` reports the note route
-in `inferred_route` and the pre-edit [request block](../agents.md#requests) in
-`existing_sase_block` (`absent`, `present`, or `invalid`). Use an empty
-`%sase:` tail to preload without changing the task. A [recipe edit](../capture.md#sase-recipes)
-reports exact row changes under `task_blocks`. Only `%sase!` clears a recipe.
+For a resolved `@route+id`, `capture --dry-run -f json` returns `inferred_route`
+and the pre-edit [request](../agents.md#requests) in `existing_sase_block`
+(`absent`, `present`, or `invalid`). An empty `%sase:` tail preloads it.
+`task_blocks` shows exact [recipe edits](../capture.md#sase-recipes).
+Only `%sase!` clears a recipe.
 
 ### Machine menu {#machine-menu}
 
-With two or more `agents.machines`, the word glued to a `%sase:` colon
-completes as `sase_machine`, and `%sa` stops at that colon with a
-`continuation`. Rows carry `name`, `label`, `detail`, `default` (only on the
-default machine), `hue`, `accelerator`, `replacement`, and `cursor_after`:
+With multiple `agents.machines`, `%sa` completes to `%sase:` with a
+`continuation`. Text immediately after the colon completes as `sase_machine`.
+Only the default machine gets `default`.
 
 ```json
 {"context":"sase_machine","replacement":{"start":15,"end":15},"candidates":[
@@ -301,8 +300,8 @@ default machine), `hue`, `accelerator`, `replacement`, and `cursor_after`:
   {"name":"apollo","label":"rendezvous server","detail":"rendezvous server","hue":"orange","accelerator":"p","replacement":"apollo ","cursor_after":22}]}
 ```
 
-`replacement` is the bare name when the draft already has the separating
-space, and `cursor_after` lands after that space either way.
+With an existing space, `replacement` is the bare name.
+`cursor_after` always follows the space.
 `initial_selection: "none"` means Return submits instead of accepting a row.
 
 An `%o:a` proposal can carry `auto_apply.lead`, a second edit that opens this
@@ -332,12 +331,17 @@ Otherwise missing descriptions exit 2 with `code: "relation_label_undescribed"`,
 `label`, optional one-based `item` and UTF-8 byte `span`.
 `relation_updates[]` may include `label_description`.
 
-[Close-after messages](../task-relations.md#25-close-after-labels)
-accompany `closes_after` rows.
+[Close-after labels](../task-relations.md#25-close-after-labels) set `closes_after`
+on `capture-parse` spans and `capture-complete` candidates. The picker shows
+`relation_close_after.message`. Capture and relate previews use
+`relation_updates[].close_after_message`.
 
 Labels that hold agents add [`agent_wait`](../task-relations.md#new-links) and
 `holds_agent`. [`agent_starts[]`](../task-relations.md#agent-starts) lists the
 agents that completions start.
+
+Capture and relate return one [`close_after`](../task-relations.md#close-after-command)
+per batch (`closed[]`, `held[]`, `message`), omitted when both lists are empty.
 
 ### Album reports {#album-reports}
 

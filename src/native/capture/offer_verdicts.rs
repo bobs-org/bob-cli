@@ -271,7 +271,7 @@ pub(super) fn verdict_row_identities(
     identities
 }
 
-fn find_offer_row<'a>(
+pub(super) fn find_offer_row<'a>(
     items: &'a [PlannedCaptureItem],
     key: &str,
 ) -> Option<&'a super::output::TaskCompleteUnblockedJson> {

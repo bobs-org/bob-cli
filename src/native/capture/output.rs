@@ -622,6 +622,8 @@ pub(super) struct CaptureResult {
     /// Additive and omitted when empty; dry-run and commit share these bytes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) walk_files: Vec<WalkFileJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) close_after: Option<super::close_after::Notice>,
     /// Guarded Gmail Task closes. Absent when nothing is guarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mail_close: Option<MailCloseReport>,
@@ -800,6 +802,7 @@ impl CaptureResult {
             note_files,
             album_files,
             walk_files,
+            close_after: None,
             mail_close: None,
             question_close: None,
             agent_starts: Vec::new(),
@@ -3333,7 +3336,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
         if let Some(report) = result.mail_close.as_ref() {
             print_mail_close_block(report, false);
         }
-        print_agent_starts(result);
+        print_close_results(result);
         print_question_close(result);
         if let Some(report) = result.agent_todo.as_ref() {
             print_agent_todo_block(report, false);
@@ -3391,7 +3394,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
     if let Some(report) = result.mail_close.as_ref() {
         print_mail_close_block(report, false);
     }
-    print_agent_starts(result);
+    print_close_results(result);
     print_question_close(result);
     if let Some(report) = result.agent_todo.as_ref() {
         print_agent_todo_block(report, false);
@@ -3401,7 +3404,10 @@ pub(super) fn print_human_success(result: &CaptureResult) {
 
 /// The agents that no completion line has named, such as those behind a
 /// subtask that closed with its parent.
-fn print_agent_starts(result: &CaptureResult) {
+fn print_close_results(result: &CaptureResult) {
+    if let Some(report) = &result.close_after {
+        println!("  {}", report.message);
+    }
     let items = if result.captures.is_empty() {
         std::slice::from_ref(&result.item)
     } else {

@@ -6,6 +6,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
+  close-after    Finish tasks waiting on completed tasks
   demote         Turn a task back into a requirement or a note
   merge          Fold tasks into a task, drawer, record, notebook, or section
   move           Move open tasks between notes and repair vault links
@@ -22,6 +23,7 @@ Options:
 
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task close-after -d db:ship  Preview what finishing Ship would close
   bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links

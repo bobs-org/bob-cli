@@ -3935,3 +3935,41 @@ reading task this way marks its reference read just as a manual finish does.
 The shared examples in `tests/fixtures/close_after/vectors.json` cover the
 setting, the exact edits, held and waiting tasks, and the words shown
 before and after a close. The plugins use a byte-for-byte copy.
+
+### 25.5 Preview or repair a missed close {#close-after-command}
+
+Pass the task you finished. To see what would happen before you finish it,
+use the first command. The second applies the rule after the finish.
+
+```bash
+bob task close-after -d work:build
+bob task close-after work:build
+```
+
+Use one or more `note:block-id` or `[[note#^block-id]]` locators. A live run
+refuses the whole request with `task_not_done` if any supplied task is open.
+A dry run treats open tasks as Done for planning only. Neither mode changes
+the supplied tasks. A second run with nothing left to close writes nothing.
+When repairing several finishes together Bob uses the latest recorded close
+minute, falling back to the current minute if none was recorded.
+
+Like [`bob task relate`](#md9-bob-task-relate), a live run locks the vault,
+syncs before and after, checks its inputs before writing and commits the
+changed files together. Use `-o` to skip both syncs and commit locally.
+`-r SECONDS` sets the lock and retry budget (60 by default, 0 to fail fast).
+
+With `-f json`, schema version 1 reports the following lists.
+
+| Field | Contents |
+| --- | --- |
+| `tasks` | The supplied tasks, once each, in input order. |
+| `closed` | Each waiting task Bob finishes, with its exact `before` and `after` lines, excluding the line ending. |
+| `held` | Tasks Bob leaves open, each with a [reason](#253-what-stays-open) and a readable `message`. |
+| `waiting` | Tasks with a link still unmet. They stay out of the notice. |
+
+Every row has a vault-relative `path`, one-based `line`, `block_id` (null
+for an unnamed task) and `title`. The top-level `message` is the notice,
+or an empty string. `planned_paths` and `write_images` describe the intended
+writes, including each path's before and after SHA-256 hashes. Check `ok`,
+`applied`, `deferred`, `recovery`, `warnings`, `commit` and `error` for
+the outcome. A preview has no applied paths or commit.

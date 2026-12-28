@@ -65,7 +65,7 @@ pub(crate) struct Plan {
     pub(crate) message: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Row {
     pub(crate) path: PathBuf,
     pub(crate) block_id: Option<String>,
@@ -74,7 +74,7 @@ pub(crate) struct Row {
     pub(crate) title: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Closed {
     #[serde(flatten)]
     pub(crate) task: Row,
@@ -82,7 +82,7 @@ pub(crate) struct Closed {
     pub(crate) after: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Held {
     #[serde(flatten)]
     pub(crate) task: Row,

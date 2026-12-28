@@ -86,6 +86,7 @@ mod agent_signature;
 mod album_index;
 mod assembly;
 mod clip_sites;
+mod close_after;
 mod commit;
 mod draft_backward;
 mod draft_forward;

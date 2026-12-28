@@ -1872,6 +1872,9 @@ fn apply_offer_close_post_pass(
             let Some(offer) = row.offer.as_ref() else {
                 return;
             };
+            if offer.verdict.is_some() {
+                return;
+            }
             let key = offer.key.clone();
             let group = offer.group;
             let prior_refusal =
@@ -2126,7 +2129,12 @@ fn keep_unblocked_row(
     bob_dir: &Path,
     tasks_settings: &crate::native::task_status_hooks::TasksSettings,
 ) -> bool {
-    if row.offer.is_some() {
+    if let Some(offer) = &row.offer {
+        // A second net pass after close-after must keep a card verdict
+        // as a receipt, though the row is no longer selectable.
+        if offer.verdict.is_some() {
+            return true;
+        }
         if !successor_task_is_open(row, planner, bob_dir, tasks_settings) {
             return false;
         }

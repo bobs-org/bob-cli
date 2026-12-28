@@ -66,6 +66,7 @@ pub(crate) mod cli;
 mod clip_blocks;
 pub(crate) mod clip_expand;
 mod clip_sites;
+mod close_after;
 mod commit;
 mod confirm_command;
 mod copy_text;
@@ -220,6 +221,7 @@ use todo_rows::*;
 pub(crate) use agent_needs::tags_agent;
 pub(crate) use batch::{CaptureBatchPlanner, StagedTextFile};
 pub(crate) use block_diff::block_depths;
+pub(crate) use close_after::prepare_close_after;
 pub(crate) use commit::{
     changed_after_planning, read_failed, validate_target_parent,
     write_staged_files, write_staged_files_guarded,
@@ -246,10 +248,9 @@ pub(crate) use pomodoro_insert::{
     insertion_text_preserving_line_endings, select_default_pomodoro_line,
     DefaultPomodoroBranch, DefaultPomodoroSelection,
 };
-#[allow(unused_imports)] // consumed by the relate command phase
 pub(crate) use relation_gesture::{
-    encode_relation_draft, prepare_relation_gesture, PreparedRelationGesture,
-    RelationGestureError, RelationGestureRequest,
+    prepare_relation_gesture, PreparedRelationGesture, RelationGestureError,
+    RelationGestureRequest,
 };
 pub(crate) use row_links::row_born_open;
 pub(crate) use sections::{
@@ -735,6 +736,7 @@ fn capture_finish(
         batch.album_files,
         batch.walk_files,
     );
+    result.close_after = batch.close_after;
     result.mail_close = batch.mail_close;
     result.question_close = question_close;
     result.agent_starts = agent_starts;

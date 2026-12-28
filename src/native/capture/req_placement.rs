@@ -551,6 +551,7 @@ mod tests {
             req_jump: None,
             req_aware: false,
             req_outcomes: Vec::new(),
+            close_after: None,
             mail_close: None,
             agent_needs: Default::default(),
             agent_links: Default::default(),

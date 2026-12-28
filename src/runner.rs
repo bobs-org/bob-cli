@@ -302,6 +302,14 @@ const TASK_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "close-after",
+        about: "Finish tasks waiting on completed tasks",
+        leaf: Leaf {
+            native_command: NativeCommand::TaskCloseAfter,
+            script_command: None,
+        },
+    },
+    Member {
         name: "demote",
         about: "Turn a task back into a requirement or a note",
         leaf: Leaf {
@@ -502,6 +510,7 @@ Run 'bob snooze <command> --help' for command options.";
 const TASK_AFTER_HELP: &str = "\
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task close-after -d db:ship  Preview what finishing Ship would close
   bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links
@@ -3522,6 +3531,7 @@ mod tests {
             NativeCommand::Query,
             NativeCommand::Highlights,
             NativeCommand::MoveDoneTasks,
+            NativeCommand::TaskCloseAfter,
             NativeCommand::TaskDemote,
             NativeCommand::TaskMerge,
             NativeCommand::TaskMove,

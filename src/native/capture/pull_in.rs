@@ -20,7 +20,26 @@ pub(super) fn plan_with_pull_in_using(
         &CaptureRequest,
     ) -> Result<PlannedCaptureBatch, CaptureError>,
 ) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
-    plan_with_pull_in_using_mut(request, &mut plan)
+    let result = plan_with_pull_in_using_mut(request, &mut plan)?;
+    // "All" usually needs no probe. But an early offer may have just
+    // parked a task that the final close would have removed from the
+    // card. Use the unselected card's surviving keys in that case.
+    if matches!(request.selection, SuccessorSelection::All)
+        && let Some(notice) = &result.0.close_after
+        && notice.held.iter().any(|held| {
+            held.reason == crate::native::task_complete::close_after::Reason::PlannedToday
+                && result.0.items.iter().any(|item| {
+                    all_offer_rows(&item.result).any(|row| {
+                        row.link.is_some()
+                            && held.task.path == Path::new(&row.note_path)
+                            && held.task.block_id.as_deref() == Some(row.block_id.as_str())
+                    })
+                })
+        })
+    {
+        return plan_with_card_selection(request, &mut plan);
+    }
+    Ok(result)
 }
 
 fn plan_with_pull_in_using_mut(

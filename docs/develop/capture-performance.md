@@ -966,6 +966,28 @@ per binary, 60 runs for the row drafts and 40 for the menus. The row drafts writ
 baseline. The suite times all of one binary before the other, so a burst of other work lands
 on one side. Repeat a surprising lane in random order before you believe it.
 
+## Close-after links
+
+On Apollo (Linux), `scripts/dev/bench_capture` compared debug builds of
+`d149711e7` and the close-after change on the same 102-note test vault.
+The 100-line work note contains Ship and 95 other tasks. One report in a
+separate note waits on Ship. Both builds enabled `relations.close_after_labels`
+and used private caches. After five warmups, each lane ran 120 pairs in
+randomized order using the script's `dry_run_argv`, `invoke` and `percentile`.
+
+| Dry run | Before p50 / p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | --- | --- | --- |
+| `dry-run-plain` (`buy milk`) | 55.5 / 70.3 | 53.8 / 66.1 | 1205 → 1205 |
+| `dry-run-link` with `--link-draft '!work:ship'` | 158.5 / 201.3 | 189.1 / 226.5 | 1968 → 2274 |
+
+Plain capture skips the close-after scan. The close now previews the
+report's exact edit and its notice. Its p95 rose 12.5%, within the 20% limit.
+Both close measurements exceed 150 ms on this debug build. The Mac budget
+needs a separate measurement on the Mac.
+
+Run this comparison after the Rust suite exits. During the suite an
+80-pair run put the close at 268.0 / 369.6 ms p95 (before / after).
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

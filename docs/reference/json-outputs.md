@@ -148,14 +148,10 @@ Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_h
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
 | `bob attachments origin` | `-f json` | `path`, `origin` (`{source, display, host, ts, via, state}`) or `null`, and `warnings` | `schema_version: 1` | [Attachment origins](../attachments.md#resolution) |
 | `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, `description_note`, `needs_description`, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
-| `bob task relate` | `-f json` | Relation changes, pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
+| `bob task relate` | `-f json` | Relation changes, optional [`close_after`](json-capture.md#relation-labels), pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
 
-[Close-after labels](../task-relations.md#25-close-after-labels) add
-`close_after_labels` (nonzero count) and `closes_after` on list rows,
-`capture-parse` spans and `capture-complete` candidates. Show
-`relation_close_after.message` in the picker and
-`relation_updates[].close_after_message` in `bob task relate` and
-`bob capture` previews.
+`bob relations list` includes `close_after_labels` when nonzero.
+See [close-after preview fields](json-capture.md#relation-labels).
 
 A [missing required description](../task-relations.md#rv11-describing-a-label)
 aborts even dry runs with `relation_label_undescribed`.
@@ -169,6 +165,7 @@ aborts even dry runs with `relation_label_undescribed`.
 | `bob task move` | `-f json` | Move plan and repaired-link report | `schema_version: 1` | [Task move](../task-move.md) |
 | `bob task restore` | `-f json` | Same move report for an archive source: `moves[]` carries the bound or `-d` destination, `status_symbol` reflects `--reopen`, commit subject is `bob task restore …`; `agent_todo` when a reopened request has [TODOs to confirm](../task-todos.md#confirm) | `schema_version: 1` | [Task archive](../task-archive.md#restore) |
 | `bob task archive` | `-f json` | Moves, holds, skips, link repairs, renames, diagnostics, Git and exit results; `-n` previews | `schema_version: 2` | [Task archive](../task-archive.md#json) |
+| `bob task close-after` | `-f json` | `tasks[]`, `closed[]`, `held[]`, `waiting[]`, `message`, `planned_paths`, `write_images`, `applied`, `warnings`, sync and commit results, `error` | `schema_version: 1` | [Close-after results](../task-relations.md#close-after-command) |
 | `bob task merge` | `-f json` | `merges[]` with locations, outcome and repairs, `summary`, `planned_paths`, `write_images`, `pull_in`, write paths, Git results and error | `schema_version: 1` | [Task merge](../task-merge.md#9-command-line) |
 | `bob task rename-drawer` | `-f json` | Rename plan (`OLD NEW`) for whole-bold task drawers and eligible project sections | `schema_version: 1` | [Renaming drawers](../task-requirements.md#35-renaming-drawers) |
 | `bob task split` | `-f json` | `candidates[]`, `splits[]` with owner, new tasks, stubs, placement, cursor, notice, and clamped counts; `renamed_block_ids[]`; write paths, Git results, and error; `agent_todo` when a new request has [TODOs to confirm](../task-todos.md#confirm) | `schema_version: 1` | [Task split](../task-split.md#3-command-line) |
