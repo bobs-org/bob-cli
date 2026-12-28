@@ -21,6 +21,7 @@ use std::{
     rc::Rc,
 };
 
+pub(crate) use crate::native::task_relations::replacements::Place;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 pub(crate) use words::{chip, launch_sentence, unfinished};
@@ -34,16 +35,12 @@ use super::{
 use crate::native::{
     agent_tags,
     capture::line_spans,
-    config::{
-        self,
-        relations::{merge_hold_keys, DependentsPolicy, RelationsConfig},
-    },
+    config::{self, relations::RelationsConfig},
     daily_headline::display_text,
     note_tasks::{self, BlockIdLookup, NoteTaskScan, NoteTaskSettings},
-    relation_labels::relation_label_key,
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_dependencies::parse::{parse_dependency_line, DependencyLine},
-    task_relations::{parse::parse_links_line, LinksLine},
+    task_relations::replacements::{follow, End, Link, Replacements},
     task_reqs,
     task_warning_row::WarningKind,
     vault_links::LinkResolution,
@@ -222,10 +219,7 @@ pub(crate) fn title_of(description: &str, folder: &str) -> String {
 pub(crate) struct WaitRule {
     /// Label key and configured spelling, in config order.
     labels: Vec<(String, String)>,
-    /// Labels that close their source as done and name its replacement.
-    replaces_done: BTreeSet<String>,
-    /// The same for labels that cancel their source, merges included.
-    replaces_canceled: BTreeSet<String>,
+    replacements: Replacements,
 }
 
 impl WaitRule {
@@ -248,23 +242,13 @@ impl WaitRule {
                 format!("{problem}; fix it before any agent starts"),
             ));
         }
-        let moving = |labels: &[config::relations::CancelLabel]| {
-            labels
-                .iter()
-                .filter(|label| label.dependents == DependentsPolicy::Move)
-                .map(|label| label.key.clone())
-                .collect::<BTreeSet<_>>()
-        };
-        let mut replaces_canceled = moving(&relations.cancel_labels);
-        replaces_canceled.extend(merge_hold_keys(relations));
         Ok(Self {
             labels: relations
                 .agent_wait_labels
                 .iter()
                 .map(|label| (label.key.clone(), label.name.clone()))
                 .collect(),
-            replaces_done: moving(&relations.complete_labels),
-            replaces_canceled,
+            replacements: Replacements::new(relations),
         })
     }
 
@@ -309,37 +293,6 @@ pub(crate) trait NoteSource {
 
     /// The text of a note that [`Self::resolve`] found.
     fn read(&mut self, note: &Path) -> Option<String>;
-}
-
-/// One task line in the vault.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Place {
-    pub(crate) path: PathBuf,
-    /// Zero-based.
-    pub(crate) line: usize,
-}
-
-impl Place {
-    pub(crate) fn new(path: &Path, line: usize) -> Self {
-        Self {
-            path: path.to_path_buf(),
-            line,
-        }
-    }
-
-    /// A task that is not in any note yet, so nothing can wait for it.
-    pub(crate) fn unwritten() -> Self {
-        Self::new(Path::new(""), 0)
-    }
-}
-
-/// One entry of a LINKS or Depends On line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Link {
-    /// The label's key. A Depends On entry has none.
-    label: Option<String>,
-    note: String,
-    block: String,
 }
 
 /// What the rule needs from one task.
@@ -437,8 +390,10 @@ impl<'a> Waits<'a> {
             .iter()
             .filter_map(|link| Some((rule.holds(link)?, link)))
             .map(|(label, link)| {
-                let verdict =
-                    self.judge(vault, path, link, &source, &mut Vec::new());
+                let target = self
+                    .find(vault, path, link)
+                    .map_err(|why| (why, link.clone()));
+                let verdict = self.judge(vault, target, &source);
                 Wait::new(label, verdict)
             })
             .collect()
@@ -455,7 +410,7 @@ impl<'a> Waits<'a> {
     ) -> Option<Wait> {
         self.note(vault, &target.path)?;
         self.task(&target)?;
-        let verdict = self.judge_task(vault, target, source, &mut Vec::new());
+        let verdict = self.judge(vault, Ok(target), source);
         Some(Wait::new(label, verdict))
     }
 
@@ -551,7 +506,7 @@ impl<'a> Waits<'a> {
         for row in children {
             match (row.role, row.kind) {
                 (AnatomyRole::Link, Some("links")) => {
-                    found.links.extend(links_of(line(row.line_index)));
+                    found.links.extend(Link::on_line(line(row.line_index)));
                 }
                 (AnatomyRole::Link, Some("depends-on")) => {
                     found
@@ -567,91 +522,65 @@ impl<'a> Waits<'a> {
         Some(found)
     }
 
-    /// Judge the task a link leads to. `trail` holds the replaced tasks that
-    /// led here.
+    /// The first of the most urgent verdicts across all replacements.
     fn judge(
         &mut self,
         vault: &mut dyn NoteSource,
-        from: &Path,
-        link: &Link,
+        target: Result<Place, (Reason, Link)>,
         source: &Place,
-        trail: &mut Vec<Place>,
     ) -> Verdict {
-        match self.find(vault, from, link) {
-            Ok(place) => self.judge_task(vault, place, source, trail),
-            Err(reason) => Verdict {
-                reason,
-                locator: None,
-                title: format!("{}#^{}", link.note, link.block),
-                through: self.locators(trail),
-                run: None,
-            },
-        }
-    }
-
-    fn locators(&self, trail: &[Place]) -> Vec<String> {
-        trail
-            .iter()
-            .filter_map(|place| self.task(place))
-            .map(|task| task.locator)
-            .collect()
-    }
-
-    /// Judge the task at a place in a note that is already read.
-    fn judge_task(
-        &mut self,
-        vault: &mut dyn NoteSource,
-        place: Place,
-        source: &Place,
-        trail: &mut Vec<Place>,
-    ) -> Verdict {
-        let task = self.task(&place).expect("only a task's place is judged");
-        let is_loop = place == *source || trail.contains(&place);
-        let replacements = self.replacements(&task);
-        if !is_loop && !replacements.is_empty() {
-            trail.push(place.clone());
-            let verdict = replacements
-                .iter()
-                .map(|link| self.judge(vault, &place.path, link, source, trail))
-                // The first of the most urgent ones.
-                .min_by_key(|verdict| verdict.reason.state());
-            trail.pop();
-            return verdict.expect("a replaced task has a replacement");
-        }
-        let (mut reason, mut run) = if is_loop {
-            (Reason::Loop, None)
-        } else {
-            self.standing(&task)
-        };
-        if reason != Reason::Loop
-            && self.is_unfinished(&task)
-            && self.leads_back(vault, place, source)
-        {
-            reason = Reason::Loop;
-            run = None;
-        }
-        Verdict {
-            reason,
-            locator: Some(task.locator),
-            title: task.title,
-            through: self.locators(trail),
-            run,
-        }
-    }
-
-    /// The links that name what took a closed task's place. A label counts
-    /// only when it closes a task the way this one is closed.
-    fn replacements(&self, task: &Task) -> Vec<Link> {
-        let labels = match task.lane {
-            Lane::Done => &self.rule.replaces_done,
-            Lane::Cancelled => &self.rule.replaces_canceled,
-            _ => return Vec::new(),
-        };
-        let mut links = task.links.clone();
-        links.retain(|link| {
-            link.label.as_ref().is_some_and(|key| labels.contains(key))
+        let rule = self.rule;
+        let branches = follow(source, target, |place| {
+            let task = self.task(place).expect("resolved task");
+            rule.replacements
+                .links(task.lane, &task.links)
+                .map(|link| {
+                    self.find(vault, &place.path, link)
+                        .map_err(|why| (why, link.clone()))
+                })
+                .collect()
         });
-        links
+        branches
+            .into_iter()
+            .map(|branch| {
+                let through = branch
+                    .through
+                    .iter()
+                    .filter_map(|place| self.task(place))
+                    .map(|task| task.locator)
+                    .collect();
+                let (place, is_loop) = match branch.end {
+                    End::Missing((reason, link)) => {
+                        return Verdict {
+                            reason,
+                            locator: None,
+                            title: format!("{}#^{}", link.note, link.block),
+                            through,
+                            run: None,
+                        }
+                    }
+                    End::Loop(place) => (place, true),
+                    End::Task(place) => (place, false),
+                };
+                let task = self.task(&place).expect("resolved task");
+                let (reason, run) = if is_loop
+                    || (self.is_unfinished(&task)
+                        && self.leads_back(vault, place, source))
+                {
+                    (Reason::Loop, None)
+                } else {
+                    self.standing(&task)
+                };
+                Verdict {
+                    reason,
+                    locator: Some(task.locator),
+                    title: task.title,
+                    through,
+                    run,
+                }
+            })
+            .min_by_key(|verdict| verdict.reason.state())
+            .expect("every link has a verdict")
     }
 
     /// How far one task has come, whatever it waits for itself, and the agent
@@ -744,7 +673,12 @@ impl<'a> Waits<'a> {
         let Some(task) = self.task(place) else {
             return Vec::new();
         };
-        let mut links = self.replacements(&task);
+        let mut links: Vec<_> = self
+            .rule
+            .replacements
+            .links(task.lane, &task.links)
+            .cloned()
+            .collect();
         let mut prerequisites = Vec::new();
         if self.is_unfinished(&task) {
             links = task.links;
@@ -789,21 +723,6 @@ fn run_reason(run: &Run) -> Reason {
         AgentState::Unknown => Reason::AgentUnknown,
         AgentState::Dropped => Reason::AgentDropped,
     }
-}
-
-/// The entries of a LINKS line. A malformed line has none.
-fn links_of(line: &str) -> Vec<Link> {
-    let LinksLine::Accepted { entries, .. } = parse_links_line(line) else {
-        return Vec::new();
-    };
-    entries
-        .into_iter()
-        .map(|entry| Link {
-            label: entry.label.as_deref().map(relation_label_key),
-            note: entry.target,
-            block: entry.block_id,
-        })
-        .collect()
 }
 
 fn prerequisites_of(line: &str) -> Vec<Link> {

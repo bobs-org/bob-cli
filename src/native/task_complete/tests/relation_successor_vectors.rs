@@ -157,6 +157,7 @@ fn key_vectors_cover_effects_inverse_hints_and_legacy_close_views() {
                 LabelEffect::Cancel => "cancel",
                 LabelEffect::Complete => "complete",
                 LabelEffect::Merge => "merge",
+                LabelEffect::CloseAfter => "close_after",
                 LabelEffect::Successor => "successor",
             });
         assert_eq!(actual_effect, expected_effect, "{id} effect");

@@ -422,3 +422,39 @@ fn a_reversed_rename_drops_the_sentence_and_asks_for_a_new_one() {
         fixture.json(&["rename", "-r", "-d", "built on by", "builds on"]);
     assert_success(&output);
 }
+
+#[test]
+fn close_after_is_known_before_its_first_link_and_rename_warns() {
+    let fixture = fixture("bob-cli-relations-close-after");
+    let label = "closed after";
+    assert!(fixture.row(label).is_null());
+    write_file(
+        &fixture.cache.join("config.yml"),
+        "relations: {close_after_labels: [Closed After]}\n",
+    );
+    let row = fixture.row(label);
+    assert_eq!(row["configured"], true);
+    assert_eq!(row["undescribed"], true);
+    assert_eq!(row["inverse"], "closes");
+    assert!(row.get("completes_source").is_none());
+    let (output, preview) = fixture.json(&["rename", "-d", "builds on", label]);
+    assert_success(&output);
+    assert!(
+        preview["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| {
+                warning.as_str().is_some_and(|text| {
+                    text.contains("relations.close_after_labels")
+                })
+            }),
+        "{preview}"
+    );
+    let described = fixture.describe(label, "It finishes with the other task.");
+    assert_eq!(described["label"], "Closed After");
+    assert_eq!(
+        fixture.row(label)["description"],
+        "It finishes with the other task."
+    );
+}

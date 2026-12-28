@@ -260,16 +260,25 @@ pub(crate) fn open_subtask_count(
     lines: &[capture::LineSpan<'_>],
     source: &note_tasks::NoteTask,
 ) -> usize {
+    open_subtasks(tasks, lines, source).count()
+}
+
+/// The actual rows, so a staged close can account for children that
+/// finish in the same step.
+pub(crate) fn open_subtasks<'a>(
+    tasks: &'a [note_tasks::NoteTask],
+    lines: &'a [capture::LineSpan<'_>],
+    source: &'a note_tasks::NoteTask,
+) -> impl Iterator<Item = &'a note_tasks::NoteTask> {
     tasks
         .iter()
-        .filter(|task| task.line_index > source.line_index)
+        .filter(move |task| task.line_index > source.line_index)
         .filter(|task| task.status_type.is_open())
-        .filter(|task| {
+        .filter(move |task| {
             lines
                 .get(task.line_index)
                 .is_some_and(|line| line.end <= source.block_end)
         })
-        .count()
 }
 
 /// The refusal for a source that still has open subtasks, if it has any.

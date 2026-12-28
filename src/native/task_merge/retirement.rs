@@ -19,7 +19,7 @@ use std::{
 use super::{
     super::{
         capture_pomodoros,
-        config::relations::{CancelLabel, AGENT_WAIT_LIST},
+        config::relations::{CancelLabel, AGENT_WAIT_LIST, CLOSE_AFTER_LIST},
         dependent_moves::{
             absorb_plain_links_between, dependent_waits_on,
             find_open_dependents, plan_dependent_moves, remove_blocks_entry,
@@ -1322,17 +1322,13 @@ pub(crate) fn apply_retirement(
     Ok((staged, reports))
 }
 
-/// The shared overlap-removal rule for MG19, operating on named
-/// normalized effect lists. Every key present in more than one list is
-/// dropped from all of them with exactly one warning per key. Only
-/// `successor_labels` and `agent_wait_labels` may share one.
-///
-/// Three-list callers (the relations parser) keep their byte-identical
-/// warnings; a fourth `merge_labels` list adds the merge-aware copy.
+/// Return keys dropped from the existing lists, keys skipped in the
+/// lower-priority close-after list, and one warning per conflict. Only
+/// successor and agent wait may share a label.
 pub(crate) fn overlapping_effect_keys(
     path_display: &str,
     lists: &[(&str, Vec<(String, String)>)],
-) -> (BTreeSet<String>, Vec<String>) {
+) -> (BTreeSet<String>, BTreeSet<String>, Vec<String>) {
     let mut membership: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -1349,18 +1345,31 @@ pub(crate) fn overlapping_effect_keys(
         }
     }
     let mut drop_keys = BTreeSet::new();
+    let mut skipped_after = BTreeSet::new();
     let mut warnings = Vec::new();
     for key in order {
-        let holders = membership.get(&key).cloned().unwrap_or_default();
+        let mut holders = membership.remove(&key).unwrap_or_default();
+        if holders.len() <= 1 {
+            continue;
+        }
+        let name = &names[&key];
+        let after = holders.remove(CLOSE_AFTER_LIST);
+        if after {
+            skipped_after.insert(key.clone());
+        }
         // A label may offer its source to Bryan and hold its agent too.
         let offers_and_holds = holders.len() == 2
             && holders.contains("successor_labels")
             && holders.contains(AGENT_WAIT_LIST);
-        if holders.len() <= 1 || offers_and_holds {
+        if holders.len() == 1 || offers_and_holds {
+            if after {
+                warnings.push(format!(
+                    "relations: “{name}” already has an effect in {path_display}; skipping it in {CLOSE_AFTER_LIST}"
+                ));
+            }
             continue;
         }
         drop_keys.insert(key.clone());
-        let name = names.get(&key).cloned().unwrap_or_default();
         let has_merge = holders.contains("merge_labels");
         let only_cancel_complete = holders.len() == 2
             && holders.contains("cancel_labels")
@@ -1392,5 +1401,5 @@ pub(crate) fn overlapping_effect_keys(
             ));
         }
     }
-    (drop_keys, warnings)
+    (drop_keys, skipped_after, warnings)
 }

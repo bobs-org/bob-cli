@@ -5,6 +5,9 @@
 //! No user-visible behavior changes here; later phases call into this
 //! module. Keep everything `pub(crate)`.
 
+// The capture and accept phases wire this snapshot planner into writers.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod close_after;
 pub(crate) mod keep_moving;
 #[allow(dead_code)]
 pub(crate) mod offer_close;

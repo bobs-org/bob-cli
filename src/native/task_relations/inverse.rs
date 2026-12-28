@@ -9,6 +9,7 @@ use super::label::collapse_label_text;
 
 /// Named pairs the `‹participle› by` rule cannot produce.
 pub(crate) const NAMED_PAIRS: &[(&str, &str)] = &[
+    ("closed after", "closes"),
     ("duplicate of", "duplicated by"),
     ("follow-up of", "followed up by"),
     ("merged into", "merged from"),

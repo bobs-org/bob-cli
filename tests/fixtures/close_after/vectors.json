@@ -1,0 +1,982 @@
+{
+  "description": "Close-after §25. Each vector is a fresh snapshot after the triggering gesture. Paths are relative and lines one-based. Events name transitions in this gesture. Held maps unchanged rows to reasons. An optional day overrides the post-gesture ledger, config replaces the default YAML, and unreadable paths exist only in the index. Settings list normalized keys and effects kept on overlap. Words use Some report as source and Build it as target.",
+  "defaults": {
+    "config": "relations:\n  close_after_labels: [closed after, finished with]\n  cancel_labels: [{label: superseded by, dependents: move}, obsoleted by]\n  complete_labels: [{label: implemented by, dependents: move}, answered by]\n  merge_labels: [duplicate of]\nquestions:\n  type: QUESTION\n  album: question\n",
+    "minute": "2026-12-28T09:14",
+    "day_path": "2026/20261228.md"
+  },
+  "settings": [
+    {
+      "yaml": "{}",
+      "keys": [],
+      "warnings": 0
+    },
+    {
+      "yaml": "relations: {close_after_labels: null}",
+      "keys": [],
+      "warnings": 0
+    },
+    {
+      "yaml": "relations: {close_after_labels: []}",
+      "keys": [],
+      "warnings": 0
+    },
+    {
+      "yaml": "relations: {close_after_labels: closed after}",
+      "keys": [],
+      "warnings": 1
+    },
+    {
+      "yaml": "relations: {close_after_labels: [' Closed  After: ', CLOSED AFTER, finished with]}",
+      "keys": [
+        "closed after",
+        "finished with"
+      ],
+      "warnings": 0
+    },
+    {
+      "yaml": "relations: {close_after_labels: [7, 'bad | name', recurred to, {label: a, dependents: move}, valid]}",
+      "keys": [
+        "valid"
+      ],
+      "warnings": 4
+    },
+    {
+      "yaml": "relations: {cancel_labels: [closed after], close_after_labels: [Closed After, keep]}",
+      "keys": [
+        "keep"
+      ],
+      "warnings": 1,
+      "kept": [
+        "cancel_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {complete_labels: [closed after], close_after_labels: [Closed After, keep]}",
+      "keys": [
+        "keep"
+      ],
+      "warnings": 1,
+      "kept": [
+        "complete_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {successor_labels: [closed after], close_after_labels: [Closed After, keep]}",
+      "keys": [
+        "keep"
+      ],
+      "warnings": 1,
+      "kept": [
+        "successor_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {merge_labels: [closed after], close_after_labels: [Closed After, keep]}",
+      "keys": [
+        "keep"
+      ],
+      "warnings": 1,
+      "kept": [
+        "merge_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {agent_wait_labels: [closed after], close_after_labels: [Closed After, keep]}",
+      "keys": [
+        "keep"
+      ],
+      "warnings": 1,
+      "kept": [
+        "agent_wait_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {successor_labels: [closed after], agent_wait_labels: [Closed after], close_after_labels: [closed after]}",
+      "keys": [],
+      "warnings": 1,
+      "kept": [
+        "successor_labels",
+        "agent_wait_labels"
+      ]
+    },
+    {
+      "yaml": "relations: {cancel_labels: [closed after], complete_labels: [closed after], close_after_labels: [closed after]}",
+      "keys": [],
+      "warnings": 1
+    }
+  ],
+  "words": {
+    "label": "closed after",
+    "inverse": "closes",
+    "badge": "✓ completes later",
+    "list": "closed after   ✓ completes later   ⇄ closes",
+    "before": "✓ Completes “Some report” when “Build it” is done",
+    "replaced": "✓ Completes “Some report” when “Build it v2” is done · it replaced “Build it”",
+    "already_closed": "“Build it” is already closed · “Some report” won't close by itself",
+    "accept": "Accepting also closes “Some report”",
+    "chip": "🪢 linked from   closes (○ Some report)"
+  },
+  "vectors": [
+    {
+      "id": "CA1",
+      "name": "Done closes the waiting task at the same minute",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": [],
+      "message": "✓ Build it · also closed “Some report”",
+      "after": "- [x] #task Some report [closed_at:: 2026-12-28T09:14] [completion:: 2026-12-28] ^r"
+    },
+    {
+      "id": "CA2",
+      "name": "No setting, no closes",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "config": "{}",
+      "message": ""
+    },
+    {
+      "id": "CA3",
+      "name": "Adding a link to a closed task is not an event",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA4",
+      "name": "Reopened task and unrelated close",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [x] #task Another ^other\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:2"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA5",
+      "name": "An open target cannot start a close",
+      "notes": {
+        "work.md": "- [ ] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA6",
+      "name": "One unmet link keeps the task waiting quietly",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [ ] #task More ^m\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** Closed AFTER [[work#^build]] • finished with [[work#^m]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA7",
+      "name": "Last target wins regardless of link order, only once",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [x] #task More ^m\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** finished with [[work#^m]] • Closed AFTER [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:2",
+        "work.md:1",
+        "work.md:2"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA8",
+      "name": "An idless source closes by line, including in the same note",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [ ] #task Some report\n\t- 🪢 **LINKS:** closed after [[#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "work.md:2"
+      ],
+      "held": {},
+      "waiting": [],
+      "after": "- [x] #task Some report [closed_at:: 2026-12-28T09:14] [completion:: 2026-12-28]"
+    },
+    {
+      "id": "CA9",
+      "name": "Cancellation without replacement leaves the report open",
+      "notes": {
+        "work.md": "- [-] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "canceled"
+      },
+      "waiting": [],
+      "message": "“Some report” was waiting for this · still open"
+    },
+    {
+      "id": "CA10",
+      "name": "A complete label that moves work is followed even on Done",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[#^v2]]\n- [ ] #task Build it v2 ^v2\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA11",
+      "name": "Done replacement closes the report with the original",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[#^v2]]\n- [x] #task Build it v2 ^v2\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA12",
+      "name": "A merge and a replacement lead to the task finished now",
+      "notes": {
+        "work.md": "- [-] #task Build it ^build\n\t- 🪢 **LINKS:** merged into [[#^plan]]\n- [-] #task Old ^plan\n\t- 🪢 **LINKS:** superseded by [[next#^v2]]\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n",
+        "next.md": "- [x] #task Build it v2 ^v2\n"
+      },
+      "events": [
+        "next.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA13",
+      "name": "A configured merge waits for its replacement",
+      "notes": {
+        "work.md": "- [-] #task Build it ^build\n\t- 🪢 **LINKS:** duplicate of [[#^v2]]\n- [ ] #task Build it v2 ^v2\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA14",
+      "name": "Free and mismatched labels leave a done target speaking for itself",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** answered by [[#^more]] • superseded by [[#^old]]\n- [ ] #task More ^more\n- [ ] #task Old ^old\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA15",
+      "name": "Free cancellation holds",
+      "notes": {
+        "work.md": "- [-] #task Build it ^build\n\t- 🪢 **LINKS:** obsoleted by [[#^v2]]\n- [x] #task More ^v2\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "canceled"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA16",
+      "name": "Every branch of a replacement must finish",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[#^m]] • implemented by [[#^n]]\n- [x] #task One ^m\n- [ ] #task Two ^n\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA17",
+      "name": "Replacement loop is unresolved",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[#^m]]\n- [x] #task Again ^m\n\t- 🪢 **LINKS:** implemented by [[#^build]]\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA18",
+      "name": "Chains and a diamond complete once, even in reverse order",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Last ^last\n\t- 🪢 **LINKS:** closed after [[#^r]] • closed after [[#^mid]]\n- [ ] #task Middle ^mid\n\t- 🪢 **LINKS:** closed after [[#^r]]\n- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:5",
+        "reports.md:3",
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": [],
+      "message": "✓ Build it · also closed “Some report” and “Middle” · and 1 more"
+    },
+    {
+      "id": "CA19",
+      "name": "An open cycle never starts itself",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]] • closed after [[#^mid]]\n- [ ] #task Middle ^mid\n\t- 🪢 **LINKS:** closed after [[#^r]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA20",
+      "name": "A cycle broken by a manual finish ends once",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** closed after [[reports#^r]]\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA21",
+      "name": "In Progress, scheduled for later, or struck in an open entry",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [/] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [?] #task Later [scheduled:: 2027-01-01] ^later\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1",
+        "reports.md:3"
+      ],
+      "held": {},
+      "waiting": [],
+      "day": "## Pomodoros\n\n- [ ] CAPTURE ()\n  - ~~[[reports#^r]]~~\n- [x] DONE (0800-0830)\n  - [[reports#^later]]\n"
+    },
+    {
+      "id": "CA22",
+      "name": "Only a live link in the final day holds",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "planned_today"
+      },
+      "waiting": [],
+      "day": "## Pomodoros\n\n- [ ] CAPTURE ()\n  - [[reports#^r]]\n",
+      "message": "✓ Build it · “Some report” stays open: it is in today's plan"
+    },
+    {
+      "id": "CA23",
+      "name": "Open prerequisite holds",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [ ] #task Check ^more\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- ⛓️ **DEPENDS ON:** [[work#^more]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "blocked"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA24",
+      "name": "Closed prerequisite releases even a Blocked row",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [?] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- ⛓️ **DEPENDS ON:** [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA25",
+      "name": "Pending requirement holds",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- [ ] Read it\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "open_requirement"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA26",
+      "name": "Nested task holds its parent",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- [ ] #task Check ^kid\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "open_subtask"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA27",
+      "name": "Dropped requirements and closed children do not hold",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- [-] Read it\n\t- [x] #task Check ^kid\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA28",
+      "name": "Repeated",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Review [repeat:: every week] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "repeats"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA29",
+      "name": "Question",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task What next? [type:: QUESTION] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "question"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA30",
+      "name": "Agent requested",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Read #agent ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "agent"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA31",
+      "name": "Gmail direct link-only child",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- [[thread]]\n",
+        "thread.md": "---\ntype: \"[[mail]]\"\n---\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "email"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA32",
+      "name": "Meeting in Events",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "2026/20261228.md": "## Events\n- [ ] #task **0900-1000** Meeting ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n## Pomodoros\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "2026/20261228.md:2": "event"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA33",
+      "name": "Project",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^prj\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "project"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA34",
+      "name": "Agent running",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Read [[agents/2026/k1|🤖 k1]] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n",
+        "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: running\nevidence: 0\n---\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "agent"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA35",
+      "name": "Agent review",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Read [[agents/2026/k1|🤖 k1]] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n",
+        "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nevidence: 0\n---\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "agent"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA36",
+      "name": "Agent accepted",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Read [[agents/2026/k1|🤖 k1]] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n",
+        "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: accepted\nevidence: 0\n---\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA37",
+      "name": "A finished project still counts as a target",
+      "notes": {
+        "work.md": "- [x] #task Build it ^prj\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^prj]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA38",
+      "name": "Missing and ambiguous targets never satisfy a second link",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]] • closed after [[other#^a]]\n- [ ] #task Missing ^m\n\t- 🪢 **LINKS:** closed after [[work#^build]] • closed after [[missing#^a]]\n",
+        "one/other.md": "- [x] #task First ^a\n",
+        "two/other.md": "- [x] #task Second ^a\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1",
+        "reports.md:3"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA39",
+      "name": "Duplicate target id",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA40",
+      "name": "Unknown status on either side",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [~] #task Unknown ^u\n",
+        "reports.md": "- [~] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task Unknown target ^m\n\t- 🪢 **LINKS:** closed after [[work#^build]] • closed after [[work#^u]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:3"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA41",
+      "name": "No trigger from a mirror, inverse, plain, closed or fenced source",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closes [[work#^build]]\n- [ ] #task Plain ^p\n\t- 🪢 **LINKS:** [[work#^build]]\n- [x] #task Already ^a\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task No ^n\n\t- 🪢 **LINKED FROM:** [[work#^build]] (closed after)\n```md\n- [ ] #task Example ^e\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n```\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA42",
+      "name": "Archive source stays untouched",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "done/old.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA43",
+      "name": "A replacement note that cannot be read never closes the source",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[gone#^v2]]\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [
+        "reports.md:1"
+      ],
+      "unreadable": [
+        "gone.md"
+      ],
+      "message": ""
+    },
+    {
+      "id": "CA44",
+      "name": "A second close does nothing",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [x] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": [],
+      "message": ""
+    },
+    {
+      "id": "CA45",
+      "name": "A canceled replacement holds the original waiter",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n\t- 🪢 **LINKS:** implemented by [[#^next]]\n- [-] #task Next ^next\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:3"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "canceled"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA46",
+      "name": "Cap the names in a long notice",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task One ^one\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task Two ^two\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task Three ^three\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task Four ^four\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n- [ ] #task Five ^five\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:1",
+        "reports.md:3",
+        "reports.md:5",
+        "reports.md:7",
+        "reports.md:9"
+      ],
+      "held": {},
+      "waiting": [],
+      "message": "✓ Build it · also closed “One” and “Two” · and 3 more"
+    },
+    {
+      "id": "CA47",
+      "name": "An open prerequisite finishes with the same step",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- ⛓️ **DEPENDS ON:** [[#^next]]\n- [ ] #task First ^next\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:4",
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA48",
+      "name": "Open child closes before its parent",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- [ ] #task First ^next\n\t\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [
+        "reports.md:3",
+        "reports.md:1"
+      ],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA49",
+      "name": "An open field-only dependency still blocks",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n- [ ] #task Wait [id:: work__other] ^other\n",
+        "reports.md": "- [?] #task Some report [dependsOn:: work__other] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "blocked"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA50",
+      "name": "A missing direct agent note leaves the task alone",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Report [[agents/2026/k1|🤖 k1]] ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:1": "agent"
+      },
+      "waiting": []
+    },
+    {
+      "id": "CA51",
+      "name": "Two LINKS lines are not an unambiguous instruction",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {},
+      "waiting": []
+    },
+    {
+      "id": "CA52",
+      "name": "A waiting task inherits its question type",
+      "notes": {
+        "work.md": "- [x] #task Build it ^build\n",
+        "reports.md": "---\ntype: \"[[area]]\"\ntask_type: QUESTION\n---\n- [ ] #task Some report ^r\n\t- 🪢 **LINKS:** closed after [[work#^build]]\n"
+      },
+      "events": [
+        "work.md:1"
+      ],
+      "closed": [],
+      "held": {
+        "reports.md:5": "question"
+      },
+      "waiting": []
+    }
+  ]
+}

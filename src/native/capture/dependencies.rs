@@ -376,6 +376,7 @@ impl DependencyContext {
             .iter()
             .chain(self.complete_labels())
             .chain(self.successor_labels())
+            .chain(&self.close_policy().close_after)
             .chain(self.merge_labels())
             .any(|label| label.key == key)
             || self.agent_waits().holds_label(key)

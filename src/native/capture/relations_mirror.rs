@@ -51,6 +51,7 @@ pub(super) struct ClosePolicy {
     pub(super) cancel: Vec<config::relations::CancelLabel>,
     pub(super) complete: Vec<config::relations::CompleteLabel>,
     pub(super) successor: Vec<config::relations::CancelLabel>,
+    pub(super) close_after: Vec<config::relations::CancelLabel>,
     pub(super) merge: Vec<config::relations::CancelLabel>,
     pub(super) agent_waits: WaitRule,
     pub(super) warning: Option<String>,
@@ -58,7 +59,7 @@ pub(super) struct ClosePolicy {
 
 /// Load the shared relation-effect policy (`relations.cancel_labels`,
 /// `relations.complete_labels`, `relations.successor_labels`, and
-/// `relations.merge_labels`),
+/// `relations.merge_labels`, plus `relations.close_after_labels`),
 /// failing toward fewer effects and warning through the existing capture
 /// warning path on invalid values, those of `relations.agent_wait_labels`
 /// included. A missing key, `null`, or `[]` is a
@@ -82,6 +83,7 @@ pub(super) fn load_close_policy() -> ClosePolicy {
                             "is in more than one of cancel_labels, complete_labels, successor_labels",
                         )
                         || warning.contains("merge_labels and another effect list")
+                        || warning.contains(config::relations::CLOSE_AFTER_LIST)
                         || warning.contains(config::relations::AGENT_WAIT_LIST)
                 })
                 .map(|warning| format!("invalid relations config: {warning}"));
@@ -90,6 +92,7 @@ pub(super) fn load_close_policy() -> ClosePolicy {
                 cancel: loaded.cancel_labels,
                 complete: loaded.complete_labels,
                 successor: loaded.successor_labels,
+                close_after: loaded.close_after_labels,
                 merge: loaded.merge_labels,
                 warning,
             }

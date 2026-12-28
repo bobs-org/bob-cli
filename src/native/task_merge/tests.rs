@@ -2956,7 +2956,7 @@ fn explicit_merge_into_new_target_names_existing_merge_tombstone() {
 
 #[test]
 fn mg19_shared_key_with_merge_labels_drops_everywhere_once() {
-    let (dropped, warnings) = overlapping_effect_keys(
+    let (dropped, _, warnings) = overlapping_effect_keys(
         "relations.yaml",
         &[
             (
@@ -2978,7 +2978,7 @@ fn mg19_shared_key_with_merge_labels_drops_everywhere_once() {
 
 #[test]
 fn mg19_three_list_warnings_stay_byte_identical() {
-    let (_, warnings) = overlapping_effect_keys(
+    let (_, _, warnings) = overlapping_effect_keys(
         "cfg.yaml",
         &[
             (
@@ -2999,7 +2999,7 @@ fn mg19_three_list_warnings_stay_byte_identical() {
                 .to_string()
         ]
     );
-    let (_, warnings) = overlapping_effect_keys(
+    let (_, _, warnings) = overlapping_effect_keys(
         "cfg.yaml",
         &[
             (

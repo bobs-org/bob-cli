@@ -21,7 +21,8 @@ rewrites in [§23](#23-moving-dependents), and the successor offers
 from configured labels in [§20](#20-successor-labels); successor
 labels never act at commit time. A label can also hold its source's
 `#agent` until the target's work has landed
-([§24](#24-agent-wait-labels)). That holds an agent, never the task.
+([§24](#24-agent-wait-labels)). With a [close-after label](#25-close-after-labels),
+finishing the target can also finish the source.
 
 See the [Task picker scope contract](capture.md#task-picker-scope) for the
 shared Open / Closed partition, exact toggle chord, and Closed ordering.
@@ -87,11 +88,12 @@ vector, fix this doc first in the same change.
   `relations.agent_wait_labels`. It holds the agent of its source until
   the target's work has landed ([§24](#24-agent-wait-labels)). The source
   itself is never Blocked by it. Bob marks such a label `⧗ holds agents`.
-- **Label effect**: the one configured consequence of a relation
-  label: cancel, complete, successor, or merge. A label in more than
-  one list has no effect and is dropped from every list. The one
-  exception is a label in both `successor_labels` and
-  `agent_wait_labels`, which keeps both.
+- A **close-after label** in `relations.close_after_labels` finishes the
+  source when all its targets are Done ([§25](#25-close-after-labels)).
+- A **label effect** is a configured consequence of using a relation label.
+  Close-after yields to existing effects. Of the other lists, only
+  `successor_labels` and `agent_wait_labels` may share a label. Other
+  conflicts remove the label from all affected lists.
 - **Closing label**: a cancel label or a complete label. One label
   carries at most one effect.
 - **Task Link** keeps its glossary meaning: a block link to an
@@ -115,8 +117,8 @@ A relation write, a relation line, or a relation gesture never:
 - counts as a Pomodoro Task Link, a plan-budget item, a completable
   sighting, or a successor anchor. A configured successor label can
   create an offer only at its target's parked or done event (§20);
-  Ctrl+Shift+Enter,
-  `!`, and tree close never act on a relation line;
+  a close-after label can finish the source when the target is
+  finished (§25). Neither makes the link part of a tree close.
 - changes a status, lane, `[fresh::]`, `[keeps::]`, `[unblocked::]`,
   schedule, priority, `[id::]`, or `[dependsOn::]`. The only task-line
   edit a relation write may make is appending a minted `^block-id`;
@@ -133,7 +135,8 @@ A relation write, a relation line, or a relation gesture never:
   merge of [§21](#21-merge-labels), which copies the source's notes
   into the target and cancels the source. A configured successor
   label [offers its source when the target is parked or done](#20-successor-labels),
-  but never fires when the relation is committed.
+  but never fires when the relation is committed. A close-after label
+  can [finish the waiting task](#25-close-after-labels) at a later close.
 
 A link that needs to block a task is a dependency (`&`, `b`). A tie change that adds or removes a dependency is a dependency write, not a relation write (see [§22](#22-plain-links-and-dependencies)).
 
@@ -404,7 +407,8 @@ failed follow-ups are repaired by reconcile.
 | capture mention mirror | A capture whose written notes change mention pairs stages T's LINKED FROM entry and S's mint in the same all-or-nothing batch. A draft with no task block links produces byte-identical output to today. |
 | Hand edit of LINKED FROM | Never an edge change. A notice appears once per burst, and reconcile restores the line. |
 | Ctrl+Shift+M move, `bob task move`, `bob task archive`, Obsidian rename, project promotion | The LINKS line moves with its task (onto `^prj` for promotion), and generic link rebasing applies. Reconcile re-sorts and repairs the mirrors. |
-| Closes, cancels, reopens | None. Lifecycle events never write or remove a relation. |
+| Closes, cancels, reopens | Keep both relation lines. A managed close checks [close-after labels](#25-close-after-labels) on waiting tasks. Reopening leaves those tasks alone. |
+| Add or relabel to a close-after label | Store the link. Both tasks keep their status, even if the target is already Done. |
 | Cancel-label commit | [§17](#17-cancel-labels). An explicit add or relabel into a cancel label cancels the source as Task Card Cancel would. |
 | Complete-label commit | [§18](#18-complete-labels). An explicit add or relabel into a complete label marks the source Done as that surface's managed Done gesture would. |
 | Highlights annotation tasks (opt-in via `highlights.annotation_task_relation`) | Writes only the new task's LINKS line, at creation time. There is no mint and no mirror (reconcile does both); existing LINKS lines are never edited. It is not an explicit gesture, so §17/§18 never fire. |
@@ -422,7 +426,7 @@ Writes stamp nothing.
 | Space | Opens the owner's Links stage | Opens the owner's Linked-from stage |
 | Ctrl+Shift+L / Ctrl+Shift+Alt+L | Act on the owning task, never the chip under the cursor | Same |
 | Ctrl+Shift+Enter | Refused: `🪢 LINKS entries are relations, not Task Links · edit them with Ctrl+Shift+L` | Refused with the generated-line notice |
-| Ctrl+Enter / Alt+] / Alt+[ on a link | Acts on the linked task root-only (no strike, re-embed, tree close, or reformat), as on dependency lines | Same |
+| Ctrl+Enter / Alt+] / Alt+[ on a link | Acts on the linked task root-only. A managed finish also checks [waiting tasks](#25-close-after-labels). No strike, re-embed, tree close, or reformat. | Same |
 | Hand edit | Mirrored when the cursor leaves the line | `🪢 LINKED FROM is generated from other tasks' LINKS lines and text · change it with Ctrl+Shift+Alt+L` once per burst |
 | Ctrl+D on the Task Card row | Links to: removes every outgoing link and its mirror entries | Linked from: refused with the generated-line notice |
 | Chip × / stage remove on a mention entry | n/a | Refused: `💬 This comes from a link in ‹S›'s text · edit it there (↵ opens it)`. A mixed pair's × removes only the relation; nav then downgrades the entry to a mention. |
@@ -490,6 +494,7 @@ stored). Named pairs the participle rule cannot produce:
 
 | Stored label | Shown on LINKED FROM |
 | --- | --- |
+| `closed after` | `closes` |
 | `merged into` | `merged from` |
 | `recurred from` | `recurred to` |
 | `recurred to` | `recurred from` |
@@ -701,8 +706,10 @@ subsumed `relation_updates[]` rows, and capture-complete `dependency_tie`
 
 ## 14. Lifecycle
 
-- **Close, cancel, reopen S or T.** None. Relations are history;
-  nothing changes.
+- **Close, cancel, reopen S or T.** The links remain as history. A
+  managed finish of T can finish S under [§25](#25-close-after-labels).
+  Canceling T without a replacement leaves S open. Reopening S leaves
+  it open until another qualifying finish or an explicit repair.
 - **Relabel away from a cancel label, or unlink.** S stays
   Cancelled. Nothing ever reopens because of a label
   ([§17](#17-cancel-labels)).
@@ -1135,6 +1142,8 @@ Every `schema_version` stays 1; JSON grows additively.
   With `relations.complete_labels` configured the header gains
   `· N complete`, complete rows read `✓ completes source`, and `-a`
   lists zero-use configured labels with `configured: true`.
+  A [close-after label](#25-close-after-labels) reads `✓ completes later`.
+  It counts as configured even before its first use.
   A cancel or complete label whose policy is `dependents: move` adds
   `⛓ moves dependents` on the row (`⊘ cancels source · ⛓ moves dependents`
   / `✓ completes source · ⛓ moves dependents`) and the header gains
@@ -1259,6 +1268,8 @@ Renaming into or out of a cancel label never cancels; the preview warns
 relations.cancel_labels`. Renaming into or out of a complete label
 never completes ([§18](#18-complete-labels)); the preview warns
 `“{label}” is a complete label in config.yml · a rename never completes anything — check relations.complete_labels`.
+Renaming into or out of a close-after label warns
+`“{label}” is a close-after label in config.yml — update relations.close_after_labels`.
 A reversed rename ([RV10](#rv10-reversing-a-label)) never completes or
 cancels either.
 
@@ -1414,7 +1425,7 @@ label never needs the vault scan:
 | --- | --- |
 | Fixed | `recurred from`, `recurred to` |
 | Described | The journal has a sentence |
-| Known | Hidden, or has an effect in `config.yml`, or has at least one link |
+| Known | Hidden, has a configured effect (including close-after), or has at least one link |
 | New | Anything else |
 
 A visible Known label is `undescribed`. Standing never depends on whether
@@ -2713,8 +2724,8 @@ Nothing fires at commit. A label that holds agents also adds
 
 Rust policy lives with relation config and label effects. The Rust
 policy exposes `RelationsConfig::label_effect(key) -> Option<LabelEffect>`
-with `LabelEffect::{Cancel, Complete, Merge, Successor}`. `close_effect` is a
-view that never returns `Successor`. Inverse lookup reports both the
+with `LabelEffect::{Cancel, Complete, Merge, Successor, CloseAfter}`.
+`close_effect` omits `Successor` and `CloseAfter`. Inverse lookup reports both the
 stored label and its effect through
 `label_for_inverse(key) -> Option<(&str, LabelEffect)>`, so
 `starts before` is available as an authoring hint without becoming an
@@ -3646,8 +3657,10 @@ relations:
   agent_wait_labels: [starts after]
 ```
 
-A label may be in both lists: it then offers B to you and holds B's agent. In any
-other pair, or in three lists, it loses every effect and warns once:
+A label in both lists offers B to you and holds B's agent. The
+[close-after list](#25-close-after-labels) skips any label already in
+use here. Among the remaining lists, any other overlap removes the
+label from all of them and warns once.
 
 ```text
 relations: “{label}” is in agent_wait_labels and also in <lists> in <path>; it has no effect
@@ -3810,3 +3823,93 @@ has the new name. All of these sentences are in the `copy` section of
 bob-plugins copies it byte-for-byte. A behavior change edits bob-cli first. Each
 vector, from `AW1` on, is one vault with its config, and says what every waiting
 task reports and which words it shows.
+
+## 25. Close-after labels
+
+Put the label on the task that should finish later. For example, in
+`reports.md` the reading task waits for *Build it* in `work.md`.
+
+```markdown
+- [ ] #task Some report ^read
+  - 🪢 **LINKS:** closed after [[work#^build]]
+```
+
+Finishing *Build it* in Bob also finishes *Some report* if it can.
+The notice reads `✓ Build it · also closed “Some report”`. On *Build it*,
+the inverse reads `closes`. Only the authored LINKS line sets the rule.
+
+### 25.1 Setting and timing
+
+```yaml
+relations:
+  close_after_labels: [closed after]
+```
+
+A missing, null or empty list turns the rule off. Labels use the
+[usual key](#rv2-key-catalog-and-display-spelling). Invalid entries warn
+and are skipped. A key already used for cancellation, completion, merge,
+a successor offer or an agent wait keeps its existing effect. Bob skips
+it in this list with one warning. Hiding the label leaves its effect in
+place. The label has no `dependents` option.
+
+Adding the link alone never closes either task, even if the target is
+already Done. A pair has one label. Changing it to a complete label
+such as `implemented by` can finish the waiting task immediately under
+[§18](#18-complete-labels). Renaming a label never runs the rule.
+
+### 25.2 What counts as finished
+
+A managed finish must settle at least one of the waiting task's links
+in this step. **Every** close-after link must be met. Bob follows
+[replacements](#242-replacements) even through a Done task. For example,
+if *Build it* was completed by *Plan it* with `dependents: move`, the report
+now waits for *Plan it*. If *Plan it* is already Done, that same step
+can finish the report. With `dependents: free`, *Build it* speaks for
+itself. Each branch of a replacement must be Done. An agent returning
+work still leaves its task open until it is finished.
+
+A finish marks the waiting task `[x]` with `[completion::]` and the same
+`[closed_at::]` minute. A task without a block ID is found and edited by
+line. It gets no new ID. The finish counts in the same step for other
+waiting tasks. Chains can therefore finish together. Each task finishes
+at most once, and a loop cannot start itself. Normal dependent recovery
+applies. A newly finished task is never offered as next.
+
+### 25.3 What stays open
+
+A task with another unmet link waits quietly. A missing, ambiguous or
+unreadable target, an unknown status or a replacement loop cannot prove
+a link met. When Bob holds a task, it leaves the row unchanged and says why.
+
+| Code | Why the task stays open |
+| --- | --- |
+| `blocked` | An open prerequisite remains or Bob cannot verify it is closed. |
+| `open_requirement` | A requirement is pending. |
+| `open_subtask` | A nested task is open. |
+| `planned_today` | A live link to it remains in an unfinished Pomodoro in today's plan after the step. |
+| `repeats` | It needs its next occurrence. |
+| `question` | It needs the question close and filing checks. |
+| `email` | It links a saved mail thread. |
+| `event` | It is a calendar event. |
+| `project` | It is the project task. |
+| `agent` | An agent is requested, active, waiting for review or cannot be checked. |
+| `canceled` | The target was canceled without a replacement. |
+
+In Progress and a later scheduled date alone do not hold a task.
+A completed email, event or project task can still satisfy a link.
+Canceling *Build it* without a replacement says
+`“Some report” was waiting for this · still open`. Notices name up to two
+waiting tasks and count any more. An ordinary close adds no notice.
+
+### 25.4 Limits
+
+The rule runs on managed closes. Checking a box directly, ticking it on
+the phone, calendar settling, scheduled jobs and `bob task reconcile` do
+not run it. Reopening the report leaves it open. A report still in the
+write queue when its target closes arrives open and stays open. To repair
+a missed close explicitly, use `bob task close-after TASK`. Finishing a
+reading task this way marks its reference read just as a manual finish does.
+
+The shared examples in `tests/fixtures/close_after/vectors.json` cover the
+setting, the exact edits, held and waiting tasks, and the words shown
+before and after a close. The plugins use a byte-for-byte copy.

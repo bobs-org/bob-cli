@@ -53,8 +53,8 @@ pub(super) fn is_meetings_birth(
 
 /// Load and validate the meetings relation label.
 ///
-/// An invalid label or one carrying a cancel/complete/merge/successor
-/// effect is a config error naming the key and path.
+/// Invalid labels and labels that close or offer a task produce a
+/// config error naming the key and path.
 pub(super) fn meeting_relation_label() -> Result<String> {
     let path = bob_config::config_path();
     let meetings = bob_config::load_meetings_config(&path)
@@ -78,6 +78,7 @@ pub(super) fn meeting_relation_label() -> Result<String> {
             bob_config::LabelEffect::Cancel => "cancel",
             bob_config::LabelEffect::Complete => "complete",
             bob_config::LabelEffect::Merge => "merge",
+            bob_config::LabelEffect::CloseAfter => "close-after",
             bob_config::LabelEffect::Successor => "successor",
         };
         return Err(CommandError::new(format!(
@@ -503,6 +504,23 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn a_meeting_label_cannot_finish_its_source_later() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.yml");
+        std::fs::write(
+            &path,
+            "meetings: {relation_label: closed after}\n\
+             relations: {close_after_labels: [closed after]}\n",
+        )
+        .unwrap();
+        let _guard =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(path.as_os_str()))]);
+        let error = meeting_relation_label()
+            .expect_err("meeting must not close the recap");
+        assert!(error.message.contains("carries a close-after effect"));
     }
 
     #[test]

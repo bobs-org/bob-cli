@@ -275,7 +275,7 @@ impl Run {
     }
 
     /// The group the run waits on Bryan in, if it does.
-    fn group(&self) -> Option<Group> {
+    pub(crate) fn group(&self) -> Option<Group> {
         if self.superseded || self.redo_pending {
             return None;
         }

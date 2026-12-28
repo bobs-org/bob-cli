@@ -2647,17 +2647,11 @@ fn load_close_policy() -> crate::native::config::RelationsConfig {
     ) {
         Ok(policy) => policy,
         Err(error) => crate::native::config::RelationsConfig {
-            linked_from_lines: true,
             linked_from_mentions: false,
-            cancel_labels: Vec::new(),
-            complete_labels: Vec::new(),
-            merge_labels: Vec::new(),
-            successor_labels: Vec::new(),
-            agent_wait_labels: Vec::new(),
-            agent_wait_error: None,
             warnings: vec![format!(
                 "invalid relations config: {error}; closing nothing"
             )],
+            ..Default::default()
         },
     }
 }

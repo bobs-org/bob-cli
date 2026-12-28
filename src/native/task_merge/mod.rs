@@ -34,8 +34,9 @@ pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker, pending context, and
 // demote.
 pub(crate) use payload::{
-    open_subtask_count, open_subtasks_refusal, project_open_work_refusal,
-    source_can_merge, source_identity_refusal, source_indent_unit,
+    open_subtask_count, open_subtasks, open_subtasks_refusal,
+    project_open_work_refusal, source_can_merge, source_identity_refusal,
+    source_indent_unit,
 };
 // The parent merge-label phase will call the planner through this module.
 #[allow(unused_imports)]

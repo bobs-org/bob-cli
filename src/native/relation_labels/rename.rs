@@ -381,17 +381,11 @@ fn load_close_policy() -> bob_config::RelationsConfig {
     match bob_config::load_relations_config(&bob_config::config_path()) {
         Ok(loaded) => loaded,
         Err(error) => bob_config::RelationsConfig {
-            linked_from_lines: true,
             linked_from_mentions: false,
-            cancel_labels: Vec::new(),
-            complete_labels: Vec::new(),
-            merge_labels: Vec::new(),
-            successor_labels: Vec::new(),
-            agent_wait_labels: Vec::new(),
-            agent_wait_error: None,
             warnings: vec![format!(
                 "invalid relations config: {error}; no relation effects apply"
             )],
+            ..Default::default()
         },
     }
 }
@@ -625,6 +619,17 @@ fn plan_rename(
                 new_name,
             ),
         );
+    }
+    for (key, name) in [(&old_key, old_display.as_str()), (&new_key, new_name)]
+    {
+        if close_policy.is_close_after_label(key) {
+            warnings.push(format!(
+                "“{name}” is a close-after label in config.yml — update relations.close_after_labels"
+            ));
+        }
+        if old_key == new_key {
+            break;
+        }
     }
     if close_policy.is_agent_wait_label(&old_key) {
         warnings.push(

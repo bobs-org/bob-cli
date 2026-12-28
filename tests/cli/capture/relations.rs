@@ -1512,3 +1512,34 @@ fn lx25_absorption_dry_run_matches_live_json_and_human_reports_it() {
     );
     assert!(!read(&vault, "mac_inbox.md").contains("**LINKS:**"));
 }
+
+#[test]
+fn adding_close_after_to_a_done_target_leaves_the_new_source_open() {
+    let (_temp, vault, day) = setup("bob-cli-rel-close-after-add");
+    write_file(&vault.join("work.md"), "- [x] #task Build it ^build\n");
+    let config = vault.join("config.yml");
+    write_file(&config, "relations: {close_after_labels: [closed after]}\n");
+    describe_relation_labels(&vault, &["closed after"]);
+    let report = capture_json_env(
+        &vault,
+        &day,
+        "Some report ~work:build|\"closed after\"",
+        &[("BOB_CONFIG_FILE", config.to_str().unwrap())],
+    );
+    assert!(
+        report["relation_updates"][0]
+            .get("complete_effect")
+            .is_none(),
+        "{report}"
+    );
+    let inbox = read(&vault, "mac_inbox.md");
+    assert!(inbox.contains("closed after [[work#^build]]"), "{inbox}");
+    assert!(
+        inbox
+            .lines()
+            .any(|line| line.contains("Some report") && line.contains("[ ]")),
+        "{inbox}"
+    );
+    assert!(!inbox.contains("[completion::"), "{inbox}");
+    assert_day_untouched(&day);
+}

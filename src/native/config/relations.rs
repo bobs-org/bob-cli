@@ -10,6 +10,7 @@ use crate::native::{
 
 /// The config key of the labels that hold an agent.
 pub(crate) const AGENT_WAIT_LIST: &str = "agent_wait_labels";
+pub(crate) const CLOSE_AFTER_LIST: &str = "close_after_labels";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CancelLabel {
@@ -49,6 +50,7 @@ pub(crate) enum LabelEffect {
     Complete,
     Merge,
     Successor,
+    CloseAfter,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub(crate) struct RelationsConfig {
     pub(crate) complete_labels: Vec<CompleteLabel>,
     pub(crate) merge_labels: Vec<CancelLabel>,
     pub(crate) successor_labels: Vec<CancelLabel>,
+    /// Finish the source when its targets are done, never on adding the link.
+    pub(crate) close_after_labels: Vec<CancelLabel>,
     /// Labels that hold their source's agent until the target's work lands
     /// (`docs/task-relations.md` §24). May overlap `successor_labels`.
     pub(crate) agent_wait_labels: Vec<CancelLabel>,
@@ -77,6 +81,7 @@ impl Default for RelationsConfig {
             complete_labels: Vec::new(),
             merge_labels: Vec::new(),
             successor_labels: Vec::new(),
+            close_after_labels: Vec::new(),
             agent_wait_labels: Vec::new(),
             agent_wait_error: None,
             warnings: Vec::new(),
@@ -105,6 +110,10 @@ impl RelationsConfig {
         self.successor_labels.iter().any(|label| label.key == key)
     }
 
+    pub(crate) fn is_close_after_label(&self, key: &str) -> bool {
+        self.close_after_labels.iter().any(|label| label.key == key)
+    }
+
     /// Whether the label holds its source's agent.
     pub(crate) fn is_agent_wait_label(&self, key: &str) -> bool {
         self.agent_wait_labels.iter().any(|label| label.key == key)
@@ -125,6 +134,8 @@ impl RelationsConfig {
             Some(LabelEffect::Merge)
         } else if self.is_successor_label(key) {
             Some(LabelEffect::Successor)
+        } else if self.is_close_after_label(key) {
+            Some(LabelEffect::CloseAfter)
         } else {
             None
         }
@@ -136,19 +147,22 @@ impl RelationsConfig {
             Some(LabelEffect::Cancel) => Some(CloseEffect::Cancel),
             Some(LabelEffect::Complete) => Some(CloseEffect::Complete),
             Some(LabelEffect::Merge) => Some(CloseEffect::Merge),
-            Some(LabelEffect::Successor) | None => None,
+            Some(LabelEffect::Successor | LabelEffect::CloseAfter) | None => {
+                None
+            }
         }
     }
 
     /// Every configured effect label in list order: cancel, complete,
-    /// merge, successor, then agent wait. A label that both offers its
-    /// source and holds its agent comes twice.
+    /// merge, successor, close after, then agent wait. A label that both
+    /// offers its source and holds its agent comes twice.
     pub(crate) fn effect_labels(&self) -> impl Iterator<Item = &CancelLabel> {
         self.cancel_labels
             .iter()
             .chain(&self.complete_labels)
             .chain(&self.merge_labels)
             .chain(&self.successor_labels)
+            .chain(&self.close_after_labels)
             .chain(&self.agent_wait_labels)
     }
 
@@ -189,7 +203,7 @@ impl RelationsConfig {
                 LabelEffect::Cancel => Some((label, CloseEffect::Cancel)),
                 LabelEffect::Complete => Some((label, CloseEffect::Complete)),
                 LabelEffect::Merge => Some((label, CloseEffect::Merge)),
-                LabelEffect::Successor => None,
+                LabelEffect::Successor | LabelEffect::CloseAfter => None,
             })
     }
 
@@ -215,6 +229,11 @@ impl RelationsConfig {
                 self.merge_labels
                     .iter()
                     .map(|label| (label, LabelEffect::Merge)),
+            )
+            .chain(
+                self.close_after_labels
+                    .iter()
+                    .map(|label| (label, LabelEffect::CloseAfter)),
             )
             .find_map(|(label, effect)| {
                 crate::native::task_relations::label::inverse_phrase(
@@ -337,6 +356,14 @@ pub(crate) fn parse_relations_config(
         false,
         &mut warnings,
     );
+    let mut close_after_labels = parse_effect_labels(
+        mapping.get(CLOSE_AFTER_LIST),
+        &path_display.to_string(),
+        CLOSE_AFTER_LIST,
+        "closing",
+        false,
+        &mut warnings,
+    );
     let mut wait_warnings = Vec::new();
     let mut agent_wait_labels = parse_effect_labels(
         mapping.get(&agent_wait_key),
@@ -346,49 +373,25 @@ pub(crate) fn parse_relations_config(
         false,
         &mut wait_warnings,
     );
-    // One effect per normalized key across the configured lists. Only a
-    // successor label may hold an agent too.
-    let (overlap_keys, mut overlap_warnings) =
+    let entries = |labels: &[CancelLabel]| {
+        labels
+            .iter()
+            .map(|label| (label.key.clone(), label.name.clone()))
+            .collect()
+    };
+    let (overlap_keys, skipped_after, mut overlap_warnings) =
         crate::native::task_merge::overlapping_effect_keys(
             &path_display.to_string(),
             &[
-                (
-                    "cancel_labels",
-                    cancel_labels
-                        .iter()
-                        .map(|label| (label.key.clone(), label.name.clone()))
-                        .collect::<Vec<_>>(),
-                ),
-                (
-                    "complete_labels",
-                    complete_labels
-                        .iter()
-                        .map(|label| (label.key.clone(), label.name.clone()))
-                        .collect::<Vec<_>>(),
-                ),
-                (
-                    "successor_labels",
-                    successor_labels
-                        .iter()
-                        .map(|label| (label.key.clone(), label.name.clone()))
-                        .collect::<Vec<_>>(),
-                ),
-                (
-                    "merge_labels",
-                    merge_labels
-                        .iter()
-                        .map(|label| (label.key.clone(), label.name.clone()))
-                        .collect::<Vec<_>>(),
-                ),
-                (
-                    AGENT_WAIT_LIST,
-                    agent_wait_labels
-                        .iter()
-                        .map(|label| (label.key.clone(), label.name.clone()))
-                        .collect::<Vec<_>>(),
-                ),
+                ("cancel_labels", entries(&cancel_labels)),
+                ("complete_labels", entries(&complete_labels)),
+                ("successor_labels", entries(&successor_labels)),
+                ("merge_labels", entries(&merge_labels)),
+                (AGENT_WAIT_LIST, entries(&agent_wait_labels)),
+                (CLOSE_AFTER_LIST, entries(&close_after_labels)),
             ],
         );
+    close_after_labels.retain(|label| !skipped_after.contains(&label.key));
     let agent_wait_error = wait_warnings
         .iter()
         .chain(&overlap_warnings)
@@ -416,6 +419,7 @@ pub(crate) fn parse_relations_config(
         complete_labels,
         merge_labels,
         successor_labels,
+        close_after_labels,
         agent_wait_labels,
         agent_wait_error,
         warnings,
@@ -771,6 +775,7 @@ mod tests {
             "complete_labels",
             "merge_labels",
             "successor_labels",
+            CLOSE_AFTER_LIST,
         ] {
             let parsed = parse_relations_config(
                 &format!("relations:\n  {field}: [' Recurred  From: ', recurred to, useful]\n"),
