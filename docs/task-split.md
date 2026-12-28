@@ -289,6 +289,13 @@ or just the highlighted row if none are marked; `Esc` closes without writing.
 Section bullets promote into that note's `## Tasks` intake and leave their live
 link stub under the section.
 
+On the link left under a task, press `Ctrl+Shift+T` again to open
+**Bring back**. The desktop card previews [demoting](task-demote.md) the
+linked task to that exact row. A `[>]` row becomes a requirement again,
+and a plain link bullet becomes a note. Check the dropped fields, then
+press `Enter` to confirm or `Esc` to keep the task. **Undo** covers all
+the notes Bob changed. See the [keymap](reference/plugins/bob-navigation-hotkeys.md#bring-back).
+
 Same-note splits are one editor transaction (one Ctrl+Z). A daily-note owner
 routes new tasks to its `[root::]` note's `## Tasks` intake, or to the default
 inbox when it has no root. Bob writes the destination first and guards each

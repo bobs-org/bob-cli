@@ -29,6 +29,25 @@ This file is the contract. The Rust side is the pure planner in
 writes nothing. If an implementation disagrees with a vector, fix this page first in
 the same change.
 
+## Bring back in Obsidian {#bring-back}
+
+On desktop, put the cursor on the link a split left under its task and press
+[`Ctrl+Shift+T`](reference/plugins/bob-navigation-hotkeys.md#bring-back).
+A `[>]` row brings back a requirement. A plain bullet containing only the
+task link brings back a note. Use the shortcut without a count or selection.
+
+The **Bring back** card shows the task and the row that will replace the
+link. Check the counts, any renamed IDs and each field the row will lose.
+`Enter` applies the change and leaves the cursor on the returned row.
+`Esc` keeps the task. If Bob [refuses](#refusals), `Enter` does nothing.
+When a merge would work, the card points to `Ctrl+Shift+M` on the linked task.
+
+Bob saves open notes before running `bob task demote --dry-run --row`.
+If a note in the preview changes, start again. **Undo** restores every
+changed note, including repaired links, only while they all still match.
+Without desktop Obsidian, Bob Ledger Tools or a new enough `bob`, the
+shortcut keeps the usual link notice.
+
 ## 1. Where the task goes
 
 | Case | Result |
