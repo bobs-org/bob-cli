@@ -10,7 +10,10 @@ summary:
   write to it."
 metadata:
   status: superseded-in-part
-  superseded_by: decisions:requirements-carry-their-birth-minute
+  superseded_by:
+    - decisions:requirements-carry-their-birth-minute
+    - decisions:nested-ids-are-obsidian-block-ids
+    - decisions:demote-moves-merge-retires
   decided: 2026-11-21
 ---
 
@@ -70,3 +73,8 @@ own fields.
 The "reqs need their own fields" trigger fired: a req may now carry one
 Bob-owned `[created_at::]` birth minute (still never a `[req::]` identity
 field); see [[decisions:requirements-carry-their-birth-minute]].
+
+[[decisions:nested-ids-are-obsidian-block-ids]] limits the ID restriction
+to task identity. A requirement may have its own Obsidian address.
+[[decisions:demote-moves-merge-retires]] extends the list of writes.
+Bringing a task back replaces its `[>]` stub with a pending `[ ]` requirement.

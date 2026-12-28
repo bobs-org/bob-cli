@@ -8,7 +8,8 @@ aliases:
   - file a task as a note
   - moves stay in the plugin
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:demote-moves-merge-retires
   decided: 2026-12-25
 ---
 
@@ -58,3 +59,7 @@ first), or moves and merges come to share one engine.
 `research:202612/ctrl_shift_m_send_task/ctrl_shift_m_send_task__final.md`; bob-cli
 `2b756907c` and `daa7b9073`; bob-plugins `58dc6912`, `ca80a023`, `e177fc86`, `e8c9a948`,
 and `a84da0da`; `docs/task-merge.md`.
+
+[[decisions:demote-moves-merge-retires]] adds one exception to claim 2.
+On a task destination, Alt+Enter sends a single task through
+`bob task demote --into`. Enter still uses `bob task merge`.

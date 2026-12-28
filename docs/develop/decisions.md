@@ -2430,6 +2430,48 @@ titles-only rung.
 
 Links [bob-cli Releases Ride a Daily Train](#bob-cli-releases-ride-a-daily-train).
 
+## Demote Moves, Merge Retires {#demote-moves-merge-retires}
+
+**Status:** Accepted
+
+Demotion moves the task's words and IDs back to a requirement or note. Merging into a task leaves the IDs on the cancelled original.
+
+**Applies to.** Task filing in bob-cli and the Bring back and Send cards
+in desktop Obsidian.
+
+**Claim.** `bob task demote` moves one eligible task and its children.
+A carried `[>]` stub becomes a pending `[ ]` requirement again. An explicitly
+selected plain link bullet becomes a note again. Links follow the IDs
+([Nested IDs Are Obsidian Block IDs](#nested-ids-are-obsidian-block-ids)). A [Task Merge](../reference/glossary.md#task-merge)
+into another task copies the work without live IDs and keeps the cancelled
+source with its IDs and history.
+
+Both cards use the same demotion planner in bob-cli. Bring back selects the
+row with `--row`. On a task in Send, Alt+Enter selects the owner with
+`--into` and Enter still merges. Demote and merge share the checks on the
+source task and the code that places requirements. Demote also uses the
+link repair from `bob task move`.
+
+**Why.** A merge cannot undo a [Task Split](../reference/glossary.md#task-split). The stub would
+still link to the cancelled task, and the owner would gain a second row
+for the same work. Giving demotion its own shortcut keeps Enter predictable.
+An old session link cannot change what that key does.
+
+**Cost.** The preview lists each priority, schedule and type the task will
+lose. Refusing every task with those fields would exclude most of the
+backlog. A dependency in either direction blocks demotion. So does a
+[Pomodoro](../reference/glossary.md#pomodoro) link on any day, even a struck link in a finished
+session, because recorded time belongs to a task. A merge may still work.
+
+**Reopens when.** Requirements can carry task history or serve as targets
+for planning and dependencies.
+
+**Evidence.** `research:202612/nested_block_ids/nested_block_ids__final.md`,
+approved plan `plan:202612/nested_block_ids.md`
+(`dropped_fields = drop`, `pomodoro_links = any_day`), bob-cli `97863cafc`
+and `04b1df0f3`, bob-plugins `b4bc37c6` and `caef84ee`, `docs/task-demote.md`
+and `docs/task-merge.md`.
+
 ## Double Hash Launches A Keep Note {#double-hash-launches-a-keep-note}
 
 **Status:** Accepted
@@ -2805,7 +2847,7 @@ grammar revision 34.
 
 ## Filing A Task Goes Through Bob {#filing-a-task-goes-through-bob}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Demote Moves, Merge Retires](#demote-moves-merge-retires)
 
 On Ctrl+Shift+M a move stays in the plugin and is instant; every other destination goes through `bob task merge`. Filing parks the review, and new destinations rank after moves.
 
@@ -2855,6 +2897,10 @@ first), or moves and merges come to share one engine.
 `research:202612/ctrl_shift_m_send_task/ctrl_shift_m_send_task__final.md`; bob-cli
 `2b756907c` and `daa7b9073`; bob-plugins `58dc6912`, `ca80a023`, `e177fc86`, `e8c9a948`,
 and `a84da0da`; `docs/task-merge.md`.
+
+[Demote Moves, Merge Retires](#demote-moves-merge-retires) adds one exception to claim 2.
+On a task destination, Alt+Enter sends a single task through
+`bob task demote --into`. Enter still uses `bob task merge`.
 
 ## Flagged Bank Rows Link To Flag Tasks {#flagged-bank-rows-link-to-flag-tasks}
 
@@ -4036,6 +4082,41 @@ Evidence: `plan:202612/clock_pin_reuses_named_placeholder.md` and the
 `fix(capture): reuse named clock-pin placeholders` landing commit.
 
 [Gap Fill Tokens Pin The Clock](#gap-fill-tokens-pin-the-clock)
+
+## Nested IDs Are Obsidian Block IDs {#nested-ids-are-obsidian-block-ids}
+
+**Status:** Accepted
+
+A trailing `^id` addresses one nested row. It is unique across the note, ignoring case, and gives the row no task status.
+
+**Applies to.** bob-cli, bob-plugins, Bob Mac Capture and the vault.
+
+**Claim.** A [Nested Block ID](../reference/glossary.md#nested-block-id) gives a requirement or note an
+address. In `db`, the line `- [ ] Accept an empty file ^empty-input` owns
+`^empty-input` even when its task has `^ship`. Promoting the row makes it a
+task with that same ID. Only a task can be planned, serve as a dependency
+or have a [Task Relation](../reference/glossary.md#task-relation). Demotion preserves the address
+([Demote Moves, Merge Retires](#demote-moves-merge-retires)).
+
+**Why.** The same Obsidian link can open the row before and after promotion.
+In the link tests, both alternatives (`@id` and `^~id`) opened the top of the
+note. The `@` sigil already routes a [Capture](../reference/glossary.md#capture)
+([Capture Sigils Say Where, What, and How](#capture-sigils-say-where-what-how)). A link such as
+`[[db#^empty-input]]` names no parent, so two tasks in one note cannot
+each have a row called `^empty-input`. Obsidian treats `^QA` and `^qa` as
+the same address.
+
+**Cost.** Writers must check live IDs across the note. Capture refuses a
+clash. When a split, demotion or task move enters a note that already uses
+the ID, Bob adds a numeric suffix and repairs links across the vault.
+
+**Reopens when.** Obsidian can address a row relative to its owning task,
+or requirements need their own planning identity.
+
+**Evidence.** The Obsidian link tests in
+`research:202612/nested_block_ids/nested_block_ids__final.md`, approved
+plan `plan:202612/nested_block_ids.md`, bob-cli `6dd8bd9e7` and `f227f5576`,
+bob-plugins `a5cd5c4f` and `e6f1dc98`, and `docs/task-split.md` §Block IDs.
 
 ## Next Keeps Ask For An Optional Rotten Log Reason {#next-keeps-ask-an-optional-rotten-reason}
 
@@ -8492,7 +8573,7 @@ Links [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client),
 
 ## Task Requirements Are Met With Their Task {#task-reqs-are-met-with-their-task}
 
-**Status:** Superseded in part by [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute)
+**Status:** Superseded in part by [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute), [Nested IDs Are Obsidian Block IDs](#nested-ids-are-obsidian-block-ids), [Demote Moves, Merge Retires](#demote-moves-merge-retires)
 
 A req is a non-#task checkbox child of a task or of another req; it is met or moot with its owner and never written as completed; only drop and carry write to it.
 
@@ -8552,6 +8633,11 @@ own fields.
 The "reqs need their own fields" trigger fired: a req may now carry one
 Bob-owned `[created_at::]` birth minute (still never a `[req::]` identity
 field); see [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute).
+
+[Nested IDs Are Obsidian Block IDs](#nested-ids-are-obsidian-block-ids) limits the ID restriction
+to task identity. A requirement may have its own Obsidian address.
+[Demote Moves, Merge Retires](#demote-moves-merge-retires) extends the list of writes.
+Bringing a task back replaces its `[>]` stub with a pending `[ ]` requirement.
 
 ## Active Task Statuses Are Derived, Not Authored {#task-status-is-derived}
 

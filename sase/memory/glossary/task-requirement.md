@@ -14,7 +14,8 @@ ownership boundary.
 A req is **met** or **moot** with its owner and never written as completed. Pending
 `[ ]` bytes stay `[ ]` under a done or cancelled owner. The only Bob writes are drop
 (`[ ]` → `[-]` plus an optional Cancel Log), restore (`[-]` → `[ ]`, keeping the
-log), and carry (the line becomes a `[>]` stub via [[task-split]]). A descendant
+log), carry (the line becomes a `[>]` stub via [[task-split]]), and demote
+(bringing the task back turns its `[>]` stub into `[ ]` again). A descendant
 under a dropped or carried ancestor is Excluded, never called met. A req never has
 `#task`, `[created::]`, a lane, freshness, priority, a schedule, dependencies,
 [[task-link]]s, walk rows, Ready-cap or Today membership, or stats. It may have

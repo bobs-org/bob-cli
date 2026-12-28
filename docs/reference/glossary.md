@@ -1070,6 +1070,23 @@ on an open task with a priority.
 `bob freshness list` keep full tier names, and dashboard ROTTEN chips fold TICKLER
 into ROTTEN where the footer splits them; see [Review Walk Is Tiered With Daily Lane Review](../develop/decisions.md#review-walk-is-tiered). While `]s` has any row to land on off-`s`, a quiet dot in the first due group's hue marks the selector's `s` letter.
 
+### Nested Block ID {#nested-block-id}
+
+*Aliases: local block ID, req ID, note ID.*
+
+A trailing `^id` on a [Task Requirement](#task-requirement) or [Note Bullet](#note-bullet) under a task
+names that row alone. Its owner's ID stays separate. This is an ordinary
+Obsidian block ID, so `[[note#^id]]` opens the row. The ID must be unique
+across the whole note, ignoring case.
+
+The ID stays with the row through promotion ([Task Split](#task-split)), demotion,
+moves and switches between requirement and note. Only a clash in another
+note calls for a rename. Bob adds a number and repairs links to the moved
+row. In a [Task Merge](#task-merge), the cancelled original keeps the ID.
+
+Bob never assigns an ID to a nested row on its own. Naming the row lets
+you link to it. To plan it with a [Task Link](#task-link), promote it to a task first.
+
 ### Note Bullet {#note-bullet}
 
 *Aliases: task note, loose note, drawer note.*
@@ -2224,7 +2241,8 @@ ownership boundary.
 A req is **met** or **moot** with its owner and never written as completed. Pending
 `[ ]` bytes stay `[ ]` under a done or cancelled owner. The only Bob writes are drop
 (`[ ]` → `[-]` plus an optional Cancel Log), restore (`[-]` → `[ ]`, keeping the
-log), and carry (the line becomes a `[>]` stub via [Task Split](#task-split)). A descendant
+log), carry (the line becomes a `[>]` stub via [Task Split](#task-split)), and demote
+(bringing the task back turns its `[>]` stub into `[ ]` again). A descendant
 under a dropped or carried ancestor is Excluded, never called met. A req never has
 `#task`, `[created::]`, a lane, freshness, priority, a schedule, dependencies,
 [Task Link](#task-link)s, walk rows, Ready-cap or Today membership, or stats. It may have
