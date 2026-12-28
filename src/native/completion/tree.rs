@@ -111,6 +111,9 @@ impl NativeCommand {
             NativeCommand::CaptureComplete => {
                 crate::native::capture_complete::build_cli()
             }
+            NativeCommand::CaptureLexicon => {
+                crate::native::capture_lexicon::build_cli()
+            }
             NativeCommand::CaptureParse => {
                 crate::native::capture_parse::build_cli()
             }

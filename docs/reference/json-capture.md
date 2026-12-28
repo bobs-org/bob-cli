@@ -21,6 +21,7 @@ ID and name helpers can write notes. `-d` previews their changes.
 | `bob capture-complete` | `-f json` | `grammar: 65`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings`, `retyped[]`, and `merged` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), `today_walk` over the link cap, and [TODO](../task-todos.md) `todo_marks`/`todo` | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
+| `bob capture-lexicon` | `-f json` | `min_notes`, `count`, sorted unique lowercase vault `words` in ≥`N` notes | `schema_version: 1` | [Capture](../capture.md#bob-capture-lexicon) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
@@ -881,16 +882,16 @@ return `items: []`.
 
 | Field | Wire representation |
 | --- | --- |
-| `range` | Half-open `{start, end}` UTF-8 byte offsets for the item in the submitted draft |
-| `route_range` | The item's own destination-token range; omitted when absent |
-| `discard_range` | Range for removing the item and adjacent separator; omitted when the item has authored children |
-| `marker_at` | UTF-8 byte offset for inserting an action marker |
-| `matches[].matched_ranges` | Array of half-open `[start, end]` UTF-8 byte pairs in that match's clean `title` |
+| `range` | Half-open `{start, end}` UTF-8 byte offsets in the draft |
+| `route_range` | Item's destination-token range; omitted when absent |
+| `discard_range` | Removal range with adjacent separator; omitted with authored children |
+| `marker_at` | UTF-8 byte offset for an action marker |
+| `matches[].matched_ranges` | Half-open `[start, end]` UTF-8 byte pairs in clean `title` |
 | `matches[].band` | `same_title`, `possible_duplicate`, `similar`, `closed_duplicate`, or `hold` |
-| `matches[].actions`, `matches[].default_action` | Available actions and the recommended default; clients apply draft edits only after user selection |
-| `matches[].replacements` | Present for targets with block IDs; ID-less targets use `requires_block_id` and `block_id_suggestions` |
+| `matches[].actions`, `matches[].default_action` | Available actions and default; clients edit only after selection |
+| `matches[].replacements` | For targets with block IDs; ID-less rows use `requires_block_id` and `block_id_suggestions` |
 | `matches[].scope` + record fields | Record rows only (`scope` `"record"`): type, stem, status/fields, `add_to` |
-| `linked` | Keys already referenced by the item, with their link kind |
+| `linked` | Keys already referenced, with link kind |
 
 Drafts omit scores; [capture-related](../capture.md#bob-capture-related)
 defines actions, eligibility, and errors.
@@ -932,9 +933,9 @@ See [Tags](../capture.md#tags),
 
 ## Related
 
-- [JSON outputs](json-outputs.md) for every other machine-readable command envelope.
-- [Capture](../capture.md) for the capture contracts these envelopes describe.
-- [Capture completion](../capture.md#bob-capture-complete) for the `task_type` teaching rows.
-- [Capture syntax](capture-syntax.md) for the tokens these envelopes describe.
-- [CLI reference](cli/index.md) for the exact flags of every command.
+- [JSON outputs](json-outputs.md) — other machine-readable envelopes.
+- [Capture](../capture.md) — capture contracts.
+- [Capture completion](../capture.md#bob-capture-complete) — `task_type` teaching rows.
+- [Capture syntax](capture-syntax.md) — capture tokens.
+- [CLI reference](cli/index.md) — exact command flags.
 

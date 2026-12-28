@@ -242,6 +242,7 @@ install-smoke:
     "${root}/bin/bob" __complete zsh --protocol 1 -- bob cap | grep -q '^capture'
     "${root}/bin/bob" __complete bash --protocol 1 -- bob cap | grep -q '^capture'
     "${root}/bin/bob" capture-complete --help >/dev/null
+    "${root}/bin/bob" capture-lexicon --help >/dev/null
     "${root}/bin/bob" capture-parse --help >/dev/null
     "${root}/bin/bob" capture-pomodoro-name --help >/dev/null
     "${root}/bin/bob" capture-pomodoros --help >/dev/null

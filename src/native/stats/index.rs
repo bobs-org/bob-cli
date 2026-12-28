@@ -173,9 +173,9 @@ impl StatsIndex {
             return Err(StatsError::non_dataview());
         }
 
-        let mut paths = Vec::new();
-        collect_markdown_paths(vault, vault, &mut paths)?;
-        paths.sort();
+        let paths = collect_vault_markdown_paths(vault, &mut |message| {
+            Err(StatsError::io(message))
+        })?;
         let buffers = read_markdown_parallel(vault, &paths, &reader)?;
 
         let relative_paths = buffers
@@ -339,25 +339,55 @@ fn stats_settings_error(error: dataview::DataviewError) -> StatsError {
     }
 }
 
-fn collect_markdown_paths(
+/// Walk `vault` for ordinary Markdown notes (including `done/`), skipping
+/// symlinks, dot-directories, `_conflicts`, `_generated`, `_templates`, and
+/// generated `<album>/tracks/` projections.
+///
+/// Directory-walk I/O errors are passed to `on_error`: strict callers (like
+/// `bob stats`) return `Err(...)` to abort, while best-effort callers (like
+/// `bob capture-lexicon`) record a warning and return `Ok(())` to keep going.
+pub(crate) fn collect_vault_markdown_paths<E>(
+    vault: &Path,
+    on_error: &mut impl FnMut(String) -> Result<(), E>,
+) -> Result<Vec<PathBuf>, E> {
+    let mut paths = Vec::new();
+    collect_markdown_paths_in(vault, vault, &mut paths, on_error)?;
+    paths.sort();
+    Ok(paths)
+}
+
+fn collect_markdown_paths_in<E>(
     vault: &Path,
     directory: &Path,
     paths: &mut Vec<PathBuf>,
-) -> Result<(), StatsError> {
-    let entries = fs::read_dir(directory).map_err(|error| {
-        StatsError::io(format!("read {}: {error}", directory.display()))
-    })?;
+    on_error: &mut impl FnMut(String) -> Result<(), E>,
+) -> Result<(), E> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            on_error(format!("read {}: {error}", directory.display()))?;
+            return Ok(());
+        }
+    };
     for entry in entries {
-        let entry = entry.map_err(|error| {
-            StatsError::io(format!(
-                "read directory {}: {error}",
-                directory.display()
-            ))
-        })?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                on_error(format!(
+                    "read directory {}: {error}",
+                    directory.display()
+                ))?;
+                continue;
+            }
+        };
         let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| {
-            StatsError::io(format!("inspect {}: {error}", path.display()))
-        })?;
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                on_error(format!("inspect {}: {error}", path.display()))?;
+                continue;
+            }
+        };
         if file_type.is_symlink() {
             continue;
         }
@@ -367,7 +397,7 @@ fn collect_markdown_paths(
                 continue;
             }
             // Tracks are bob-owned projections under `<album>/tracks/`;
-            // stats never reads them.
+            // vault scans never read them as authored notes.
             if let Ok(relative_dir) = path.strip_prefix(vault)
                 && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
                     vault,
@@ -376,14 +406,18 @@ fn collect_markdown_paths(
             {
                 continue;
             }
-            collect_markdown_paths(vault, &path, paths)?;
+            collect_markdown_paths_in(vault, &path, paths, on_error)?;
         } else if file_type.is_file() && is_markdown(&path) {
-            let relative = path.strip_prefix(vault).map_err(|error| {
-                StatsError::io(format!(
-                    "make {} vault-relative: {error}",
-                    path.display()
-                ))
-            })?;
+            let relative = match path.strip_prefix(vault) {
+                Ok(relative) => relative,
+                Err(error) => {
+                    on_error(format!(
+                        "make {} vault-relative: {error}",
+                        path.display()
+                    ))?;
+                    continue;
+                }
+            };
             if crate::native::albums::tracks::is_album_tracks_path_in_vault(
                 vault, relative,
             ) {
@@ -409,6 +443,55 @@ fn is_markdown(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// Read `relative_paths` under `vault` in parallel across the shared worker
+/// pool, folding each `(index, relative_path, read_result)` into per-worker
+/// state.
+pub(crate) fn fold_markdown_parallel<F, S, Init, Fold>(
+    vault: &Path,
+    relative_paths: &[PathBuf],
+    reader: &F,
+    init: Init,
+    fold: Fold,
+) -> Vec<S>
+where
+    F: Fn(&Path) -> io::Result<String> + Sync,
+    S: Send,
+    Init: Fn() -> S + Sync,
+    Fold: Fn(&mut S, usize, &Path, io::Result<String>) + Sync,
+{
+    if relative_paths.is_empty() {
+        return Vec::new();
+    }
+    let worker_count = crate::native::worker_threads::available(4)
+        .min(relative_paths.len())
+        .max(1);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut state = init();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(relative) = relative_paths.get(index) else {
+                            break;
+                        };
+                        let full_path = vault.join(relative);
+                        fold(&mut state, index, relative, reader(&full_path));
+                    }
+                    state
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().expect("vault markdown worker panicked")
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
 fn read_markdown_parallel<F>(
     vault: &Path,
     relative_paths: &[PathBuf],
@@ -417,35 +500,13 @@ fn read_markdown_parallel<F>(
 where
     F: Fn(&Path) -> io::Result<String> + Sync,
 {
-    if relative_paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let worker_count = crate::native::worker_threads::available(4)
-        .min(relative_paths.len())
-        .max(1);
-    let next = AtomicUsize::new(0);
-    let chunks = std::thread::scope(|scope| {
-        let handles = (0..worker_count)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut local = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(relative) = relative_paths.get(index) else {
-                            break;
-                        };
-                        let full_path = vault.join(relative);
-                        local.push((index, reader(&full_path)));
-                    }
-                    local
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("stats input worker panicked"))
-            .collect::<Vec<_>>()
-    });
+    let chunks = fold_markdown_parallel(
+        vault,
+        relative_paths,
+        reader,
+        Vec::new,
+        |local, index, _, contents| local.push((index, contents)),
+    );
     let mut results = chunks.into_iter().flatten().collect::<Vec<_>>();
     results.sort_by_key(|(index, _)| *index);
     results

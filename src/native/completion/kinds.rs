@@ -1621,6 +1621,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["capture-lexicon"],
+        arg: "min-notes",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["capture-related"],
         arg: "days",
         kind: Kind::FreeText,

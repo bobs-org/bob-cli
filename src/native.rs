@@ -39,6 +39,7 @@ mod capture_drawers;
 mod capture_editor_policies;
 mod capture_flag_guard;
 mod capture_language;
+mod capture_lexicon;
 mod capture_link_tasks;
 mod capture_links;
 pub(crate) mod capture_notebooks;
@@ -289,6 +290,7 @@ pub(crate) enum NativeCommand {
     BankSubscriptions,
     Capture,
     CaptureComplete,
+    CaptureLexicon,
     CaptureParse,
     CapturePomodoroName,
     CapturePomodoros,
@@ -453,6 +455,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::BankSubscriptions => bank::cli::run_subscriptions(args),
         NativeCommand::Capture => capture::run(args),
         NativeCommand::CaptureComplete => capture_complete::run(args),
+        NativeCommand::CaptureLexicon => capture_lexicon::run(args),
         NativeCommand::CaptureParse => capture_parse::run(args),
         NativeCommand::CapturePomodoroName => capture_pomodoro_name::run(args),
         NativeCommand::CapturePomodoros => capture_pomodoros::run(args),

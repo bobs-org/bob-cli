@@ -272,6 +272,30 @@ fn capture_pomodoros_help_is_native_only() {
 }
 
 #[test]
+fn capture_lexicon_help_is_native_only() {
+    let temp = TempDir::new("bob-cli-capture-lexicon-native-help");
+    let output = bob_command()
+        .arg("capture-lexicon")
+        .arg("--help")
+        .env("BOB_CLI_USE_SCRIPT", "1")
+        .env("XDG_CACHE_HOME", temp.path())
+        .output()
+        .expect("run native-only bob capture-lexicon --help");
+
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains("bob capture-lexicon"),
+        "expected capture-lexicon help text:\n{}",
+        format_output(&output)
+    );
+    assert!(
+        !temp.path().join("bob-cli/scripts").exists(),
+        "native-only capture-lexicon should not extract script assets"
+    );
+    assert_stdout_has_no_ansi(&output);
+}
+
+#[test]
 fn capture_sections_help_is_native_only() {
     let temp = TempDir::new("bob-cli-capture-sections-native-help");
     let output = bob_command()
@@ -520,6 +544,7 @@ fn all_top_level_subcommand_help_is_safe_and_plain() {
     let cases: &[(&[&str], &str)] = &[
         (&["capture", "--help"], "bob capture"),
         (&["capture-complete", "--help"], "bob capture-complete"),
+        (&["capture-lexicon", "--help"], "bob capture-lexicon"),
         (&["capture-parse", "--help"], "bob capture-parse"),
         (
             &["capture-pomodoro-name", "--help"],
@@ -653,6 +678,7 @@ fn public_help_surfaces_do_not_list_long_only_options() {
             &["capture-complete", "--help"],
             "bob capture-complete --help",
         ),
+        (&["capture-lexicon", "--help"], "bob capture-lexicon --help"),
         (&["capture-parse", "--help"], "bob capture-parse --help"),
         (
             &["capture-pomodoro-name", "--help"],
@@ -1168,6 +1194,7 @@ fn help_routes_match_direct_help_for_root_and_nested_commands() {
         "completion",
         "plugins",
         "capture-complete",
+        "capture-lexicon",
         "capture-parse",
         "capture-pomodoro-name",
         "capture-pomodoros",

@@ -56,6 +56,7 @@ mod gap_note;
 mod gmail;
 mod inbox_route;
 mod keep_moving;
+mod lexicon;
 mod link_guard;
 mod list_children;
 mod lists;

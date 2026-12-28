@@ -2093,6 +2093,15 @@ const SUBCOMMANDS: &[Subcommand] = &[
         }),
     },
     Subcommand {
+        name: "capture-lexicon",
+        about: "List words used across the vault for spellcheck",
+        section: Section::CaptureProtocol,
+        target: Target::Leaf(Leaf {
+            native_command: NativeCommand::CaptureLexicon,
+            script_command: None,
+        }),
+    },
+    Subcommand {
         name: "capture-parse",
         about: "Explain what in-progress capture text currently means",
         section: Section::CaptureProtocol,
@@ -3498,6 +3507,7 @@ mod tests {
             NativeCommand::BankSubscriptions,
             NativeCommand::Capture,
             NativeCommand::CaptureComplete,
+            NativeCommand::CaptureLexicon,
             NativeCommand::CaptureParse,
             NativeCommand::CapturePomodoroName,
             NativeCommand::CapturePomodoros,

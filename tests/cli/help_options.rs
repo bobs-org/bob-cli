@@ -541,6 +541,35 @@ fn capture_pomodoros_help_lists_options_alphabetically() {
 }
 
 #[test]
+fn capture_lexicon_help_lists_options_alphabetically() {
+    let output = bob_command()
+        .arg("capture-lexicon")
+        .arg("--help")
+        .output()
+        .expect("run bob capture-lexicon --help");
+
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(
+        help.contains("lowercase prose words")
+            && help.contains("schema_version 1")
+            && help.contains("BOB_DIR")
+            && help.contains("BOB_MAX_THREADS"),
+        "expected capture-lexicon long help:\n{help}"
+    );
+    assert_text_order(
+        &help,
+        &[
+            "-b, --bob-dir",
+            "-f, --format",
+            "-h, --help",
+            "-m, --min-notes",
+        ],
+    );
+    assert_stdout_has_no_ansi(&output);
+}
+
+#[test]
 fn capture_related_help_lists_options_alphabetically() {
     let output = bob_command()
         .arg("capture-related")

@@ -88,6 +88,7 @@ workflow guide.
   - [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)
   - [Interactive editor markers](#interactive-editor-markers)
 - [`bob capture-parse`](#bob-capture-parse)
+- [`bob capture-lexicon`](#bob-capture-lexicon)
 - [`bob capture-related`](#bob-capture-related)
 - [`bob capture-rewrite`](#bob-capture-rewrite)
 - [`bob capture-complete`](#bob-capture-complete)
@@ -12431,6 +12432,50 @@ present (a plain close prints a bare `x`) — plus a
 `sub_bullet_depths` when it is nonempty. On a missing `TEXT`, JSON mode prints
 a single `{"ok": false, "error": "..."}` object on stdout and keeps stderr
 clean.
+
+## `bob capture-lexicon`
+
+```bash
+bob capture-lexicon [-b|--bob-dir DIR] [-f|--format human|json] [-m|--min-notes N]
+```
+
+This read-only command scans the Bob vault in parallel and lists lowercase prose
+words that appear in at least `--min-notes` Markdown notes (default `3`). It
+never writes the vault or maintains a cache; capture clients call it on launch
+and about once a day so personal vocabulary already established in the vault is
+not underlined as misspelled.
+
+It walks ordinary `.md` notes across the vault, including `done/`, while
+skipping symlinks, dot-directories (`.bob`, `.git`, `.obsidian`, and any other
+directory starting with `.`), `_conflicts`, `_generated`, `_templates`, and
+generated album track projections (`<album>/tracks/`). Unreadable notes are
+skipped with a warning on `stderr`, while a missing or unreadable vault root
+exits `1`.
+
+Each note skips strictly closed YAML frontmatter (`---` … `---`) and fenced
+code blocks (```` ``` ```` and `~~~`, including indented fences), then splits
+every remaining line with the same inline mask and word rules used for
+[`spelling.words`](#parse-spelling-words). Code, comments, struck text, inline
+fields, trailing block IDs, URLs, embeds, and wikilinks are left out; the text
+of `[text](url)` stays visible. Words are folded to lowercase NFC and counted
+once per note (never by raw frequency inside a single note).
+
+**JSON contract.** Success uses `schema_version: 1`:
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "min_notes": 3,
+  "count": 2,
+  "words": ["pydantic", "vimium"]
+}
+```
+
+`words` is unique and sorted. An empty vault returns `"count": 0` and
+`"words": []`. Passing `--min-notes 0` exits `2` as a usage error. In `-f json`
+mode, usage and vault-root errors print `{"ok": false, "error": "…"}` on
+`stdout`.
 
 ## `bob capture-related`
 
