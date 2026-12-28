@@ -640,6 +640,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
                 "message": "`%o:on` and `%o:off` are both clock tags — keep one",
                 "range": [23, 28],
             }],
+            "spelling": {"words": [[0, 3], [4, 6]]},
         })
     );
     // An unresolved name keeps its spans but carries no hue or tag.
@@ -1223,6 +1224,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
                     "label": "put %o:agent last",
                 },
             }],
+            "spelling": {"words": [[0, 6], [17, 20]]},
         })
     );
     // Dry run and commit refuse alike, with the token's span, and write

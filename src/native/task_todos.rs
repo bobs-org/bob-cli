@@ -14,7 +14,7 @@
 pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod display;
-mod mask;
+pub(crate) mod mask;
 
 use std::{collections::HashMap, ops::Range};
 

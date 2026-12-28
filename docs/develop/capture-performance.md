@@ -56,6 +56,8 @@ from `capture-complete` before timing, so the same suite runs on any vault.
 to `/` or `\`, whichever opens `task_goto`. The lane keeps its name so old
 reports still compare, and an A/B of the two spellings times the same rows.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
+`parse-long` parses a fixed draft of about 2,000 characters, for work that grows
+with the draft.
 The five transfer lanes (`parse-transfer`, `complete-transfer-route`,
 `complete-transfer-section`, `complete-transfer-record`,
 `dry-run-transfer-section`) time a `>` line that merges a task into a note. The
@@ -987,6 +989,29 @@ needs a separate measurement on the Mac.
 
 Run this comparison after the Rust suite exits. During the suite an
 80-pair run put the close at 268.0 / 369.6 ms p95 (before / after).
+
+## Spelling words
+
+`capture-parse` ends with [`spelling.words`](../capture.md#parse-spelling-words), so
+every parse now splits the draft into words. That reads no file.
+
+Release A/B, 2026-12-28: `34d1ae7c6` versus this change, on the live vault. The lanes
+used the drafts and helpers of `bench_capture`, but ran in random order with a private
+cache per binary and a second copy of the baseline as a control: 120 runs per lane on
+Athena and 60 on the Mac. Both hosts were busy. The Mac's baseline was `d0d1c4a47`, which
+differs only in docs.
+
+| Lane | Athena before p50 / p95 (ms) | Control p95 | After p50 / p95 | Mac before p50 / p95 (ms) | Control p95 | After p50 / p95 | stdout bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `parse-plain` | 9.8 / 11.7 | 12.4 | 9.7 / 12.4 | 10.5 / 11.7 | 11.7 | 9.9 / 11.2 | 178 → 213 |
+| `parse-typed` | 12.8 / 16.3 | 16.6 | 12.7 / 15.5 | 13.1 / 15.5 | 14.1 | 12.7 / 14.8 | 349 → 385 |
+| `parse-link` | 10.1 / 12.7 | 12.6 | 10.0 / 13.1 | 10.5 / 12.1 | 11.5 | 10.1 / 11.6 | 308 → 332 |
+| `parse-transfer` | 10.3 / 15.1 | 13.2 | 9.9 / 11.7 | 10.7 / 13.3 | 12.2 | 10.0 / 11.2 | 599 → 623 |
+| `parse-long`, 1,906 characters | 15.3 / 19.9 | 16.8 | 14.8 / 18.7 | 13.5 / 14.8 | 14.4 | 13.4 / 14.7 | 4087 → 6886 |
+
+**The 20% gate passes.** The largest p95 rise is 6%, for `parse-plain` on Athena, where
+the control rose as much. Two 60-run `bench_capture` passes over these lanes on the live
+vault did not finish in 15 minutes, so use a shorter run or `--note-vault` there.
 
 ## Related
 

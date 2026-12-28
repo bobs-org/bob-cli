@@ -18,10 +18,10 @@ use super::{
     capture_flag_guard,
     capture_language::{
         self, resolve_exact_type_name, row_ids, scan_line,
-        unmatched_type_display, AuthoredSubBullet, CloseSize, DependencyEntry,
-        DependencyTarget, Diagnostic, DiagnosticRewrite,
-        EditorGlobalDestination, EditorItemParse, EditorMode,
-        EditorParseOptions, EditorTarget, ListContext, MoveBullet,
+        spelling::DraftSpelling, unmatched_type_display, AuthoredSubBullet,
+        CloseSize, DependencyEntry, DependencyTarget, Diagnostic,
+        DiagnosticRewrite, EditorGlobalDestination, EditorItemParse,
+        EditorMode, EditorParseOptions, EditorTarget, ListContext, MoveBullet,
         MoveChoiceBullet, Need, NewlineEdit, PomodoroAdjustSpec,
         PomodoroCloseSpec, PomodoroMergeSpec, PomodoroPastSpec,
         PomodoroShiftSpec, PomodoroSplitSpec, PomodoroStartSpec, ProjectTaskId,
@@ -927,6 +927,9 @@ struct CaptureParseResult {
     /// unchanged.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     newline_edits: Vec<NewlineEdit>,
+    /// The words of the draft worth a spelling check. Always present, so a
+    /// client can tell "no words" from a `bob` that does not report them.
+    spelling: DraftSpelling,
 }
 
 /// One complete `~note:block-id[|label]` modifier with its sigil-inclusive
@@ -1875,6 +1878,11 @@ impl CaptureParseResult {
         diagnostics.extend(retired_agent_tag_diagnostics(&masked_sase));
         let relation_grammar = relation_grammar_for(&masked_sase);
         let relations = parse_relations(&parse.relations);
+        // A draft with one item keeps its record out of `items`.
+        let records = record
+            .iter()
+            .chain(items.iter().filter_map(|item| item.record.as_ref()));
+        let spelling = draft_spelling(&masked_sase, &spans, records, &[]);
         let top_list = items.first().and_then(|item| item.list.clone());
         let top_header_range = top_list.as_ref().map(|list| SourceRange {
             start: list.header_start,
@@ -1949,6 +1957,7 @@ impl CaptureParseResult {
             targets: parse_targets(&parse.targets),
             goto: None,
             newline_edits,
+            spelling,
         }
     }
 
@@ -2500,6 +2509,9 @@ impl CaptureParseResult {
 
         let relation_grammar = relation_grammar_for(&visible);
         let relations = parse_relations(&parsed.relations);
+        let records = items.iter().filter_map(|item| item.record.as_ref());
+        let spelling =
+            draft_spelling(&sase_on_input, &spans, records, &template.rows);
         Self {
             ok: true,
             schema_version: SCHEMA_VERSION,
@@ -2557,6 +2569,7 @@ impl CaptureParseResult {
             targets: parse_targets(&parsed.targets),
             goto: None,
             newline_edits: Vec::new(),
+            spelling,
         }
     }
 }
@@ -2648,6 +2661,31 @@ fn load_close_policy() -> crate::native::config::RelationsConfig {
             ..Default::default()
         },
     }
+}
+
+/// The draft's words, read from the spans, records, and template rows that a
+/// client gets. `source` is the draft with its SASE recipes blanked.
+fn draft_spelling<'a>(
+    source: &str,
+    spans: &[CaptureParseSpan],
+    records: impl Iterator<Item = &'a ParseRecord>,
+    rows: &[TemplateRowParse],
+) -> DraftSpelling {
+    let spans: Vec<_> = spans
+        .iter()
+        .map(|span| (span.start..span.end, span.kind))
+        .collect();
+    let text_values: Vec<_> = records
+        .flat_map(|record| &record.fields)
+        .filter(|field| field.kind == "text")
+        .flat_map(|field| field.range.iter().chain(&field.value_ranges))
+        .map(|range| range.start..range.end)
+        .collect();
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| row.range.start..row.range.end)
+        .collect();
+    capture_language::spelling::draft_words(source, &spans, &text_values, &rows)
 }
 
 /// Resolve each label key once, including in template spans. Only the
@@ -5261,6 +5299,9 @@ fn print_parse_error(message: &str, output_format: OutputFormat) -> i32 {
     }
     2
 }
+
+#[cfg(test)]
+mod spelling_tests;
 
 #[cfg(test)]
 mod tests {

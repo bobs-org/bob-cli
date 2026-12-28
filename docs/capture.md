@@ -11853,6 +11853,50 @@ once, and only when every row agrees on it. A marker inside a row value points a
 typed bytes, even in a quoted value with escapes. Placeholders stay plain, and so does
 a marker that only exists once a value is filled in.
 
+### Spelling words {#parse-spelling-words}
+
+Every parse ends with `spelling`, the words of the draft that are worth a spelling
+check. Bob does not check them. A client gives each one to its own dictionary, so it
+never has to work out which text is capture syntax. For this draft:
+
+```text
+Ask teh dentist @health#Teeth %p1
+```
+
+```json
+"spelling": { "words": [[0, 3], [4, 7], [8, 15]] }
+```
+
+Each pair is a zero-based, half-open UTF-8 byte range of the whole unmodified `input`.
+The ranges are in order, never overlap, and never cross a line break. The key is
+always present: a draft without words has `"words": []`, and only an older `bob` leaves
+`spelling` out. Terminal output does not mention it.
+
+| Read | Left out |
+| --- | --- |
+| Text no span covers: titles, bullets, notes, and requirements | Every marker, route, ID, type, tag, directive, and URL span |
+| Drawer titles (`drawer_bullet`) | `#name` drawer and section shortcuts |
+| Work Log text (`pomodoro_close_log_summary`) | Code, comments, struck text, inline fields, and a trailing block ID |
+| Relation labels and wikilink aliases | Link targets, headings, and `((` queries |
+| The text of `[text](url)` | Its URL, and embeds |
+| A record field's value when the field holds free text | The value of every other field |
+| A template's own text | Placeholders, text that touches one, and row values |
+| | [SASE recipes](#sase-recipes) |
+
+In the text that is read, a word is found this way:
+
+- Take each run without spaces, and drop the punctuation around it.
+- Skip the whole run if it holds a digit, or one of `_ / \ @ # : . = ~ ^ | < >` inside
+  it. So `foo_bar`, `p95`, `main.rs`, `and/or`, and `note:id` hold no words.
+- Split it at hyphens, dashes, and any other punctuation. Drop the parts of a
+  hyphenated word that are shorter than three letters, such as `re-`.
+- Skip words in capitals (`API`) and words with a capital inside (`iPhone`).
+- Keep an inner apostrophe (`don't`), but leave a final `'s` out of the range.
+- Skip single letters, and words with a letter outside the Latin script.
+
+These rules lean towards silence: Bob would rather miss a typo than offer a file name
+to a dictionary. Parsing never opens the vault for this.
+
 ### Template drafts
 
 See [Bulk templates](#bulk-templates) for the `%t` grammar. For

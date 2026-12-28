@@ -112,6 +112,8 @@ LANES = (
     CaptureLane("parse-typed", "parse", "typed"),
     CaptureLane("parse-link", "parse", "link"),
     CaptureLane("parse-transfer", "parse", "transfer"),
+    # About 2,000 characters, for work that grows with the draft.
+    CaptureLane("parse-long", "parse", "long"),
     CaptureLane("complete-hash", "complete", sigil="#"),
     CaptureLane("complete-eq", "complete", sigil="=#"),
     CaptureLane("complete-plus", "complete", sigil="+"),
@@ -205,6 +207,18 @@ WITHHELD_DRAFT = "<link-draft>"
 CLIP_TEXT = "assertion failed: left == right\nat tests/cli/capture/clip.rs:88\n"
 COMMAND_TIMEOUT_SECONDS = 180
 PLAIN_DRAFT = "buy milk"
+LONG_DRAFT = "\n".join(
+    [
+        "Plan the spring garden with the neighbours %p2",
+        *(
+            f"- Bed {letter}: turn the soil, add compost, and don't forget the "
+            f"[planting guide](https://example.test/{letter})\n"
+            f"  - Ask whether `row-{letter}` still needs the long hose, then "
+            "water twice before the weekend"
+            for letter in "abcdefghij"
+        ),
+    ]
+)
 REWRITE_DRAFT = "."
 RELATED_DRAFT = "buy milk"
 STAR_DRAFT = "buy milk *"
@@ -244,6 +258,7 @@ class Sample:
 @dataclass
 class DiscoveredDrafts:
     plain: str
+    long: str
     typed: str
     routed: str
     video: str
@@ -991,6 +1006,7 @@ def discover_drafts(
         link = f"@{route}+{block_id}" if route and block_id else PLAIN_DRAFT
     return DiscoveredDrafts(
         plain=PLAIN_DRAFT,
+        long=LONG_DRAFT,
         typed=typed,
         routed=routed,
         video=video,
@@ -1156,7 +1172,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Bob CLI cache."
         ),
         epilog=(
-            "Lanes: parse-plain, parse-typed, parse-link, parse-transfer, complete-hash, "
+            "Lanes: parse-plain, parse-typed, parse-link, parse-transfer, parse-long, complete-hash, "
             "complete-eq, complete-plus, complete-colon, complete-slash, "
             "complete-at, complete-field-key, complete-caret, complete-amp, complete-tilde, "
             "complete-tilde-closed, complete-tilde-from-closed, "

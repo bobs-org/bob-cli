@@ -52,6 +52,7 @@ pub(crate) mod sase_block;
 mod sase_expand;
 pub(crate) mod section_bullet;
 pub(crate) mod snooze;
+pub(crate) mod spelling;
 mod start_selection;
 pub(crate) mod target_runs;
 pub(crate) mod task_sources;

@@ -5,6 +5,9 @@
 //! the same length whose excluded bytes are overwritten, so every offset is
 //! an offset in the source. The passes and their order are part of the
 //! contract (`docs/task-todos.md`), because each plugin twin repeats them.
+//!
+//! [`crate::native::spelling`] reads lines through the same mask, except that
+//! the text of a Markdown link stays visible to it ([`MaskedLine::prose`]).
 
 use std::ops::Range;
 
@@ -24,7 +27,7 @@ const STRUCK: u8 = 3;
 
 /// The comment still open at the end of a line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Comment {
+pub(crate) enum Comment {
     #[default]
     None,
     Percent,
@@ -50,7 +53,7 @@ impl Comment {
     }
 }
 
-pub(super) struct MaskedLine<'a> {
+pub(crate) struct MaskedLine<'a> {
     pub(super) line: &'a str,
     /// `line` with excluded bytes overwritten; same length, valid UTF-8.
     work: String,
@@ -64,6 +67,24 @@ impl<'a> MaskedLine<'a> {
         comment: &mut Comment,
         anchored: bool,
     ) -> Self {
+        Self::build(line, comment, anchored, false)
+    }
+
+    /// Like [`Self::new`], but the text of `[text](url)` stays visible.
+    pub(crate) fn prose(
+        line: &'a str,
+        comment: &mut Comment,
+        anchored: bool,
+    ) -> Self {
+        Self::build(line, comment, anchored, true)
+    }
+
+    fn build(
+        line: &'a str,
+        comment: &mut Comment,
+        anchored: bool,
+        link_text: bool,
+    ) -> Self {
         let mut masked = Self {
             line,
             work: line.to_owned(),
@@ -76,7 +97,7 @@ impl<'a> MaskedLine<'a> {
             masked.fill(end - id.len() - 1..end, HIDDEN);
         }
         masked.wikilinks();
-        masked.markdown_links();
+        masked.markdown_links(link_text);
         masked.fields();
         masked.struck();
         masked.urls();
@@ -171,13 +192,22 @@ impl<'a> MaskedLine<'a> {
         }
     }
 
-    /// `[text](url)` and `![alt](url)`, whole.
-    fn markdown_links(&mut self) {
+    /// `[text](url)` and `![alt](url)`, whole. With `keep_text`, only the
+    /// brackets and the destination of a link that is not an embed.
+    fn markdown_links(&mut self, keep_text: bool) {
         let mut at = 0;
         while let Some(open) = find(&self.work, at, "[") {
             at = open + 1;
-            if let Some((_, end)) = markdown_link_span(&self.work, open) {
-                self.fill(self.with_bang(open)..end, OPAQUE);
+            let Some((label_end, end)) = markdown_link_span(&self.work, open)
+            else {
+                continue;
+            };
+            let from = self.with_bang(open);
+            if keep_text && from == open {
+                self.fill(open..open + 1, OPAQUE);
+                self.fill(label_end..end, OPAQUE);
+            } else {
+                self.fill(from..end, OPAQUE);
                 at = end;
             }
         }
@@ -308,7 +338,7 @@ impl<'a> MaskedLine<'a> {
     }
 
     /// The unmasked runs of `range`, each without surrounding whitespace.
-    pub(super) fn paint(&self, range: Range<usize>) -> Vec<Range<usize>> {
+    pub(crate) fn paint(&self, range: Range<usize>) -> Vec<Range<usize>> {
         let masked = |c: char| {
             [OPAQUE, HIDDEN, STRUCK]
                 .into_iter()

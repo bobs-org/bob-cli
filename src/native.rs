@@ -162,6 +162,7 @@ mod saved_note;
 pub(crate) mod snapshots;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod snooze;
+pub(crate) mod spelling;
 mod spinner;
 mod stats;
 pub(crate) mod style;
