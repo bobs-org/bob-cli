@@ -8,8 +8,9 @@ aliases:
   - in_review tier
   - eleven-group walk
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-25
+  superseded_by: decisions:ref-tasks-walk-after-review
 ---
 
 **Applies to.** bob-cli `bob freshness` (schema 18 and later) and `bob walks`; the
@@ -54,3 +55,8 @@ confirmed today to walk again when its agent returns.
 
 Partly supersedes [[decisions:gmail-tasks-walk-in-their-own-group]]: it retires only the
 list of ten groups.
+
+Superseded in part by [[decisions:ref-tasks-walk-after-review]]: only the list of eleven
+groups and the PENDING fallback for reading tasks with unreadable agents are retired. The
+walk now has twelve groups, with REF between REVIEW and PENDING, and a due reading task
+with an unreadable agent walks in REF (unless a newer reply puts it in GMAIL).

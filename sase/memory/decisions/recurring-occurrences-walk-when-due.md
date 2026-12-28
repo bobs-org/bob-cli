@@ -15,6 +15,7 @@ metadata:
   superseded_by:
     - decisions:bob-owns-recurring-occurrence-spawn
     - decisions:gmail-tasks-walk-in-their-own-group
+    - decisions:ref-tasks-walk-after-review
 ---
 
 **Applies to.** bob-cli, bob-plugins, vault.
@@ -104,3 +105,7 @@ no-stamp rules remain).
 [[decisions:gmail-tasks-walk-in-their-own-group]] retires only the list of nine groups
 here: the walk now has ten, with GMAIL between PRE and NEW. RECURRING keeps its rules and
 its place between NEXT and TICKLER.
+
+[[decisions:ref-tasks-walk-after-review]] retires only the sentence that `#ref` and legacy
+`^ref` tasks use ordinary groups: due reading tasks now walk in REF after REVIEW while
+keeping ordinary freshness, lane intervals, and keep/decay rules.

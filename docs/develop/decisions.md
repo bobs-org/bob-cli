@@ -5836,7 +5836,7 @@ see [Record Note](../reference/glossary.md#record-note) and [Task Drawer](../ref
 
 ## Recurring Occurrences Walk When Due {#recurring-occurrences-walk-when-due}
 
-**Status:** Superseded in part by [Bob Owns Recurring Occurrence Spawn](#bob-owns-recurring-occurrence-spawn), [Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group)
+**Status:** Superseded in part by [Bob Owns Recurring Occurrence Spawn](#bob-owns-recurring-occurrence-spawn), [Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group), [Ref Tasks Walk After Review](#ref-tasks-walk-after-review)
 
 The ]s walk is PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; due recurring occurrences walk in RECURRING (never stamped); schema 13 retired REFERENCES so refs use ordinary groups; a ^prj walks in PROJECTS only when it lacks #hide.
 
@@ -5928,6 +5928,10 @@ no-stamp rules remain).
 here: the walk now has ten, with GMAIL between PRE and NEW. RECURRING keeps its rules and
 its place between NEXT and TICKLER.
 
+[Ref Tasks Walk After Review](#ref-tasks-walk-after-review) retires only the sentence that `#ref` and legacy
+`^ref` tasks use ordinary groups: due reading tasks now walk in REF after REVIEW while
+keeping ordinary freshness, lane intervals, and keep/decay rules.
+
 ## Ref Rename Keeps Reference Identity {#ref-rename-keeps-identity}
 
 **Status:** Superseded by [Reference Renames Keep Identity](#reference-renames-keep-identity)
@@ -5962,6 +5966,86 @@ Evidence: research report
 phase `bob-cli-7x.4` (`docs/ref.md`, `tests/cli/ref_library/rename.rs`).
 
 Superseded: the earlier bundle-path and task-identity claim is consolidated in [Reference Renames Keep Identity](#reference-renames-keep-identity), which records the supported scope and identity invariants.
+
+## Ref Tasks Walk After Review {#ref-tasks-walk-after-review}
+
+**Status:** Accepted
+
+Due reading tasks (`#ref` or exact `^ref`) walk in REF, after REVIEW and before PENDING, stale ones included; the group only regroups, answers follow the row's base group, and a Done answer passes over likely closing reports once.
+
+**Applies to.** `bob-cli` `bob freshness` (schema 19 and later) and `bob walks`; the
+`bob-ledger-tools` review queue and footer (freshness namespace v17 and later); the
+`bob-navigation-hotkeys` review keys; Bob Mac Capture's idle-agenda `s` mark.
+
+**Claim.**
+
+1. **The walk has twelve groups:** PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING
+   → NEXT → RECURRING → TICKLER → ROTTEN → POST. REF is a commitment group
+   (`stale_refs = ref`).
+2. **REF regroups; it never adds.** Groups are worked out by the older rules first, GMAIL
+   and REVIEW included. A row still in NEW, PENDING, NEXT, TICKLER, or ROTTEN moves to
+   REF when it is a reading task: its own line carries the whole tag `#ref` (any case,
+   outside inline code) or its block ID is exactly `^ref`. PRE, POST, PROJECTS (including
+   a book's `^prj`), and RECURRING rows never move; neither do book chapters that lack
+   `#ref` ([Books Are Read Chapter By Chapter In A Book Project](#books-are-read-chapter-by-chapter)). GMAIL wins over REVIEW, and
+   REVIEW wins over REF; a missing or unreadable agent note leaves a due reading task in
+   REF when it has no newer reply. Stale reading tasks from ROTTEN walk in REF and count
+   in commitments. What is due, and the total, do not change.
+3. **Order and answers follow the base group.** `base_tier` keeps the old group, so keep
+   counting, decay, lane release, and the Alt+P chip act as they do on that group. Inside
+   REF, rows sort by `base_tier` in walk order and then by that group's own comparator,
+   grouped by note afterward across base groups.
+4. **Done passes over likely closing reports once.** When an advancing Done answer in
+   Obsidian would land in REF, Navigation Hotkeys asks Ledger Tools
+   (`closeAfter.closing`) for open tasks whose single direct `closed after` link points
+   at the finished task (from memory only) and passes over uniquely matched REF rows once
+   when another non-checklist landing exists. Passed rows stay counted, unjournaled, and
+   reachable by `[s` or wrap; Bob alone decides what actually closes
+   ([Closed-After Links Close the Waiting Task](#closed-after-links-close-the-waiting-task)).
+5. **The machine name is `ref`; the label is REF.** There is no config switch; with no
+   due reading task, the group does not appear. It shares PRE's and POST's cyan and wears
+   the `#ref` open book in the Obsidian footer.
+
+**Why.** Reading tasks were scattered over NEW, PENDING, NEXT, TICKLER, and ROTTEN, often
+arriving in NEW before the work they reported on in REVIEW. Walking them in REF right
+after REVIEW lets linked work reports close with their work before Bryan reaches them
+([Closed-After Links Close the Waiting Task](#closed-after-links-close-the-waiting-task)), while reports for a
+[Question Task](../reference/glossary.md#question-task) keep plain links and stay for review. Including stale reading
+tasks (`stale_refs = ref`) keeps all reading in one place, matching how
+[Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group) handles stale email tasks. Schema 13
+retired the old REFERENCES group because it had its own `reference_interval` and opted
+reading tasks out of ordinary lane freshness and keep counting
+([Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due)). REF preserves ordinary freshness,
+lane intervals, and keep/decay rules, copying the regroup-only pattern of
+[Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group) and
+[Review Walks In Its Own Group](#review-walks-in-its-own-group). Rejected alternatives:
+
+- **A group with its own interval.** That would recreate the retired REFERENCES cadence
+  and break unified lane freshness and keep counting.
+- **Hiding reports until their work is done.** Reports still need review when their work
+  is cancelled, held, or answered after close, and REF never hides due tasks.
+- **Matching `^ref-…` block IDs.** Existing helpers accept `^ref-…` prefixes, which also
+  match ordinary non-reading tasks in the vault; exact `^ref` preserves legacy reading
+  tasks without sweeping in unrelated work.
+
+**Cost.** Two engines must agree on the reading test (including inline-code masking) and
+pass-over hints. Like GMAIL and REVIEW, lane rows answered in REF fall outside the
+PENDING and NEXT `keep_rate` metric. Stale reading tasks count as commitments before the
+"Commitments done" boundary.
+
+Evidence: approved plan `plan:202612/ref_review_group.md` (epic `bob-cli-19i.1`,
+`stale_refs = ref`); bob-cli `2249c1480` and `512bc9be9`; bob-plugins `229b939a` and
+`c14997c0`; bob-mac-capture `1035dfcb`; vectors RF1–RF14 in `docs/freshness.md`, backed
+by `tests/fixtures/freshness_ref/vectors.json`.
+
+**Reopens when.** Stale reading tasks feel like upkeep that should stay in ROTTEN
+(`stale_refs = rotten`), REF rows need answers or a cadence of their own, or pass-over
+misses cause repeated cursor collisions.
+
+Partly supersedes [Review Walks In Its Own Group](#review-walks-in-its-own-group) (the list of eleven groups
+and the PENDING fallback for reading tasks with unreadable agents) and
+[Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due) (the sentence that reading tasks use
+ordinary groups).
 
 ## Reference Ids Follow File Stems {#reference-ids-follow-file-stems}
 
@@ -6856,7 +6940,7 @@ Superseded in part: the walk order PRE → NEW → PROJECTS → PENDING → NEXT
 
 ## Review Walks In Its Own Group {#review-walks-in-its-own-group}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Ref Tasks Walk After Review](#ref-tasks-walk-after-review)
 
 Due `[/]` tasks whose agent waits on Bryan walk in REVIEW, after PROJECTS and before PENDING; the group only regroups PENDING rows, and answers follow the row's base group.
 
@@ -6902,6 +6986,11 @@ confirmed today to walk again when its agent returns.
 
 Partly supersedes [Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group): it retires only the
 list of ten groups.
+
+Superseded in part by [Ref Tasks Walk After Review](#ref-tasks-walk-after-review): only the list of eleven
+groups and the PENDING fallback for reading tasks with unreadable agents are retired. The
+walk now has twelve groups, with REF between REVIEW and PENDING, and a due reading task
+with an unreadable agent walks in REF (unless a newer reply puts it in GMAIL).
 
 ## Root Albums Hang From The Vault Root {#root-albums-hang-from-vault-root}
 
