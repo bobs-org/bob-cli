@@ -216,8 +216,8 @@ impl MachineRouting {
         self.require_owner(assignment.owner.as_deref())
     }
 
-    /// The machine that owns the run of an agent note with this
-    /// `dispatch_host`.
+    /// The machine that owns the run of a note with this `dispatch_host`:
+    /// that one while it is configured, else the default one.
     pub(crate) fn note_owner(
         &self,
         dispatch_host: Option<&str>,
@@ -265,6 +265,7 @@ mod tests {
         AgentsConfig {
             folder: "agents".to_owned(),
             evidence_link_hosts: Vec::new(),
+            run_log: false,
             writer,
             machines: MachinesPin::Configured(vec![
                 AgentMachine {

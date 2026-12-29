@@ -199,7 +199,7 @@ const AGENTS_MEMBERS: &[Member] = &[
     },
     Member {
         name: "drop",
-        about: "Drop an agent run without touching its bound task",
+        about: "Drop an agent run, or file it in its task's Agent Log",
         leaf: Leaf {
             native_command: NativeCommand::AgentsDrop,
             script_command: None,
@@ -280,6 +280,7 @@ Examples:
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
+  bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch

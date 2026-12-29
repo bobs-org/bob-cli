@@ -100,6 +100,8 @@ pub(crate) struct AgentsVault {
     pub(crate) folder: String,
     pub(crate) evidence_link_hosts: Vec<String>,
     pub(crate) machines: MachinesPin,
+    /// `agents.run_log`: whether runs may be filed in Agent Logs.
+    pub(crate) run_log: bool,
     /// What is queued for the notes, once [`AgentsVault::with_queue`] has
     /// read it.
     pub(super) queued: Option<Rc<Projection>>,
@@ -117,6 +119,7 @@ impl AgentsVault {
             folder: settings.folder,
             evidence_link_hosts: settings.evidence_link_hosts,
             machines: settings.machines,
+            run_log: settings.run_log,
             queued: None,
         })
     }
@@ -181,6 +184,7 @@ impl AgentsVault {
                     .map(|host| (*host).to_owned())
                     .collect(),
             machines: MachinesPin::Unset,
+            run_log: false,
             queued: None,
         }
     }

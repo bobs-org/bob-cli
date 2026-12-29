@@ -200,8 +200,9 @@ or the task's `sase` block.
 
 ### Logged runs {#logged}
 
-A run that is over can be filed in an Agent Log on its task, so that the task is free
-for the next one. Three keys on the agent note say how far that got:
+A run that is over can be filed in the [Agent Log](task-anatomy.md#agent-log) of its
+task, so that the task is free for the next one. [`bob agents drop --log`](#drop-log)
+does that. Three keys on the agent note say how far that got:
 
 - `logged_at` and `logged_state` say when the run was filed and which state it had.
   They ask the run's owner, the machine in `dispatch_host`, to stop whatever is left
@@ -312,6 +313,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [owner-checked](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
+| `bob agents drop -a STEM --log [--keep-recipe]` | Files a run that is over in its task's Agent Log ([log a run](#drop-log)). Agents are refused |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [owner-checked](#writer-pin) ([refuse](#refuse)) |
@@ -578,6 +580,66 @@ line. Agents cannot run it (`agent_refused`, same copy as
 `state_since`. An already-dropped note is a no-op (`changed: false`), even
 when `-s` still names the pre-drop state. Optional `-s STATE` is the same
 expected-state guard as accept.
+
+### Log a run {#drop-log}
+
+`bob agents drop -a STEM --log` (`-l`) files a run that is over in the
+[Agent Log](task-anatomy.md#agent-log) of its task, so that you can ask for the next
+one. It needs [`agents.run_log`](reference/configuration.md#agents), which is off by
+default. Existing logs stay readable while it is off. Agents cannot run it.
+
+Under one vault lock, Bob makes two writes:
+
+1. On the agent note, `logged_at` and `logged_state` ([logged runs](#logged)), and a
+   `logged` timeline entry. The state stays: only the run's owner can say that nothing
+   is left of it.
+2. On the task, all at once: the new entry, the task line without the link to this
+   run, and the task without its `sase` block if that is the one that ran. Nothing
+   else changes there, neither the status nor a new `#agent` tag.
+
+| The agent note's [saved block](#saved-block) | In the entry | On the task |
+| --- | --- | --- |
+| The same as the task's, with the same machine | The saved block | Removed, or kept with `--keep-recipe` (`-k`) |
+| Another one | The saved block | Kept: it is your next draft |
+| None, and `task_block_changed` is unset | A copy of the task's block, if it has one | Kept |
+| None, and the task's block is known to be another one | `Recipe not saved` | Kept |
+
+If something stops Bob between the two writes, the link is still on the task line. Run
+the same command again: it finishes with the first stamp and ignores `-s`. It never
+adds a second entry, and it does not bring back one that you deleted.
+
+| Refused | Code |
+| --- | --- |
+| `agents.run_log` is off | `run_log_off` |
+| The run was [bound by hand](#bind) | `run_manual` |
+| The run is `claimed`, `running`, or `accepted` | `state_conflict` |
+| A [change request](#redo) is pending | `redo_pending` |
+| The run never started: it has no `launched_at`, `outcome`, or host result, and did not return, fail, or decline | `run_not_started` |
+| The task is closed, missing, or ambiguous | `task_closed`, `task_not_found`, `ambiguous_note`, `ambiguous_task` |
+| The task line does not link this run | `agent_not_linked` |
+| A [queued change](#queued) to the task is on its way | `note_queue_pending` (exit 1) |
+
+The entry's result is what the run had when it was logged. `failed` gives `✕ Failed`,
+and `declined` gives `⊘ Declined`. A returned run shows its `outcome`, or `✓ Done`
+without one. A run in `unknown` or `dropped` shows its `outcome`, else `✕ Failed` if
+the host saw it fail, else `⊘ Stopped`. Every other state gives `⊘ Stopped`.
+
+#### JSON {#drop-log-json}
+
+The payload is the one of drop plus a `log` object:
+
+| Key | Meaning |
+| --- | --- |
+| `task`, `line` | `path#^block-id` of the task, and its line |
+| `stamp` | The entry's minute, which a repeat keeps |
+| `result` | `done`, `partial`, `declined`, `failed`, or `stopped` |
+| `entry` | `added`, `present` when the log had this run already, or `deleted` when it was logged before and its entry is gone |
+| `recipe` | What the entry shows: `saved`, `copied` from the task, `not_saved`, or `none` |
+| `task_recipe` | The task's `sase` block: `removed` by this command, `kept`, or `none` |
+| `may_be_running` | Whether something of the run may still be working. False once it is settled, and for a run that returned or declined |
+| `owner` | The machine that settles the run, or null when none is configured |
+
+`changed` is about both notes. `state` is still the run's own state.
 
 ## Redo {#redo}
 
@@ -1393,7 +1455,7 @@ have no such key otherwise.
 | `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open. When [waiting tasks](#accept) finish or are held, `close_after` contains `closed[]`, `held[]`, and the human `message`. |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
-| `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note` |
+| `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
@@ -1474,24 +1536,28 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `agent_note_damaged` | 2 | Missing identity keys or damaged markers |
 | `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
 | `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, or `--expect-state` no longer matches |
+| `run_log_off` | 2 | `drop --log` without [`agents.run_log`](reference/configuration.md#agents) |
+| `run_manual` | 2 | `drop --log` on a run that was bound by hand |
+| `run_not_started` | 2 | `drop --log` on a run that never started |
+| `agent_not_linked` | 2 | `drop --log` on a run that its task line does not link |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `agent_refused` | 2 | An agent ran `accept`, `drop`, or `redo` |
 | `run_logged` | 2 | `accept` or `redo` on a run that is filed in its task's [Agent Log](#logged) |
-| `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace` |
+| `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace`, or `drop --log` while one is pending |
 | `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
 | `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or the digest for `requests -a` or `requests -i` no longer matches the task block |
 | `invalid_digest`, `attachment_*`, `image_*` | 2 | The [guarded file read](#guarded-task-image-reads) has an invalid index, format, or digest, or the file is unsupported, unsafe, missing, ambiguous, non-regular, too large, or changed |
-| `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
+| `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task, or `drop --log` a run of one |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
 | `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead. Or another claim of the task is [still queued](#queued-waits), or this one was dismissed |
 | `note_queue_pending` | 1 | A [queued change](#queued-waits) to the task is still on its way or needs an answer first |
-| `stale_note` | 1 | The task note changed while `bind`, `anchor`, or `refuse` was planning |
+| `stale_note` | 1 | The task note changed while `bind`, `anchor`, `refuse`, or `drop --log` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
 | `invalid_locator` | 2 | `-t` is not a task locator, or `-n` is not a clean vault-relative note path |
-| `task_not_found` | 2 | No live note or task matches `-t`, or no note matches `-n` |
+| `task_not_found` | 2 | No live note or task matches `-t` or the task of `drop --log`, or no note matches `-n` |
 | `ambiguous_note` / `ambiguous_task` | 2 | `-t` names more than one note, or a duplicated block ID |
 | `not_a_task` | 2 | The block ID is on a line that is not a task, or `-l` names an out-of-range or non-task line |
 | `vault_missing` | 2 | The vault directory does not exist |

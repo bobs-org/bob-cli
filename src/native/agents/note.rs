@@ -1584,7 +1584,7 @@ fn callout_head(state: AgentState) -> (&'static str, &'static str) {
 }
 
 /// `YYYY-MM-DD HH:MM` from an RFC 3339 or offset-free instant.
-fn minute_of(instant: &str) -> Option<String> {
+pub(super) fn minute_of(instant: &str) -> Option<String> {
     let date = instant.get(..10)?;
     let separator = instant.get(10..11)?;
     let time = instant.get(11..16)?;
@@ -1649,6 +1649,40 @@ pub(crate) fn apply_drop(
         |state| !matches!(state, AgentState::Running | AgentState::Accepted),
         "any state except running and accepted",
     )
+}
+
+/// Say on a note that its run is filed in its task's Agent Log: when, and
+/// which state the run had. The state itself stays, because only the run's
+/// owner can say that nothing of it is left. A logged note is a no-op, so the
+/// first time stands.
+pub(crate) fn apply_log(
+    text: &str,
+    clock: &Clock,
+) -> Result<UpdateOutcome, SettleError> {
+    let parsed = parse_note(text)?;
+    let state_before = parsed.note.facts.state;
+    if parsed.note.facts.logged_at.is_some() {
+        return Ok(UpdateOutcome {
+            text: text.to_owned(),
+            changed: false,
+            stale_run: false,
+            state_before,
+            events_added: 0,
+            note: parsed.note,
+        });
+    }
+    let mut note = parsed.note.clone();
+    note.facts.logged_at = Some(clock.instant.clone());
+    note.facts.logged_state = Some(state_before.as_str().to_owned());
+    note.timeline.push(TimelineEntry::new(clock, "logged"));
+    Ok(UpdateOutcome {
+        text: splice(&parsed, &note)?,
+        changed: true,
+        stale_run: false,
+        state_before,
+        events_added: 1,
+        note,
+    })
 }
 
 fn apply_human_state(

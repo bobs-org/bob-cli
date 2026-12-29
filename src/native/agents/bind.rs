@@ -966,7 +966,7 @@ fn rewrite_line(line: &str, edit: &LineEdit<'_>) -> String {
 }
 
 /// Remove each span plus one space or tab before it.
-fn remove_spans(text: &str, spans: &[(usize, usize)]) -> String {
+pub(super) fn remove_spans(text: &str, spans: &[(usize, usize)]) -> String {
     remove_spans_marking(text, spans, None).0
 }
 

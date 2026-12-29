@@ -222,7 +222,8 @@ not make the task an agent's.
 | [Log phrases](log-recall.md) | Are never taken from it |
 | [Vault sync](vault-git-sync.md) | Keeps the entries of both sides, and one entry per agent |
 
-No command writes entries yet. Bob reads the format wherever it finds it.
+[`bob agents drop --log`](agents.md#drop-log) writes the entries, once `agents.run_log`
+is on. Bob reads the format wherever it finds it, whatever that setting says.
 
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared

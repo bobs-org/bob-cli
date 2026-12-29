@@ -19,7 +19,7 @@ Commands:
   accept    Accept a returned agent run and complete its bound task
   anchor    Anchor a requested task with a block ID for dispatch
   bind      Bind an agent run to its task: one guarded task-line write
-  drop      Drop an agent run without touching its bound task
+  drop      Drop an agent run, or file it in its task's Agent Log
   list      List agent notes with state, task, project, and run (default)
   redo      Request changes on a returned agent run
   refuse    Show or clear why dispatch refused a requested task
@@ -40,6 +40,7 @@ Examples:
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
+  bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
@@ -262,10 +263,14 @@ See docs/agents.md.
 
 ## bob agents drop
 
-Drop an agent run without touching its bound task
+Drop an agent run, or file it in its task's Agent Log
 
 ```text title="bob agents drop --help"
-Set one agent note to dropped and append a timeline entry. Allowed from every state except running and accepted. The bound task line never changes. An already-dropped note is a no-op (changed: false), even when --expect-state still names the pre-drop state. Agents cannot run this command. See docs/agents.md.
+Set one agent note to dropped and append a timeline entry. Allowed from every state except running and accepted. The bound task line never changes. An already-dropped note is a no-op (changed: false), even when --expect-state still names the pre-drop state.
+
+With --log, file a run that is over in its task's Agent Log instead, so that the task is free for the next one. The entry keeps the result, summary, check, evidence, and the SASE block that ran. The run's link leaves the task line, and the task's SASE block goes too if it is the one that ran. The agent note gets logged_at and keeps its state until the machine that owns the run has stopped what is left of it. --log needs `run_log: true` in the agents: config block. Repeating it finishes an interrupted write and never adds a second entry.
+
+Agents cannot run this command. See docs/agents.md.
 
 Usage: bob agents drop [OPTIONS] --agent <STEM>
 
@@ -290,9 +295,17 @@ Options:
   -h, --help
           Show help
 
+  -k, --keep-recipe
+          With --log, leave the task's SASE block where it is, even if it is the one that ran
+
+  -l, --log
+          File the run in its task's Agent Log and take its link off the task line (needs agents.run_log)
+
 Examples:
   bob agents drop -a bob-cli-k3
   bob agents drop -a bob-cli-k3 -s review -f json
+  bob agents drop -a bob-cli-k3 --log
+  bob agents drop -a bob-cli-k3 --log --keep-recipe
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
@@ -301,9 +314,9 @@ Environment:
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
 
 Exit codes:
-  0  dropped, or already dropped
-  1  vault I/O failure or lock busy
-  2  usage error, an agent signature, a missing or damaged note, or a state conflict
+  0  dropped or logged, or already so
+  1  vault I/O failure, lock busy, or, with --log, a queued change is in the way or the task note changed mid-write
+  2  usage or configuration error, an agent signature, a missing or damaged note, a state conflict, or, with --log, the switch is off, the run never started or was bound by hand, a change request is pending, or the task is closed, missing, ambiguous, or no longer links the run
 
 See docs/agents.md.
 ```

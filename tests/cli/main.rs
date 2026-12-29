@@ -3,6 +3,7 @@
 mod agent_task_marker;
 mod agents;
 mod agents_claim;
+mod agents_log;
 mod agents_queue;
 mod agents_refuse;
 mod agents_today;

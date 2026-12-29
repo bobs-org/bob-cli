@@ -33,6 +33,9 @@ pub(crate) struct AgentsConfig {
     /// `agents.machines`: configured launch targets, or a malformed list
     /// that listing and manual binds ignore.
     pub(crate) machines: MachinesPin,
+    /// `agents.run_log`: whether `bob agents drop --log` may file runs in
+    /// Agent Logs. Off when missing.
+    pub(crate) run_log: bool,
 }
 
 /// The `agents.writer` value. Only dispatch-origin writes read it, so a
@@ -137,6 +140,7 @@ impl Default for AgentsConfig {
                 .collect(),
             writer: WriterPin::Unset,
             machines: MachinesPin::Unset,
+            run_log: false,
         }
     }
 }
@@ -199,6 +203,7 @@ pub(super) fn agents_config(
     let writer = parse_writer(&mapping, path);
     let machines = parse_machines(&mapping, path, &writer);
     let evidence_link_hosts = parse_evidence_link_hosts(&mapping, path)?;
+    let run_log = parse_run_log(&mapping, path)?;
     let key = serde_yaml::Value::String("folder".to_owned());
     let folder = match mapping.get(&key) {
         None | Some(serde_yaml::Value::Null) => {
@@ -206,6 +211,7 @@ pub(super) fn agents_config(
                 writer,
                 machines,
                 evidence_link_hosts,
+                run_log,
                 ..AgentsConfig::default()
             });
         }
@@ -235,7 +241,23 @@ pub(super) fn agents_config(
         evidence_link_hosts,
         writer,
         machines,
+        run_log,
     })
+}
+
+/// `agents.run_log`: a plain boolean, off when absent or null.
+fn parse_run_log(
+    mapping: &serde_yaml::Mapping,
+    path: &Path,
+) -> Result<bool, ConfigError> {
+    match mapping.get("run_log") {
+        None | Some(serde_yaml::Value::Null) => Ok(false),
+        Some(serde_yaml::Value::Bool(is_on)) => Ok(*is_on),
+        Some(_) => Err(ConfigError::Invalid(format!(
+            "agents.run_log in {} must be true or false",
+            path.display()
+        ))),
+    }
 }
 
 /// `agents.evidence_link_hosts`: exact host names, defaulting to GitHub.
@@ -629,6 +651,29 @@ mod tests {
                 error.to_string().contains("evidence_link_hosts"),
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn run_log_is_a_boolean_that_is_off_when_missing() {
+        for text in [
+            "",
+            "agents:\n",
+            "agents:\n  folder: bots\n",
+            "agents:\n  run_log:\n",
+        ] {
+            assert!(!parse(text).expect(text).run_log, "{text}");
+        }
+        for (word, is_on) in [("true", true), ("false", false)] {
+            for folder in ["", "  folder: bots\n"] {
+                let text = format!("agents:\n  run_log: {word}\n{folder}");
+                assert_eq!(parse(&text).expect(&text).run_log, is_on, "{text}");
+            }
+        }
+        for word in ["\"true\"", "1", "[true]"] {
+            let error = parse(&format!("agents:\n  run_log: {word}\n"))
+                .expect_err(word);
+            assert!(error.to_string().contains("agents.run_log"), "{error}");
         }
     }
 

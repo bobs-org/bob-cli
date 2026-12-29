@@ -81,6 +81,17 @@ impl RunResult {
         }
     }
 
+    /// The word for JSON.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Partial => "partial",
+            Self::Declined => "declined",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+        }
+    }
+
     pub(crate) fn parse(label: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|result| result.label() == label)
     }
@@ -101,7 +112,6 @@ pub(crate) struct LogEvidence {
 
 /// The recipe of a run about to be logged.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum LogRecipe {
     /// The run had none.
     None,
@@ -431,7 +441,6 @@ fn one_line(text: &str) -> String {
 /// newest first. The log is created as the task's last child when it has
 /// none. An agent that already has an entry gets no second one, and then the
 /// text comes back unchanged.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn insert_entry(
     contents: &str,
     task_line: usize,

@@ -23,6 +23,7 @@ pub(crate) mod bind_cli;
 pub(crate) mod cli;
 pub(crate) mod drop_cli;
 pub(crate) mod links;
+pub(crate) mod log_run;
 pub(crate) mod model;
 pub(crate) mod note;
 pub(crate) mod ownership;
@@ -55,6 +56,8 @@ mod drop_tests;
 mod instructions_tests;
 #[cfg(test)]
 mod linked_tests;
+#[cfg(test)]
+mod log_run_tests;
 #[cfg(test)]
 mod logged_tests;
 #[cfg(test)]

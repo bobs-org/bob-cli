@@ -81,14 +81,16 @@ record notes: its **value is written into the vault**
   Each entry requires a unique lowercase `name` slug, `label` and `color`
   (blue, orange, aqua, yellow, magenta, green, violet or red). Optional
   `hosts`, `key` (unique letter from the name) and `gateway_url` (string).
-  `hosts` lists its other [hostnames](../agents.md#machine-hosts); none may be shared.
-  A configured writer must be listed and appears first in the menu. Only listed
+  `hosts` lists its other, unshared [hostnames](../agents.md#machine-hosts).
+  A configured writer must be listed and leads the menu. Only listed
   machines touch the [agent task marker](../vault-git-sync.md#agent-task-marker) during sync.
 - Dispatch errors include `config_invalid`, `not_writer` (unset writer or
   unauthorized host) and `wrong_machine` (another host owns the request).
   List, show and manual binds need no ownership.
 - `agents.evidence_link_hosts` allows exact hosts without scheme or port.
-  Default `[github.com]`. An empty list disables links.
+  Default `[github.com]`. Empty disables links.
+- `agents.run_log` (default `false`) allows
+  [`bob agents drop --log`](../agents.md#drop-log).
 
 ### `properties` and priority windows
 
