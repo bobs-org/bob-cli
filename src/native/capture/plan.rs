@@ -5992,17 +5992,22 @@ fn refuse_machine_clear(
         .lookup_capture_task(route, block_id)
         .ok()
         .and_then(|task| scan.sase_block(task.line_index).machine());
-    let default_machine = crate::native::config::load_agents_config(
+    let agents = crate::native::config::load_agents_config(
         &crate::native::config::config_path(),
     )
-    .ok()
-    .and_then(|agents| agents.writer.host().map(str::to_owned));
+    .ok();
+    let default_machine =
+        agents.as_ref().and_then(|agents| agents.writer.host());
     if let Some(machine) = existing_machine
-        && !default_machine
-            .as_deref()
-            .is_some_and(|default| default.eq_ignore_ascii_case(machine))
+        && !default_machine.is_some_and(|default| {
+            let owner = agents
+                .as_ref()
+                .and_then(|agents| agents.machines.written_as(machine))
+                .map_or(machine, |row| &row.name);
+            default.eq_ignore_ascii_case(owner)
+        })
     {
-        let default = default_machine.as_deref().unwrap_or("unset");
+        let default = default_machine.unwrap_or("unset");
         return Err(CaptureError::usage_code(
             capture_language::sase_machine_clear_error(machine, default),
             capture_language::SASE_MACHINE_CLEAR_CODE,

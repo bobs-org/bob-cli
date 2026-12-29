@@ -67,7 +67,8 @@ impl WriterPin {
 #[allow(dead_code)] // Ownership, plugins, and grammar read these rows next.
 pub(crate) struct AgentMachine {
     pub(crate) name: String,
-    /// The hostnames this machine goes by besides its name, as slugs.
+    /// The hostnames and old names this machine goes by besides its name, as
+    /// slugs.
     pub(crate) hosts: Vec<String>,
     pub(crate) label: String,
     pub(crate) color: Hue,
@@ -79,6 +80,18 @@ impl AgentMachine {
     /// Whether this slug of a hostname is this machine's.
     fn is(&self, host: &str) -> bool {
         self.name == host || self.hosts.iter().any(|item| item == host)
+    }
+
+    /// The row a person means by `written`: its name, or a name in its
+    /// `hosts`, in any ASCII case. Text that is no machine slug never matches,
+    /// even when a hostname would: only [`MachinesPin::name_of`] normalizes.
+    pub(crate) fn written_as<'a>(
+        machines: &'a [Self],
+        written: &str,
+    ) -> Option<&'a Self> {
+        let slug = sase_opener::machine_slug(written)
+            .filter(|slug| slug.len() == written.len())?;
+        machines.iter().find(|machine| machine.is(&slug))
     }
 }
 
@@ -120,6 +133,12 @@ impl MachinesPin {
             .iter()
             .find(|machine| machine.is(&slug))
             .map_or(hostname, |machine| &machine.name)
+    }
+
+    /// See [`AgentMachine::written_as`]. An absent or malformed list has no
+    /// rows to mean.
+    pub(crate) fn written_as(&self, written: &str) -> Option<&AgentMachine> {
+        AgentMachine::written_as(self.configured()?, written)
     }
 
     pub(crate) fn invalid_message(&self) -> Option<&str> {
@@ -840,6 +859,41 @@ agents:
         for host in ["kellys-macbook-pro", "Studio.local", ""] {
             assert_eq!(machines.name_of(host), host);
         }
+    }
+
+    #[test]
+    fn a_written_name_means_the_row_that_has_it() {
+        let machines = with_mac("[Kellys-MacBook-Pro.local, old-mac, 2nd-mac]");
+        for (written, name) in [
+            ("mac", "mac"),
+            ("MAC", "mac"),
+            ("Old-Mac", "mac"),
+            ("kellys-macbook-pro-local", "mac"),
+            ("server", "athena"),
+        ] {
+            let machine = machines.written_as(written).expect(written);
+            assert_eq!(machine.name, name, "{written}");
+        }
+        // Each of these is a hostname of the Mac, and none is a slug that a
+        // person can write for a machine.
+        for written in ["Kellys-MacBook-Pro.local", "2nd-mac", "old-mac."] {
+            assert_eq!(machines.name_of(written), "mac", "{written}");
+            assert_eq!(machines.written_as(written), None, "{written}");
+        }
+        for written in ["", " mac", "@mac", "old", "old_mac", "zeus"] {
+            assert_eq!(machines.written_as(written), None, "{written:?}");
+        }
+        for off in [MachinesPin::Unset, with_mac("[server]")] {
+            assert_eq!(off.written_as("mac"), None);
+        }
+    }
+
+    #[test]
+    fn the_writer_is_a_row_name_and_not_an_old_one() {
+        let text = "agents:\n  writer: mac\n  machines:\n    - {name: hypnos, hosts: [mac], label: MacBook, color: green}\n";
+        let machines = parse(text).expect(text).machines;
+        let message = machines.invalid_message().expect("no such row");
+        assert!(message.contains("mac is not a member"), "{message}");
     }
 
     #[test]

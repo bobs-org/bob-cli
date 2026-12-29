@@ -243,6 +243,74 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
 }
 
 #[test]
+fn an_old_machine_name_addresses_its_row() {
+    use crate::native::{
+        config::{AgentMachine, MachinesPin},
+        pomodoro_homes::Hue,
+    };
+
+    let machine = |name: &str, hosts: &[&str], color| AgentMachine {
+        name: name.into(),
+        hosts: hosts.iter().map(|host| (*host).to_string()).collect(),
+        label: name.into(),
+        color,
+        key: None,
+        gateway_url: None,
+    };
+    let pin = MachinesPin::Configured(vec![
+        machine("athena", &[], Hue::Blue),
+        machine("hypnos", &["mac", "2nd-mac"], Hue::Green),
+    ]);
+    let options = CaptureParseOptions {
+        machines: Some(&pin),
+        ..CaptureParseOptions::routing_off()
+    };
+    for (raw, payload) in [
+        ("@work Fix %sase:mac #plan", "#plan"),
+        ("@work Fix %sase:MAC #plan", "#plan"),
+        ("@work Fix %sase:mac", ""),
+        ("@work Fix\n```sase @mac\n#plan\n```", "#plan"),
+        ("@work Fix\n```sase @Mac\n```", ""),
+    ] {
+        let parsed = parse_capture_text_with_options(raw, None, None, &options)
+            .unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let set = parsed.sase_block.set().expect(raw);
+        assert_eq!(set.machine.as_deref(), Some("hypnos"), "{raw}");
+        assert_eq!(set.payload, payload, "{raw}");
+    }
+
+    // After the separator space the same word is prose. A hostname that is no
+    // machine slug is recipe text here, as it was before.
+    for (raw, payload) in [
+        ("@work Fix %sase: mac disk is full", "mac disk is full"),
+        ("@work Fix %sase:2nd-mac #plan", "2nd-mac #plan"),
+    ] {
+        let parsed = parse_capture_text_with_options(raw, None, None, &options)
+            .unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let set = parsed.sase_block.set().expect(raw);
+        assert_eq!((&set.machine, &*set.payload), (&None, payload), "{raw}");
+    }
+    for (raw, code) in [
+        ("@work Fix %sase:macs #plan", "unknown_sase_machine"),
+        (
+            "@work Fix\n```sase @macs\n#plan\n```",
+            "unknown_sase_machine",
+        ),
+        (
+            "@work Fix\n```sase @2nd-mac\n#plan\n```",
+            "invalid_sase_opener",
+        ),
+    ] {
+        let error =
+            parse_capture_draft_with_options_coded(raw, None, None, &options)
+                .expect_err(raw);
+        assert_eq!(error.code, Some(code), "{raw}");
+        // What to write instead is the name of the row.
+        assert!(!error.message.contains("mac,"), "{}", error.message);
+    }
+}
+
+#[test]
 fn directive_lexes_sase_tail_clear_and_preserves_schedule() {
     let line =
         "@work Fix preview %o:agent %sase: +demo %m:@xlarge %o:agent %s3";

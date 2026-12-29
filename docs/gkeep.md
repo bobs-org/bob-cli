@@ -296,7 +296,7 @@ pull` files the task there, and [`bob gkeep sync`](#sync) starts the agent.
 | --- | --- |
 | `#+name` | The area or project note that gets the task: its file name or one of its `project_name_aliases` |
 | `##` | The task is for an agent. Needs `#+name` |
-| `#@machine` | The agent runs on this machine from `agents.machines`. Needs `##` |
+| `#@machine` | The agent runs on this machine from `agents.machines`, by its name or an [old name](agents.md#machine-hosts). Needs `##` |
 
 ```text
 Rotate the relay key

@@ -2820,9 +2820,7 @@ fn stamp_sase_machine_spans(
     input: &str,
     machines: Option<&crate::native::config::MachinesPin>,
 ) {
-    let Some(crate::native::config::MachinesPin::Configured(machines)) =
-        machines
-    else {
+    let Some(machines) = machines else {
         return;
     };
     for span in spans.iter_mut().filter(|span| {
@@ -2834,10 +2832,7 @@ fn stamp_sase_machine_spans(
         else {
             continue;
         };
-        if let Some(machine) = machines
-            .iter()
-            .find(|machine| machine.name.eq_ignore_ascii_case(name))
-        {
+        if let Some(machine) = machines.written_as(name) {
             span.hue = Some(machine.color);
         }
     }

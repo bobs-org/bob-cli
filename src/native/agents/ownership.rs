@@ -16,6 +16,7 @@ use super::store::AgentsError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct MachineOwnership {
     /// The named target, or the default writer when the block is unaddressed.
+    /// A configured machine has its row's name here, however it was written.
     pub(crate) name: Option<String>,
     pub(crate) source: &'static str,
     /// Whether `name` is a valid configured target (or the implicit legacy
@@ -106,13 +107,17 @@ impl MachineRouting {
     }
 
     pub(crate) fn for_block(&self, block: &SaseBlock) -> MachineOwnership {
-        let named = block.machine().map(str::to_owned);
+        let written = block.machine();
+        let row = written.and_then(|name| self.machines.written_as(name));
+        // An old name reports the row it means; an unknown one stays as it is.
+        let named = row
+            .map(|row| row.name.as_str())
+            .or(written)
+            .map(str::to_owned);
         let source = if named.is_some() { "block" } else { "default" };
         let name = named.clone().or_else(|| self.record.default.clone());
-        let known = match named.as_deref() {
-            Some(name) => {
-                self.record.configured.iter().any(|item| item == name)
-            }
+        let known = match named {
+            Some(_) => row.is_some(),
             None => self.record.default.as_ref().is_some_and(|default| {
                 !self.machines_are_set
                     || self.record.configured.iter().any(|item| item == default)
@@ -352,6 +357,42 @@ mod tests {
             let error = routing.require_note_owner(host).unwrap_err();
             assert_eq!(error.code, "wrong_machine", "{host:?}");
         }
+    }
+
+    #[test]
+    fn an_old_name_in_a_fence_is_its_machine() {
+        let on = |host: &str| {
+            MachineRouting::from_config(
+                &config(WriterPin::Host("athena".to_owned())),
+                host.to_owned(),
+            )
+        };
+        let (athena, apollo) = (on("athena"), on("apollo"));
+        let old = named("rendezvous-local");
+        for routing in [&athena, &apollo] {
+            assert_eq!(
+                routing.for_block(&old),
+                routing.for_block(&named("apollo"))
+            );
+            assert_eq!(routing.owner_of(&old).as_deref(), Ok("apollo"));
+        }
+        let assignment = apollo.for_block(&old);
+        assert_eq!(assignment.name.as_deref(), Some("apollo"));
+        assert_eq!(assignment.source, "block");
+        assert!(assignment.known && assignment.owned);
+        apollo.require_block_owner(&old).expect("its own request");
+        assert_eq!(
+            athena.require_block_owner(&old).unwrap_err().code,
+            "wrong_machine"
+        );
+        // Only the default machine may refuse a name that no row has.
+        let unknown = named("rendezvous");
+        assert!(!athena.for_block(&unknown).known);
+        athena.require_block_owner(&unknown).expect("may refuse it");
+        assert_eq!(
+            apollo.require_block_owner(&unknown).unwrap_err().code,
+            "wrong_machine"
+        );
     }
 
     #[test]

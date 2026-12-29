@@ -239,13 +239,10 @@ impl Router {
     }
 
     fn machine(&self, name: &str) -> Result<String, TagProblem> {
-        let machines = self.machines.configured().unwrap_or_default();
-        if let Some(machine) = machines
-            .iter()
-            .find(|machine| machine.name.eq_ignore_ascii_case(name))
-        {
+        if let Some(machine) = self.machines.written_as(name) {
             return Ok(machine.name.clone());
         }
+        let machines = self.machines.configured().unwrap_or_default();
         let lowered = name.to_ascii_lowercase();
         let nearest = machines
             .iter()
@@ -431,6 +428,20 @@ mod tests {
             assert_eq!(to.machine.as_deref(), machine, "{text}");
             assert_eq!(to.recipe.as_deref(), recipe, "{text}");
         }
+    }
+
+    #[test]
+    fn an_old_machine_name_files_the_new_one() {
+        let pin = machines(
+            "agents:\n  machines:\n    - {name: athena, label: home, color: blue}\n    - {name: hypnos, hosts: [mac], label: MacBook, color: green}\n",
+        );
+        for text in ["## #+bob #@mac", "## #+bob #@Mac", "## #+bob #@hypnos"] {
+            let to = resolve(text, pin.clone()).expect(text);
+            assert_eq!(to.machine.as_deref(), Some("hypnos"), "{text}");
+        }
+        let problem = resolve("## #+bob #@macs", pin).expect_err("no such row");
+        assert_eq!(problem.kind, TagProblemKind::UnknownMachine);
+        assert_eq!(problem.hint, "the machines are athena, hypnos");
     }
 
     #[test]

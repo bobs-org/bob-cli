@@ -1270,6 +1270,21 @@ compared in lowercase with every character other than a letter, a digit, `-` and
 turned into `-`: `Kellys-MacBook-Pro.local` is `kellys-macbook-pro-local`. The match
 is exact, so list every hostname the computer goes by. Two machines cannot share one.
 
+`hosts` also takes a machine's old names. After you rename a row, put its old name
+there, and what people wrote before keeps working:
+
+```yaml
+    - name: hypnos
+      hosts: [mac, hypnos-local]
+```
+
+A `sase @mac` fence, `%sase:mac`, `#@mac` in [Keep](gkeep.md#tags), and a
+`dispatch_host: mac` in an agent note now all mean `hypnos`. Case does not matter, and a
+name in no row is still unknown. Bob resolves an old name when it reads it and reports
+the new one, for example in a request's `machine`. The fence stays as it was written, so
+a rename does not change the task's `intent_digest`. `agents.writer` has to be the new
+name.
+
 The name is what Bob uses to decide whose request it is: `current_host` in the
 [`machines` object](#json), `dispatch_host` in an agent note, and the machine that
 queued a [change](#queued). The hostname itself stays wherever the real computer
@@ -1278,7 +1293,10 @@ that no machine lists keeps its hostname, and its dispatch writes refuse. The me
 has the hostname to add.
 
 Every machine needs a Bob that knows `hosts` before a row relies on it. An older one
-ignores the key, and a request for that machine then waits there without an error.
+ignores the key, and a request for that machine then waits there without an error. A Bob
+built before 2026-12-30 may know only hostnames there. On the default machine it then
+refuses a task with an old name as unknown, so update every machine before you rename
+a row.
 
 On each listed machine, a vault sync that brings in a change to a task of an
 agent touches the [agent task marker](vault-git-sync.md#agent-task-marker), a

@@ -979,3 +979,36 @@ fn cached_capacity_ignores_url_drift_corrupt_files_and_never_locks_or_creates_st
     assert_eq!(rows_of(&value)[1].detail, "rendezvous server · 1 free");
     drop(lock_file);
 }
+
+#[test]
+fn an_old_name_is_finished_and_shows_the_machine_it_means() {
+    let text = concat!(
+        "agents:\n",
+        "  writer: athena\n",
+        "  machines:\n",
+        "    - {name: athena, label: home, color: blue}\n",
+        "    - {name: macro, label: big, color: orange}\n",
+        "    - {name: hypnos, hosts: [mac, t], label: MacBook, color: green}\n",
+    );
+    // `mac` starts `macro` and `t` is athena's letter, but both are names of
+    // hypnos already.
+    for (marked, listed) in [
+        ("Fix %sase:mac|", ["macro", "hypnos"]),
+        ("Fix %sase:MAC|", ["macro", "hypnos"]),
+        ("Fix %sase:t|", ["athena", "hypnos"]),
+    ] {
+        let (_, value) = with_config(text, marked);
+        let mut found = names(&value);
+        found.sort_by_key(|name| *name == "hypnos");
+        assert_eq!(found, listed, "{marked}");
+        assert!(value.auto_apply.is_none(), "{marked}");
+        // Return submits the draft and changes nothing in it.
+        assert_eq!(value.initial_selection, Some("none"), "{marked}");
+    }
+    // An old name is never offered, and one more letter is a search again.
+    let (_, value) = with_config(text, "Fix %sase:|");
+    assert_eq!(names(&value), ["athena", "macro", "hypnos"]);
+    let (raw, value) = with_config(text, "Fix %sase:macr|");
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(accept(&raw, &value, proposal.index), "Fix %sase:macro |");
+}

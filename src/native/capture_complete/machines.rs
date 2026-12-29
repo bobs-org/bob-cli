@@ -95,19 +95,21 @@ impl<'a> MachineMenu<'a> {
     }
 
     /// Rows for the typed `query`: every machine in menu order when it is
-    /// empty, else the matching ones, best match first.
+    /// empty, else the matching ones, best match first. `meant` is the machine
+    /// that has the whole word as an old name; it matches like its own name.
     fn rows(
         &self,
         slot: SaseMachineSlot,
         query_lower: &str,
         separator: &str,
+        meant: Option<&AgentMachine>,
     ) -> Vec<MachineCandidate> {
         let mut ranked = self
             .names
             .iter()
             .enumerate()
             .filter_map(|(index, name)| {
-                if query_lower.is_empty() {
+                if query_lower.is_empty() || Some(name.machine) == meant {
                     return Some((TagMatch::Exact, index, name));
                 }
                 tag_match(name, query_lower).map(|rank| (rank, index, name))
@@ -231,19 +233,22 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     let query_lower = query.to_ascii_lowercase();
     let after_slot = raw_text.get(slot.end..slot.line_end)?;
     let separator = if after_slot.starts_with(' ') { "" } else { " " };
+    let meant = (cursor == slot.end)
+        .then(|| agents.machines.written_as(query))
+        .flatten();
     // An exact name is complete, so only a partial one at the word's end
-    // may expand.
-    let proved = (cursor == slot.end)
+    // may expand. An old name is complete too, and never becomes another
+    // machine that happens to match it.
+    let proved = (cursor == slot.end && meant.is_none())
         .then(|| proved_target(&menu.names, &query_lower))
-        .flatten()
-        .filter(|name| name.machine.name != query_lower);
+        .flatten();
     // Every configured name parses the same way, so one reparse proves the
     // item takes a machine for the whole menu, expansion included.
     let probe = proved.or(menu.names.first())?;
     let site =
         machine_site(raw_text, slot, &probe.machine.name, separator, &agents)?;
 
-    let rows = menu.rows(slot, &query_lower, separator);
+    let rows = menu.rows(slot, &query_lower, separator, meant);
     let untouched = slot.start == slot.end && after_slot.trim().is_empty();
     // The task under a same-line note may already have a recipe, and
     // released Mac builds read that note as a new task. Return must not
@@ -253,9 +258,7 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     let preselects = if query.is_empty() {
         offers_default
     } else {
-        let exact = cursor == slot.end
-            && rows.iter().any(|row| row.name == query_lower);
-        !exact && !rows.is_empty()
+        meant.is_none() && !rows.is_empty()
     };
     let auto_apply = proved.and_then(|target| {
         let name = &target.machine.name;

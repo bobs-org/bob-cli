@@ -584,6 +584,52 @@ fn a_named_machine_is_present_and_changes_intent_digest() {
 }
 
 #[test]
+fn renaming_a_machine_keeps_the_intent_of_its_tasks() {
+    let config = |row: &str| {
+        format!(
+            "agents:\n  writer: athena\n  machines:\n    \
+             - {{name: athena, label: home, color: blue}}\n    \
+             - {{{row}, label: MacBook, color: green}}\n"
+        )
+    };
+    let task = |machine: &str| {
+        format!(
+            "- [ ] #task Exact #agent ^exact\n\
+             \t```sase @{machine}\n\
+             \t#plan\n\
+             \t```\n"
+        )
+    };
+    let vault = Fixture::with_config(Some(&config(
+        "name: mac, hosts: [bob-requests-test]",
+    )));
+    vault.write("work.md", &task("mac"));
+    let old = vault.one("work:exact");
+    assert_eq!(old.machine.name.as_deref(), Some("mac"));
+    assert!(old.machine.known && old.machine.owned);
+
+    vault.configure(&config("name: hypnos, hosts: [mac, bob-requests-test]"));
+    let renamed = vault.one("work:exact");
+    assert_eq!(renamed.machine.name.as_deref(), Some("hypnos"));
+    assert_eq!(renamed.machine.owner.as_deref(), Some("hypnos"));
+    assert_eq!(renamed.machine.source, "block");
+    assert!(renamed.machine.known && renamed.machine.owned);
+    // Only the owner's name is new. The rest, digests included, is the same.
+    let mut same = renamed.clone();
+    same.machine = old.machine.clone();
+    assert_eq!(same, old);
+    assert!(old.sase_block.revision.is_some());
+
+    // An edit of the opener is an edit, even to the same machine.
+    vault.write("work.md", &task("hypnos"));
+    let edited = vault.one("work:exact");
+    assert_eq!(edited.machine, renamed.machine);
+    assert_eq!(edited.sase_block.revision, renamed.sase_block.revision);
+    assert_ne!(edited.intent_digest, renamed.intent_digest);
+    assert_ne!(edited.digest, renamed.digest);
+}
+
+#[test]
 fn refusal_digest_exclusion_applies_only_to_real_direct_rows() {
     let vault = Fixture::new();
     let note = |reason: &str| {

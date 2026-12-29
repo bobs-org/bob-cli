@@ -1427,9 +1427,10 @@ order, the default machine, the letters, and what Return does stay the same.
 
 Bob preselects no row when a recipe already follows the colon, when the word is
 already a machine's whole name, when a same-line note goes to an existing task,
-or when `agents.writer` is unset. Without at
-least two machines there is no menu, and `%sa` still inserts `%sase:` and a
-space.
+or when `agents.writer` is unset. A whole [old name](agents.md#machine-hosts)
+counts as its machine's name: the menu shows that machine, and nothing replaces
+the word. Without at least two machines there is no menu, and `%sa` still inserts
+`%sase:` and a space.
 
 `%o:a` opens the menu too. When it expands to `%o:agent`, the proposal carries
 `auto_apply.lead`, a separate ` %sase:` edit for the client to apply after the

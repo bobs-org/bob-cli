@@ -18,6 +18,7 @@ use super::editor_model::{
 use super::model::{
     CaptureItem, CaptureKind, ParsedCaptureText, RawLine, TaskTagIntent,
 };
+use crate::native::config::AgentMachine;
 use crate::native::markdown::{
     closes_fence, fence_marker, opener_info_start, strip_indent,
 };
@@ -915,10 +916,7 @@ fn resolve_set_machine(
         let token_start = line.start;
         let token_finish = token_start + token_end;
         set.machine_range = Some((token_start, token_finish));
-        let matched = machines
-            .iter()
-            .find(|machine| machine.name.eq_ignore_ascii_case(token));
-        if let Some(machine) = matched {
+        if let Some(machine) = AgentMachine::written_as(machines, token) {
             set.machine = Some(machine.name.clone());
             let payload_offset = token_end
                 + usize::from(
@@ -940,10 +938,7 @@ fn resolve_set_machine(
             ));
         }
     } else if let Some(name) = set.machine.as_deref() {
-        if let Some(machine) = machines
-            .iter()
-            .find(|machine| machine.name.eq_ignore_ascii_case(name))
-        {
+        if let Some(machine) = AgentMachine::written_as(machines, name) {
             set.machine = Some(machine.name.clone());
         } else {
             set.machine_error = Some((
@@ -956,7 +951,7 @@ fn resolve_set_machine(
 
 fn unknown_sase_machine_error(
     name: &str,
-    machines: &[crate::native::config::AgentMachine],
+    machines: &[AgentMachine],
     suffix: Option<&str>,
 ) -> String {
     if let Some(suffix) = suffix

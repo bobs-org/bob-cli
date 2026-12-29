@@ -508,3 +508,58 @@ fn a_queued_claim_holds_the_task_that_starts_after_it() {
     assert_eq!(reason(None), "agent_requested");
     assert_eq!(reason(Some(&projection)), "agent_active");
 }
+
+#[test]
+fn a_queued_change_for_an_old_machine_name_reaches_its_task() {
+    let bed = |machine: &str| {
+        format!("{BED}\n\t```sase @{machine}\n\t#plan\n\t```\n")
+    };
+    let refused = |machine: &str| {
+        let text = bed(machine);
+        let operation = Operation::RefuseTask(RefuseTask {
+            before: BED.to_string(),
+            after: format!("{BED}\n\t- ⚠️ AGENT: busy · wait"),
+            intent_digest: digest(&text),
+            twin: Some(ALONE),
+            row: Some("- ⚠️ AGENT: busy · wait".to_string()),
+        });
+        (garden(&text), change("q-refuse", &[], None, operation))
+    };
+    let configure = |vault: &Vault, away: &str| {
+        let text = format!(
+            "agents:\n  writer: athena\n  machines:\n    \
+             - {{name: athena, hosts: [home], label: home, color: blue}}\n    \
+             - {{name: away, hosts: {away}, label: away, color: green}}\n"
+        );
+        fs::write(vault.temp.path().join("config.yml"), text).unwrap();
+    };
+    // Apollo queued it, and is the machine that `rover` was and `away` is.
+    for machine in ["away", "rover", "apollo"] {
+        let (vault, change) = refused(machine);
+        configure(&vault, "[apollo, rover]");
+        let made = outcome(&vault, &change).expect(machine);
+        assert!(made.contains(&format!("```sase @{machine}\n")), "{made}");
+        assert!(made.contains("⚠️ AGENT: busy · wait"), "{made}");
+    }
+    // Only the default machine refuses a name that nobody has.
+    for (machine, owner) in [("zeus", "athena"), ("home", "athena")] {
+        let (vault, change) = refused(machine);
+        configure(&vault, "[apollo, rover]");
+        assert_eq!(
+            outcome(&vault, &change),
+            Err(format!(
+                "The request went to {owner} before apollo's change arrived."
+            ))
+        );
+    }
+    // A name of two machines is for the config to settle, not a guess.
+    let (vault, change) = refused("rover");
+    configure(&vault, "[apollo, rover, home]");
+    let Plan::Blocked(reason) = vault.plan(&change) else {
+        panic!("it has to wait");
+    };
+    assert!(
+        reason.contains("gives home to both athena and away"),
+        "{reason}"
+    );
+}

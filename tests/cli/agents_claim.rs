@@ -520,6 +520,85 @@ agents:
     }
 }
 
+/// The Mac's row gets a new name while a task and a run still have the old one.
+#[test]
+fn work_addressed_to_a_machine_goes_on_after_its_rename() {
+    let config = |row: &str| {
+        format!(
+            "agents:\n  writer: athena\n  machines:\n    \
+             - {{name: athena, label: Home, color: blue}}\n    \
+             - {{{row}, label: MacBook, color: green}}\n"
+        )
+    };
+    let old = config("name: mac, hosts: [kellys-mbp]");
+    let new = config("name: hypnos, hosts: [mac, kellys-mbp]");
+    let fence = |machine: &str| {
+        WORK.replace(
+            "^gkeep-images\n",
+            &format!("^gkeep-images\n  ```sase @{machine}\n  #plan\n  ```\n"),
+        )
+    };
+    let on = |vault: &TempDir, host: &str, config: &str, args: &[&str]| {
+        let output = agents_on(vault.path(), host, config, &[], args);
+        let payload = json(&output);
+        match output.status.code() {
+            Some(0) => Ok(payload),
+            _ => Err(payload["error"]["code"].as_str().unwrap().to_string()),
+        }
+    };
+    let update = |state: &'static str| {
+        update(&["-O", "dispatch", "-q", REQUEST, "-s", state, "-R", ""])
+    };
+    let wrong = || Err("wrong_machine".to_string());
+
+    // Claimed before the rename, updated and listed after it.
+    let running = vault("rename-running");
+    write_note(running.path(), "work.md", &fence("mac"));
+    on(&running, "kellys-mbp", &old, CLAIM_ARGS).expect("claim");
+    assert!(read(running.path(), NOTE).contains("\ndispatch_host: mac\n"));
+    let queue = update("queued");
+    assert_eq!(on(&running, "athena", &new, &strs(&queue)), wrong());
+    let updated = on(&running, "kellys-mbp", &new, &strs(&queue));
+    assert_eq!(updated.expect("update")["state"], "queued");
+    assert!(read(running.path(), "work.md").contains("```sase @mac\n"));
+
+    // Read before the rename, claimed after it.
+    let waiting = vault("rename-waiting");
+    write_note(waiting.path(), "work.md", &fence("mac"));
+    let requests: &[&str] = &["requests", "-f", "json"];
+    let before = on(&waiting, "athena", &old, requests).expect("requests");
+    let after = on(&waiting, "athena", &new, requests).expect("requests");
+    let digest =
+        |listed: &Value| listed["requests"][0]["intent_digest"].clone();
+    assert!(digest(&before).is_string());
+    assert_eq!(digest(&before), digest(&after));
+    let machine = &after["requests"][0]["machine"];
+    assert_eq!(
+        *machine,
+        serde_json::json!({
+            "name": "hypnos",
+            "source": "block",
+            "known": true,
+            "owner": "hypnos",
+            "owned": false,
+        })
+    );
+    assert_eq!(on(&waiting, "athena", &new, CLAIM_ARGS), wrong());
+    on(&waiting, "kellys-mbp", &new, CLAIM_ARGS).expect("claim");
+    let note = read(waiting.path(), NOTE);
+    assert!(note.contains("\ndispatch_host: hypnos\n"), "{note}");
+
+    // A name that no row has goes to the default machine alone.
+    let unknown = vault("rename-unknown");
+    write_note(unknown.path(), "work.md", &fence("macs"));
+    assert_eq!(on(&unknown, "kellys-mbp", &new, CLAIM_ARGS), wrong());
+    let listed = on(&unknown, "athena", &new, requests).expect("requests");
+    let machine = &listed["requests"][0]["machine"];
+    assert_eq!(machine["name"], "macs");
+    assert_eq!(machine["known"], false);
+    assert_eq!(machine["owned"], true);
+}
+
 #[test]
 fn a_claim_writes_plain_markdown_and_replays_byte_identically() {
     let vault = vault("write");

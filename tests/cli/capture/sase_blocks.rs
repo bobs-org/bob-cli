@@ -216,6 +216,32 @@ fn configured_inline_machine_has_a_colored_span_and_unknowns_get_a_fix() {
 }
 
 #[test]
+fn an_old_machine_name_keeps_the_color_of_its_row() {
+    let config = concat!(
+        "agents:\n",
+        "  machines:\n",
+        "    - {name: athena, label: home, color: blue}\n",
+        "    - {name: hypnos, hosts: [mac], label: MacBook, color: green}\n",
+    );
+    for (raw, text) in [
+        ("@work Fix %sase:mac #plan", "mac"),
+        ("@work Fix\n```sase @Mac\n#plan\n```", "@Mac"),
+    ] {
+        let value = parse_with_config(raw, config);
+        assert_eq!(value["diagnostics"], serde_json::json!([]), "{value}");
+        let machine = value["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|span| span["kind"] == "sase_machine")
+            .expect("machine span");
+        assert_eq!(machine["hue"], "green", "{value}");
+        let at = |key: &str| machine[key].as_u64().unwrap() as usize;
+        assert_eq!(&raw[at("start")..at("end")], text);
+    }
+}
+
+#[test]
 fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
     let raw = concat!(
         "@work 🚀 Fix\r\n",

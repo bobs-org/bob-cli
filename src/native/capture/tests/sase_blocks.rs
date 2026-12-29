@@ -1026,3 +1026,58 @@ fn inline_machine_marker_readdresses_and_machine_clear_is_safe() {
         "machine-only new task keeps the default empty recipe: {after_new:?}"
     );
 }
+
+#[test]
+fn an_old_machine_name_routes_like_the_name_of_its_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work = concat!(
+        "# Tasks\n",
+        "- [ ] #task #agent Default ^home\n",
+        "\t```sase @server\n",
+        "\t#plan\n",
+        "\t```\n",
+        "- [ ] #task #agent Laptop ^away\n",
+        "\t```sase @mac\n",
+        "\t#plan\n",
+        "\t```\n",
+    );
+    let (vault, cfg) = setup_vault(&dir, &[("work.md", work)]);
+    std::fs::write(
+        &cfg,
+        concat!(
+            "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+            "agents:\n",
+            "  writer: athena\n",
+            "  machines:\n",
+            "    - {name: athena, hosts: [server], label: home, color: blue}\n",
+            "    - {name: hypnos, hosts: [mac], label: MacBook, color: green}\n",
+        ),
+    )
+    .expect("write machine config");
+    let _env = base_env(&cfg, None);
+
+    // A new recipe leaves the opener as somebody wrote it.
+    let (_, _, after) =
+        preview_matches_commit(&vault, "work.md", "@work+away %sase: #fix");
+    assert!(after.contains("\t```sase @mac\n\t#fix\n\t```"), "{after:?}");
+    // The laptop is not the default, so its recipe may not go.
+    let error = run_sase_err(&vault, "@work+away %sase!", false);
+    assert_eq!(
+        error.code.as_deref(),
+        Some("sase_machine_clear_would_unroute"),
+        "{error:?}"
+    );
+    // The default machine under its old name still is the default.
+    let (_, _, after) =
+        preview_matches_commit(&vault, "work.md", "@work+home %sase!");
+    assert!(!after.contains("@server"), "{after:?}");
+
+    let (preview, _, after) = preview_matches_commit(
+        &vault,
+        "work.md",
+        "@work^new New task #agent %sase:mac #plan",
+    );
+    let preview = serde_json::to_value(preview).unwrap();
+    assert_eq!(preview["machine"], "hypnos", "{preview}");
+    assert!(after.contains("\t```sase @hypnos\n\t#plan\n"), "{after:?}");
+}
