@@ -30,8 +30,8 @@ struct Pull {
 }
 
 impl Pull {
-    /// A committed vault with an inbox, the area `dev`, and the project
-    /// `bob`, which already holds a task.
+    /// A committed vault with an inbox, the area `dev`, and the projects
+    /// `sase` and `bob`, which already holds a task.
     fn new(name: &str) -> Self {
         let env = GkeepEnv::new(name);
         let state = TempDir::new(name);
@@ -41,7 +41,7 @@ impl Pull {
             "#!/bin/sh\nprintf 'aas_et/test-master-token\\n'\n",
         );
         env.write_config(&format!(
-            "gkeep:\n  email: {ACCOUNT}\n  token_command: \"sh '{}'\"\nagents:\n  machines:\n    - {{name: athena, label: home, color: blue}}\n    - {{name: apollo, label: away, color: orange}}\nagent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+            "gkeep:\n  email: {ACCOUNT}\n  token_command: \"sh '{}'\"\nagents:\n  writer: athena\n  machines:\n    - {{name: athena, label: home, color: blue}}\n    - {{name: apollo, label: away, color: orange}}\nagent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
             token.display()
         ));
         let pull = Self {
@@ -54,6 +54,10 @@ impl Pull {
         pull.write(
             "bob.md",
             "---\ntype: \"[[project]]\"\nstatus: wip\nsase_project: bob-cli\nproject_name_aliases: [bob-cli]\n---\n## Tasks\n\n- [ ] #task Old one [created::2026-09-01]\n",
+        );
+        pull.write(
+            "sase.md",
+            "---\ntype: \"[[project]]\"\nstatus: wip\n---\n## Tasks\n",
         );
         gkeep_support::init_git(pull.env.vault());
         gkeep_support::git(pull.env.vault(), &["add", "-A"]);
@@ -312,6 +316,48 @@ fn an_agents_note_files_its_recipe_without_a_request() {
     assert!(!inbox.contains("KEEP ROUTE"), "{inbox}");
 }
 
+/// The note Bryan reported: no `##`, and still its macros are a recipe.
+#[test]
+fn macros_after_the_project_file_a_recipe() {
+    const TASK: &str = "Add a sase-telegram /capacity command that shows useful information about a machine's capacity!";
+    for (tags, machine) in [
+        ("#+sase #beau #grill #plan", "athena"),
+        ("#+sase #beau #grill #plan #@apollo", "apollo"),
+    ] {
+        let pull = Pull::new("bob-cli-gkeep-routes-draft");
+        pull.serve(vec![note(TASK)
+            .id("note-1")
+            .text(tags)
+            .url("https://keep.google.com/#NOTE/note-1")
+            .label("+sase")
+            .label("beau")
+            .label("grill")
+            .label("plan")
+            .build()]);
+        let before = pull.read("sase.md");
+
+        // An agent must not write a recipe for another agent.
+        let agent = [("BOB_TEST_AGENT_NAME", "worker.7")];
+        let refused = json_report(&pull.expect(2, &["-f", "json"], &agent));
+        assert_eq!(refused["error"]["kind"], "agent_request_refused");
+        assert_eq!(pull.read("sase.md"), before);
+
+        let task = format!(
+            "- [ ] #task {TASK} [💡](https://keep.google.com/#NOTE/note-1 \"Open in Google Keep\") {BORN}\n\t```sase @{machine}\n\t#beau #grill #plan\n\t```\n"
+        );
+        let dry = stdout(&pull.expect(0, &["-d"], &[]));
+        let preview: String =
+            task.lines().map(|line| format!("│ {line}\n")).collect();
+        assert!(dry.contains(&preview), "{dry}");
+        assert_eq!(pull.read("sase.md"), before);
+
+        let body = stdout(&pull.expect(0, &[], &[]));
+        assert!(!body.contains("#agent"), "{body}");
+        assert_eq!(pull.read("sase.md"), format!("{before}\n{task}"));
+        assert_eq!(pull.archived(4), ["note-1"]);
+    }
+}
+
 #[test]
 fn a_bad_tag_files_in_the_inbox_and_says_why() {
     let pull = Pull::new("bob-cli-gkeep-routes-problem");
@@ -369,6 +415,7 @@ fn a_link_note_goes_under_the_parent_its_tag_names() {
         link("d-bad", "https://example.com/d #+nope"),
         link("e-two", "https://example.com/e #+dev #+bob"),
         link("f-agent", "https://example.com/f ## #+dev"),
+        link("g-recipe", "https://example.com/g #+dev #plan"),
     ]);
     let out = pull.expect(0, &["-d", "-f", "json", "-P", "bob"], &[]);
     let doc = json_report(&out);
@@ -393,8 +440,9 @@ fn a_link_note_goes_under_the_parent_its_tag_names() {
             ("d-bad", Some("bob"), None),
             // Bob can't tell which tag is meant, so this is a task.
             ("e-two", None, Some(INBOX)),
-            // An agent's note is always a task.
+            // An agent's note is always a task, and so is a recipe.
             ("f-agent", None, Some("dev.md")),
+            ("g-recipe", None, Some("dev.md")),
         ],
         "{doc}"
     );

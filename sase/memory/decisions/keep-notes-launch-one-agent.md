@@ -8,7 +8,9 @@ aliases:
 metadata:
   status: superseded-in-part
   decided: 2026-12-23
-  superseded_by: decisions:double-hash-launches-a-keep-note
+  superseded_by:
+    - decisions:double-hash-launches-a-keep-note
+    - decisions:macros-make-a-keep-recipe
 ---
 
 **Applies to.** `bob gkeep sync`, `pull`, `list`, `status` and `doctor` in bob-cli, the
@@ -66,3 +68,5 @@ projects must not launch, or title edits get in the way of typing.
 The task and its recipe follow [[decisions:task-owned-sase-blocks]].
 
 Superseded in part by [[decisions:double-hash-launches-a-keep-note]]: `##` replaces `#sase`, and tags no longer count as a group. The first `#+name` splits the note, and an unclear `##` asks. Claims 3 to 7 stay, and so does the rest of claim 2.
+
+Superseded in part by [[decisions:macros-make-a-keep-recipe]]: claim 2 is retired in part. A pull no longer obeys `#+name` alone, because a macro right after it makes a `sase` block. It still starts nothing.

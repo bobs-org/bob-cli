@@ -1157,6 +1157,8 @@ fn tagged_notes_show_where_they_will_go() {
                 note("Buy milk").id("keep-5").created(&at(5)).build(),
                 note("Draft").id("keep-6").created(&at(6)).text("## #+bob").pinned().build(),
                 note("").id("keep-7").created(&at(7)).text(filed).build(),
+                note("Oil the hinge").id("keep-8").created(&at(8)).text("#+dev #plan Try graphite.").build(),
+                note("Paint the gate").id("keep-9").created(&at(9)).text("#+dev #@apollo #plan").build(),
             ],
         ),
     );
@@ -1186,6 +1188,12 @@ fn tagged_notes_show_where_they_will_go() {
     );
     assert!(row("Buy milk").ends_with("Buy milk"), "{text}");
     assert!(row("Draft").contains("  → bob.md  🤖"), "{text}");
+    // A recipe that nobody asked an agent to run has no robot.
+    assert!(row("Oil the hinge").contains("  → dev.md  +"), "{text}");
+    assert!(
+        row("Paint the gate").contains("  → dev.md @apollo  +"),
+        "{text}"
+    );
     // A note that is already in the vault goes nowhere new.
     assert!(!row("Filed already").contains('→'), "{text}");
 
@@ -1233,6 +1241,27 @@ fn tagged_notes_show_where_they_will_go() {
     );
     assert!(notes[4].get("route").is_none(), "{document}");
     assert!(notes[6].get("route").is_none(), "{document}");
+    for (index, task, machine, recipe) in [
+        (
+            7,
+            "Oil the hinge",
+            serde_json::Value::Null,
+            "#plan Try graphite.",
+        ),
+        (8, "Paint the gate", serde_json::json!("apollo"), "#plan"),
+    ] {
+        assert_eq!(
+            notes[index]["route"],
+            serde_json::json!({
+                "note": "dev.md",
+                "matched": "stem",
+                "task": task,
+                "agent": false,
+                "machine": machine,
+                "recipe": recipe,
+            })
+        );
+    }
 }
 
 #[test]

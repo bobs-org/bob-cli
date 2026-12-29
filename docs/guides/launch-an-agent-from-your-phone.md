@@ -66,6 +66,11 @@ A tag counts whether it is in the text, a label, or both. A macro that is only a
 goes to the front of the recipe. If the project is only a label, the whole note is the
 task.
 
+**To keep the recipe for later,** leave out both `##` and its Keep label `#`. A pull then
+files the example's task with its recipe, because `#plan` is in the row of tags right
+after `#+fleet`, and no agent starts. Add `#agent` to the task in Obsidian when you want
+one.
+
 ## 2. Leave the note alone for two minutes
 
 Bob takes a note when nothing in it has changed for two minutes, so it does not matter

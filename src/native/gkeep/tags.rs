@@ -20,9 +20,12 @@
 //! and never which macros there are: he only sees to it that one typed beside
 //! his tags, or set as a label, reaches the recipe.
 //!
-//! Without `##` there is no agent, so there is no recipe and no machine: a
-//! `#@machine` stays ordinary text, and everything around the `#+name` is the
-//! task.
+//! Without `##` there is no agent, but a macro right after the first `#+name`
+//! starts a recipe all the same: the note is split as above, for an agent that
+//! somebody else starts. Nothing can start by accident there, so a `#@machine`
+//! that does not count is ordinary text instead of a question. With neither,
+//! there is no recipe and no machine, and everything around the `#+name` is
+//! the task.
 
 use std::{borrow::Cow, ops::Range};
 
@@ -64,14 +67,17 @@ impl TagRead {
 pub(super) struct NoteTags {
     /// `##`: the task is for an agent.
     pub(super) agent: bool,
+    /// The note is split into a task and a recipe: it has `##`, or a macro
+    /// right after its `#+name`.
+    pub(super) has_recipe: bool,
     /// The `#+name`, as typed.
     pub(super) project: String,
-    /// The `#@machine`, as typed. Only with `agent`.
+    /// The `#@machine`, as typed. Only with `has_recipe`.
     pub(super) machine: Option<String>,
     /// The note without its tags and recipe.
     task: KeepContent,
     /// Everything after the `#+name` but Bob's tags, as typed. Empty without
-    /// `agent`.
+    /// `has_recipe`.
     recipe: String,
     /// The recipe starts below the `#+name` instead of beside it.
     recipe_below: bool,
@@ -457,10 +463,16 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
     };
 
     let agent = counting().any(|tag| tag == Tag::Launch);
-    let machines = distinct(every().filter_map(Tag::machine));
+    let has_recipe = agent || macro_follows_project(&words);
+    // Only an agent makes a `#@machine` in prose worth a question.
+    let machines = if has_recipe && !agent {
+        distinct(counting().filter_map(Tag::machine))
+    } else {
+        distinct(every().filter_map(Tag::machine))
+    };
     let idle_machine = machines
         .first()
-        .filter(|_| !agent)
+        .filter(|_| !has_recipe)
         .map(|name| format!("#@{name} needs ##"));
     let projects = distinct(every().filter_map(Tag::project));
     let Some(project) = projects.first() else {
@@ -492,7 +504,7 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
                 .to_string(),
         );
     }
-    if agent && machines.len() > 1 {
+    if has_recipe && machines.len() > 1 {
         return problem(
             TagProblemKind::TwoMachines,
             "Two machines".to_string(),
@@ -511,12 +523,13 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
             ),
         );
     }
-    if agent && let Some((title, hint)) = double_hash(&words, &note.labels) {
+    if has_recipe && let Some((title, hint)) = double_hash(&words, &note.labels)
+    {
         return problem(TagProblemKind::DoubleHash, title, hint);
     }
 
-    let parts = if agent {
-        Parts::for_agent(note, &text, &words)
+    let parts = if has_recipe {
+        Parts::with_recipe(note, &text, &words)
     } else {
         Parts {
             task: match project_run(&words) {
@@ -534,15 +547,16 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
             )
         });
     let is_used = |label: &str| match Tag::from_label(label) {
-        Some(tag) => agent || tag.project().is_some(),
-        None => agent && label_macro(label).is_some(),
+        Some(tag) => has_recipe || tag.project().is_some(),
+        None => has_recipe && label_macro(label).is_some(),
     };
     TagRead::Tagged(NoteTags {
         agent,
+        has_recipe,
         project: (*project).to_string(),
         machine: machines
             .first()
-            .filter(|_| agent)
+            .filter(|_| has_recipe)
             .map(|name| (*name).to_string()),
         task: parts.task,
         recipe: parts.recipe,
@@ -575,6 +589,21 @@ fn is_unclear(word: &Word, words: &[Word]) -> bool {
 /// Where the first typed `#+name` is. It splits the note.
 fn split_word<'w, 'a>(words: &'w [Word<'a>]) -> Option<&'w Word<'a>> {
     words.iter().find(|word| word.project().is_some())
+}
+
+/// Whether a macro stands in the unbroken row of `#words` right after the
+/// first typed `#+name`. It starts a recipe, as `##` does.
+fn macro_follows_project(words: &[Word]) -> bool {
+    let Some(at) = words.iter().position(|word| word.project().is_some())
+    else {
+        return false;
+    };
+    words[at + 1..]
+        .iter()
+        .take_while(|word| {
+            word.line == words[at].line && word.shape != Shape::Text
+        })
+        .any(|word| matches!(word.shape, Shape::Macro(_)))
 }
 
 /// The first `#+name`, and every repeat of it that follows right after.
@@ -613,7 +642,7 @@ fn double_hash(words: &[Word], labels: &[String]) -> Option<(String, String)> {
     Some((format!("Write #{name}, not ##{name}"), hint))
 }
 
-/// A tagged note, taken apart. Only a note for an agent has more than a task.
+/// A tagged note, taken apart. Only a note with a recipe has more than a task.
 #[derive(Debug, Default)]
 struct Parts {
     task: KeepContent,
@@ -623,10 +652,9 @@ struct Parts {
 }
 
 impl Parts {
-    /// Split a note for an agent at its first `#+name`, and leave Bob's tags
-    /// out on both sides. When `#+name` is only a label, all the text is the
-    /// task.
-    fn for_agent(note: &KeepNote, text: &Joined, words: &[Word]) -> Self {
+    /// Split a note at its first `#+name`, and leave Bob's tags out on both
+    /// sides. When `#+name` is only a label, all the text is the task.
+    fn with_recipe(note: &KeepNote, text: &Joined, words: &[Word]) -> Self {
         let split = split_word(words).map(|word| word.range.clone());
         let task_end = split.as_ref().map_or(text.text.len(), |at| at.start);
         let leads = |word: &&Word| {
@@ -683,12 +711,12 @@ impl Parts {
 }
 
 /// The note a link clip is read from: without its tags, which name the
-/// clip's parent. `None` for a note that asks for an agent, or may: it is
-/// always a task.
+/// clip's parent. `None` for a note that has a recipe, or asks for an agent,
+/// or may: it is always a task.
 pub(super) fn link_note(note: &KeepNote) -> Option<Cow<'_, KeepNote>> {
     match read(note) {
         TagRead::Tagged(tags) => {
-            (!tags.agent).then(|| Cow::Owned(tags.task_note(note)))
+            (!tags.has_recipe).then(|| Cow::Owned(tags.task_note(note)))
         }
         TagRead::Plain { agent, .. } | TagRead::Problem { agent, .. } => {
             (!agent).then_some(Cow::Borrowed(note))
@@ -1075,6 +1103,8 @@ mod tests {
     enum Outcome {
         /// `(project, machine, task, recipe)`.
         Agent(String, Option<String>, String, String),
+        /// The same without `##`: nobody asked for the agent.
+        Draft(String, Option<String>, String, String),
         /// `(project, task)`.
         Filed(String, String),
         Asks(String),
@@ -1088,6 +1118,20 @@ mod tests {
     fn on(machine: &str, project: &str, task: &str, recipe: &str) -> Outcome {
         let machine = Some(machine.to_string());
         Outcome::Agent(project.into(), machine, task.into(), recipe.into())
+    }
+
+    fn draft(project: &str, task: &str, recipe: &str) -> Outcome {
+        Outcome::Draft(project.into(), None, task.into(), recipe.into())
+    }
+
+    fn draft_on(
+        machine: &str,
+        project: &str,
+        task: &str,
+        recipe: &str,
+    ) -> Outcome {
+        let machine = Some(machine.to_string());
+        Outcome::Draft(project.into(), machine, task.into(), recipe.into())
     }
 
     fn filed(project: &str, task: &str) -> Outcome {
@@ -1115,12 +1159,20 @@ mod tests {
                 task_text(&tags),
                 tags.recipe(None),
             ),
+            TagRead::Tagged(tags) if tags.has_recipe => {
+                assert_eq!(tags.hint, None);
+                Outcome::Draft(
+                    tags.project.clone(),
+                    tags.machine.clone(),
+                    task_text(&tags),
+                    tags.recipe(None),
+                )
+            }
             TagRead::Tagged(tags) => {
                 assert_eq!((&tags.machine, &*tags.recipe(None)), (&None, ""));
                 Outcome::Filed(tags.project.clone(), task_text(&tags))
             }
-            TagRead::Problem { problem, agent } => {
-                assert!(agent, "{problem:?} is for a sync to put on the title");
+            TagRead::Problem { problem, .. } => {
                 assert!(!problem.hint.is_empty());
                 Outcome::Asks(problem.title)
             }
@@ -1152,11 +1204,143 @@ mod tests {
             );
             assert!(tagged(&note).task_note(&note).labels.is_empty());
         }
-        // Without the label `#`, nobody asked for an agent.
-        let note = keep(&second, &FOUR[1..]);
-        let whole = format!("{task}\n\n#grill #plan");
-        assert_eq!(outcome(&note), filed("sase", &whole));
-        assert_eq!(tagged(&note).task_note(&note).labels, ["grill", "plan"]);
+        // Without the label `#`, nobody asked for an agent. The split stays.
+        for labels in [&FOUR[1..], &[]] {
+            let note = keep(&second, labels);
+            assert_eq!(outcome(&note), draft("sase", task, "#grill #plan"));
+            assert!(tagged(&note).task_note(&note).labels.is_empty());
+        }
+    }
+
+    /// The note that Bryan reported.
+    #[test]
+    fn macros_after_the_project_make_a_recipe_without_an_agent() {
+        let task = "Add a sase-telegram /capacity command that shows useful information about a machine's capacity!";
+        let text = format!("{task}\n#+sase #beau #grill #plan");
+        for labels in [&["+sase", "beau", "grill", "plan"][..], &[]] {
+            let note = keep(&text, labels);
+            assert_eq!(
+                outcome(&note),
+                draft("sase", task, "#beau #grill #plan"),
+                "{labels:?}"
+            );
+            assert!(!read(&note).agent());
+            assert!(tagged(&note).task_note(&note).labels.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_macro_right_after_the_project_starts_a_recipe() {
+        let fence = "```\n#+dev #plan\n```";
+        let fenced = format!("Fix\n{fence}\n#+bob");
+        let cases: &[(&str, &[&str], Outcome)] = &[
+            // The machine, wherever it is typed.
+            (
+                "Fix\n#+bob #@apollo #grill #plan",
+                &[],
+                draft_on("apollo", "bob", "Fix", "#grill #plan"),
+            ),
+            (
+                "Fix\n#+bob #grill #@apollo #plan",
+                &[],
+                draft_on("apollo", "bob", "Fix", "#grill #plan"),
+            ),
+            (
+                "Fix\n#@apollo #+bob #grill #plan",
+                &[],
+                draft_on("apollo", "bob", "Fix", "#grill #plan"),
+            ),
+            (
+                "Fix\n#+bob #plan\nGo on. #@apollo",
+                &[],
+                draft_on("apollo", "bob", "Fix", "#plan\nGo on."),
+            ),
+            (
+                "Fix\n#+bob #plan",
+                &["@apollo"],
+                draft_on("apollo", "bob", "Fix", "#plan"),
+            ),
+            // In prose it is a word, on either side.
+            (
+                "Move #@apollo off\n#+bob #plan\nAsk #@athena first",
+                &[],
+                draft("bob", "Move #@apollo off", "#plan\nAsk #@athena first"),
+            ),
+            (
+                "Move #@athena off\n#+bob #plan #@apollo",
+                &[],
+                draft_on("apollo", "bob", "Move #@athena off", "#plan"),
+            ),
+            (
+                "Fix\n#+bob #plan #@apollo #@athena",
+                &[],
+                asks("Two machines"),
+            ),
+            (
+                "Fix\n#+bob #plan #@apollo",
+                &["@athena"],
+                asks("Two machines"),
+            ),
+            // Macros from in front and from labels lead.
+            (
+                "Fix\n#grill #+bob #plan",
+                &["research"],
+                draft("bob", "Fix", "#grill #research #plan"),
+            ),
+            (
+                "Fix\n#+bob #plan:big(a) Check first.\n\nThen  go.",
+                &["plan"],
+                draft("bob", "Fix", "#plan:big(a) Check first.\n\nThen  go."),
+            ),
+            // Bob knows a macro's shape, not SASE's list.
+            (
+                "Buy screws #+dev #errands",
+                &[],
+                draft("dev", "Buy screws", "#errands"),
+            ),
+            ("Fix #+bob #!go now", &[], draft("bob", "Fix", "#!go now")),
+            // Nothing in front: the recipe names the task.
+            (
+                "#+bob #plan Speed it up.",
+                &[],
+                draft("bob", "Speed it up.", "#plan Speed it up."),
+            ),
+            // No macro right after the `#+name`.
+            ("Fix\n#+dev M4 #plan", &[], filed("dev", "Fix\nM4 #plan")),
+            ("Fix\n#plan #+dev", &[], filed("dev", "Fix\n#plan")),
+            ("Fix\n#+dev #123", &[], filed("dev", "Fix\n#123")),
+            ("Fix\n#+dev\n#plan", &[], filed("dev", "Fix\n\n#plan")),
+            // Labels alone start none either.
+            ("Fix", &["+dev", "plan"], filed("dev", "Fix")),
+            (&fenced, &[], filed("bob", &format!("Fix\n{fence}"))),
+            // `##plan` is text, until a macro makes a recipe of it.
+            ("Fix\n#+dev ##plan", &[], filed("dev", "Fix\n##plan")),
+            (
+                "Fix\n#+dev ##plan #grill",
+                &[],
+                asks("Write #plan, not ##plan"),
+            ),
+            (
+                "Fix\n#+dev #plan ##grill",
+                &[],
+                asks("Write #grill, not ##grill"),
+            ),
+            // An unclear `##` still asks first.
+            (
+                "Use ## here\n#+dev #plan",
+                &[],
+                asks("Put ## and #+dev together"),
+            ),
+        ];
+        for (text, labels, expected) in cases {
+            let label = format!("{text:?} {labels:?}");
+            assert_eq!(&outcome(&keep(text, labels)), expected, "{label}");
+        }
+        // Only a sync can put a title on a note, and only on an agent's.
+        let agent = |text: &str| read(&keep(text, &[])).agent();
+        assert!(!agent("Fix\n#+dev #plan ##grill"));
+        assert!(!agent("Fix\n#+bob #plan #@apollo #@athena"));
+        assert!(agent("Use ## here\n#+dev #plan"));
     }
 
     /// Every other row of the plan's table, in its order.
@@ -1256,7 +1440,7 @@ mod tests {
             (
                 "Fix\n#sase #+bob #plan",
                 &[],
-                filed("bob", "Fix\n#sase #plan"),
+                draft("bob", "Fix", "#sase #plan"),
             ),
             (
                 "Tell them ##",
@@ -1422,8 +1606,8 @@ mod tests {
             (("#+dev", "Buy screws\n  M4"), ("", "Buy screws\n  M4")),
             (("", "One\n#+dev\nTwo"), ("", "One\n\nTwo")),
             (("", "One #+dev \n #+DEV\nTwo"), ("", "One\nTwo")),
-            // Without `##` there is no recipe to split off.
-            (("Buy", "#+dev #plan it"), ("Buy", "#plan it")),
+            // Without `##` or a macro there is no recipe to split off.
+            (("Buy", "#+dev now #plan it"), ("Buy", "now #plan it")),
             (("Buy", "#+dev ##plan"), ("Buy", "##plan")),
         ] {
             let tags = tagged(&note(title, text));
@@ -1450,7 +1634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_read_without_its_tags_and_never_for_an_agent() {
+    fn a_link_is_read_without_its_tags_and_never_with_a_recipe() {
         let link = "https://example.com/post";
         let read = |note: &KeepNote| {
             link_note(note).map(|note| note.content.text.clone())
@@ -1458,13 +1642,18 @@ mod tests {
         for text in [link.to_string(), format!("{link} #+dev")] {
             assert_eq!(read(&note("", &text)).as_deref(), Some(link));
         }
-        assert_eq!(read(&labeled("", link, &["+dev"])).as_deref(), Some(link));
+        // Labels alone make no recipe, so this is still a link.
+        for labels in [&["+dev"][..], &["+dev", "errands"]] {
+            assert_eq!(read(&labeled("", link, labels)).as_deref(), Some(link));
+        }
         // Contradicting tags stay where they are.
         let two = format!("{link} #+dev #+bob");
         assert_eq!(read(&note("", &two)), Some(two.clone()));
         for agent in [
             note("", &format!("{link} ## #+dev")),
             note("", &format!("{link} ## maybe #+dev")),
+            // A clip has no place for a recipe.
+            note("", &format!("{link} #+dev #plan")),
             labeled("", link, &["#"]),
             labeled("", link, &["#", "+dev", "+bob"]),
         ] {
@@ -1858,7 +2047,7 @@ mod tests {
             };
             let all = content_words(&source.content);
             let task = content_words(&tags.task);
-            if !tags.agent {
+            if !tags.has_recipe {
                 let cut = all.len() - task.len();
                 let whole = (0..=task.len()).any(|at| {
                     all[..at] == task[..at]

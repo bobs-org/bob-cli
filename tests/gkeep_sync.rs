@@ -336,7 +336,7 @@ fn marked(mark: &str) -> String {
 /// The relay note's task, as `dev.md` gets it.
 fn relay_task() -> String {
     format!(
-        "- [ ] #task Rotate the relay key #agent {LINK} {BORN} ^rotate-relay-key\n\t```sase\n\tCheck the runbook first.\n\t```\n"
+        "- [ ] #task Rotate the relay key #agent {LINK} {BORN} ^rotate-relay-key\n\t```sase @athena\n\tCheck the runbook first.\n\t```\n"
     )
 }
 
@@ -1277,7 +1277,7 @@ fn text_from_after_the_handoff_is_filed_beside_the_task() {
         assert!(text.contains(&revised), "{what}: {text}");
         assert!(!text.contains("#agent"), "{what}: {text}");
         if home != "gkeep_inbox.md" {
-            let block = "\t```sase\n\tAnd the pager.\n\t```\n";
+            let block = "\t```sase @athena\n\tAnd the pager.\n\t```\n";
             assert!(text.contains(block), "{what}: {text}");
         }
         // No sync takes the new task for a request, or files it again.
@@ -1319,6 +1319,29 @@ fn a_named_note_can_always_be_imported() {
         assert!(text.contains("- [ ] #task Rotate the relay key"), "{text}");
         assert!(!text.contains(" #agent "), "{text}");
     }
+}
+
+/// Macros after the `#+name` make a recipe, and still nobody asked for an
+/// agent.
+#[test]
+fn a_recipe_without_a_launch_tag_is_left_to_a_pull() {
+    let draft = relay().text("#+dev #plan\nCheck the runbook first.");
+    let sync = Sync::new("bob-sync-draft", vec![draft]);
+    let before = sync.read("dev.md");
+    assert_eq!(sync.json(&[], &[])["notes"], json!([]));
+    assert_eq!(sync.read("dev.md"), before);
+
+    let taken = sync.pulled(&[], &[]);
+    assert_eq!(taken["state"], "new");
+    assert_eq!(taken["action"], "write");
+    assert_eq!(taken["destination"], "dev.md");
+    assert!(sync.is_archived());
+    let dev = sync.read("dev.md");
+    let task = format!(
+        "- [ ] #task Rotate the relay key {LINK} {BORN}\n\t```sase @athena\n\t#plan\n\tCheck the runbook first.\n\t```\n"
+    );
+    assert!(dev.ends_with(&task), "{dev}");
+    assert_eq!(sync.json(&[], &LATER)["notes"], json!([]));
 }
 
 #[test]

@@ -4042,7 +4042,7 @@ Evidence: `plan:202612/gcal_private_note_editing.md` (reviewed decision
 
 ## Keep Notes Launch One Agent {#keep-notes-launch-one-agent}
 
-**Status:** Superseded in part by [Double Hash Launches A Keep Note](#double-hash-launches-a-keep-note)
+**Status:** Superseded in part by [Double Hash Launches A Keep Note](#double-hash-launches-a-keep-note), [Macros Make A Keep Recipe](#macros-make-a-keep-recipe)
 
 A Google Keep note whose tags
 
@@ -4101,6 +4101,8 @@ projects must not launch, or title edits get in the way of typing.
 The task and its recipe follow [A Task Owns At Most One SASE Block, In Zone 3](#task-owned-sase-blocks).
 
 Superseded in part by [Double Hash Launches A Keep Note](#double-hash-launches-a-keep-note): `##` replaces `#sase`, and tags no longer count as a group. The first `#+name` splits the note, and an unclear `##` asks. Claims 3 to 7 stay, and so does the rest of claim 2.
+
+Superseded in part by [Macros Make A Keep Recipe](#macros-make-a-keep-recipe): claim 2 is retired in part. A pull no longer obeys `#+name` alone, because a macro right after it makes a `sase` block. It still starts nothing.
 
 ## Lane Sections Follow The Lanes {#lane-sections-follow-the-lanes}
 
@@ -4347,6 +4349,62 @@ ownership separately from the opaque SASE payload, and the request contract is s
 Superseded in part by [Machine Is Known By Its Row](#machine-is-known-by-its-row): a machine is known by its
 row's name and any hostname in the row's `hosts`, and claims stamp the name. Ownership, its
 default, and every refusal stay.
+
+## Macros Make A Keep Recipe {#macros-make-a-keep-recipe}
+
+**Status:** Accepted
+
+In a Keep note without `##`, a macro right after the typed `#+name` still makes a `sase` block and starts no agent; every block from Keep names its machine, by default the `agents.writer` row.
+
+**Applies to.** How `bob gkeep list`, `pull` and `sync` read a Keep note's tags and write
+its `sase` block: `src/native/gkeep/tags.rs` and `src/native/gkeep/route.rs`.
+
+**Claim.**
+
+1. **A macro right after the `#+name` starts a recipe, as `##` does.** "Right after" means
+   in the unbroken row of `#words` that follows the first typed `#+name` on its line. The
+   note is then split like one with `##`.
+2. **Only `##` asks for an agent.** Such a task has no `#agent`, and a sync ignores its
+   note.
+3. **Labels alone make no recipe.** They join one that the typed text started.
+4. **Without `##`, only a `#@machine` that counts is a tag.** One in prose is text and
+   asks nothing. Two that count are still `two_machines`.
+5. **Every block from Keep names its machine,** with `##` or without. It is the
+   `#@machine`, or else the `agents.machines` row that `agents.writer` names. With no such
+   row the fence stays bare. An empty recipe without a `#@machine` writes no block.
+6. **Reports say what the note names.** The route's `machine` stays `null` for a note
+   that names none.
+
+**Why.** Bryan typed `#+sase #beau #grill #plan` to keep a recipe for later. The pull filed
+the macros as a bullet and again on the `🏷` row, and he had to build the block by hand.
+Nothing starts from a block without `#agent`, so reading one too many costs little.
+Rejected alternatives:
+
+- **Take only the macros, and leave the prose after them as notes.** Adding the label `#`
+  to the same note would then split it in another place.
+- **Let any macro in the note count.** `#plan` in a sentence would cut the task short.
+- **Let macro labels start a recipe too.** `errands` on a link would turn a clip into a
+  task.
+- **Hardcode `athena`,** or add a setting for it. Either could disagree with
+  `agents.writer`.
+- **Name the machine only without `##`.** The same recipe would look different by how it
+  was filed.
+
+**Cost.** `Buy screws #+dev #errands` files a block with `#errands`, because Bob knows only
+the shape of a macro. A block keeps the machine it was written with when the writer changes.
+
+**Evidence.** `plan:202612/keep_macros_without_double_hash.md` (bead `bob-cli-1ag`,
+`label_only = no`, `name_machine = all`, `record_rule = yes`);
+`a_macro_right_after_the_project_starts_a_recipe` in `src/native/gkeep/tags.rs`;
+`macros_after_the_project_file_a_recipe` in `tests/gkeep_pull_routes.rs`; `docs/gkeep.md`.
+
+**Reopens when.** Ordinary hashtags after a `#+name` keep turning into blocks, or Bryan
+moves the writer and wants filed blocks to follow it.
+
+Supersedes in part [Keep Notes Launch One Agent](#keep-notes-launch-one-agent): claim 2, that a pull obeys
+`#+name` alone. Every claim of [Double Hash Launches A Keep Note](#double-hash-launches-a-keep-note) stands. The
+block follows [A Task Owns At Most One SASE Block, In Zone 3](#task-owned-sase-blocks), and its default owner is the one in
+[Machine Owns Agent Request](#machine-owns-agent-request).
 
 ## meet-filing-follows-google-until-edited {#meet-filing-follows-google-until-edited}
 

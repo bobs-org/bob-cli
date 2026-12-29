@@ -16,7 +16,7 @@ use super::model::KeepNote;
 use super::render::display_title;
 use super::tags::{self, NoteTags, TagProblem, TagProblemKind, TagRead};
 use crate::native::{
-    config::{self, MachinesPin},
+    config::{self, AgentsConfig, MachinesPin},
     note_tasks::bounded_levenshtein,
     parent_notes::{
         self, ParentCandidate, ParentMatchKind, ParentProblem,
@@ -25,6 +25,7 @@ use crate::native::{
     projects::{parse_frontmatter, sase_project},
     task_block_layout::render_sase_fence_lines,
     task_warning_row::{self, WarningKind},
+    writer_pin::host_slug,
 };
 
 /// Opens the managed row that says why a note's tags were not followed.
@@ -62,16 +63,22 @@ impl NoteRoute {
         }
     }
 
-    /// The rows directly under the task line: the agent's recipe, or why the
-    /// tags were not followed.
+    /// The rows directly under the task line: the recipe, or why the tags
+    /// were not followed. A block names its machine even when the note does
+    /// not.
     pub(super) fn lead_rows(&self, indent: &str) -> Vec<String> {
         match self {
             Self::Plain { .. } => Vec::new(),
             Self::To(to) => {
                 to.recipe.as_deref().map_or_else(Vec::new, |recipe| {
+                    // No recipe and no machine leave nothing to keep.
+                    let default = to
+                        .default_machine
+                        .as_deref()
+                        .filter(|_| !recipe.trim().is_empty());
                     render_sase_fence_lines(
                         indent,
-                        to.machine.as_deref(),
+                        to.machine.as_deref().or(default),
                         recipe,
                     )
                 })
@@ -128,7 +135,7 @@ impl NoteRoute {
                     "task": display_title(&self.task_note(note)),
                     "agent": to.tags.agent,
                 });
-                if to.tags.agent {
+                if to.recipe.is_some() {
                     value["machine"] = json!(to.machine);
                     value["recipe"] = json!(to.recipe);
                 }
@@ -156,7 +163,7 @@ fn quote_tags(text: &str) -> String {
         .join(" ")
 }
 
-/// A resolved note: which note gets the task, and what its agent needs.
+/// A resolved note: which note gets the task, and what its recipe needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Destination {
     pub(super) tags: NoteTags,
@@ -164,8 +171,10 @@ pub(super) struct Destination {
     /// The configured machine the note names, spelled as configured. `None`
     /// means the default machine.
     pub(super) machine: Option<String>,
-    /// The `sase` block's text, `+project` included. `None` without an
-    /// agent.
+    /// The configured name of the default machine, when there is one.
+    default_machine: Option<String>,
+    /// The `sase` block's text, `+project` included. `None` for a note
+    /// without a recipe.
     pub(super) recipe: Option<String>,
 }
 
@@ -174,23 +183,25 @@ pub(super) struct Router {
     bob_dir: PathBuf,
     candidates: Vec<ParentCandidate>,
     machines: MachinesPin,
+    default_machine: Option<String>,
 }
 
 impl Router {
     pub(super) fn load(bob_dir: &Path) -> Self {
-        let machines = config::load_agents_config(&config::config_path())
-            .map_or_else(
-                |error| MachinesPin::Invalid(error.to_string()),
-                |agents| agents.machines,
-            );
-        Self::new(bob_dir, machines)
+        let agents = config::load_agents_config(&config::config_path())
+            .unwrap_or_else(|error| AgentsConfig {
+                machines: MachinesPin::Invalid(error.to_string()),
+                ..AgentsConfig::default()
+            });
+        Self::new(bob_dir, agents)
     }
 
-    fn new(bob_dir: &Path, machines: MachinesPin) -> Self {
+    fn new(bob_dir: &Path, agents: AgentsConfig) -> Self {
         Self {
             bob_dir: bob_dir.to_path_buf(),
             candidates: parent_notes::parent_candidates(bob_dir),
-            machines,
+            default_machine: default_machine(&agents),
+            machines: agents.machines,
         }
     }
 
@@ -214,11 +225,14 @@ impl Router {
                 "write what to do before the tags",
             ));
         }
-        let recipe = tags.agent.then(|| tags.recipe(self.launch_name(&parent)));
+        let recipe = tags
+            .has_recipe
+            .then(|| tags.recipe(self.launch_name(&parent)));
         Ok(Destination {
             tags,
             parent,
             machine,
+            default_machine: self.default_machine.clone(),
             recipe,
         })
     }
@@ -270,6 +284,15 @@ impl Router {
             hint,
         ))
     }
+}
+
+/// The row of `agents.machines` that `agents.writer` names. That host starts
+/// the agents of tasks that name no machine.
+fn default_machine(agents: &AgentsConfig) -> Option<String> {
+    let writer = host_slug(agents.writer.host()?);
+    let machines = agents.machines.configured()?;
+    let row = machines.iter().find(|machine| machine.name == writer)?;
+    Some(row.name.clone())
 }
 
 /// What each note's tags say, by Keep id.
@@ -334,6 +357,7 @@ mod tests {
 
     use super::super::model::{KeepContent, KeepNoteKind};
     use super::*;
+    use crate::native::env::TestEnvGuard;
 
     fn note(text: &str) -> KeepNote {
         KeepNote {
@@ -382,29 +406,27 @@ mod tests {
         vault
     }
 
-    fn machines(yaml: &str) -> MachinesPin {
+    fn agents(yaml: &str) -> AgentsConfig {
         let dir = tempfile::tempdir().expect("temp config");
         let path = dir.path().join("config.yml");
         fs::write(&path, yaml).expect("write config");
-        config::load_agents_config(&path)
-            .expect("agents config")
-            .machines
+        config::load_agents_config(&path).expect("agents config")
     }
 
-    fn two_machines() -> MachinesPin {
-        machines(
+    fn two_machines() -> AgentsConfig {
+        agents(
             "agents:\n  machines:\n    - {name: athena, label: home, color: blue}\n    - {name: apollo, label: rendezvous, color: orange}\n",
         )
     }
 
     fn resolve(
         text: &str,
-        machines: MachinesPin,
+        agents: AgentsConfig,
     ) -> Result<Destination, TagProblem> {
         let vault = vault();
         match tags::read(&note(text)) {
             TagRead::Tagged(tags) => {
-                Router::new(vault.path(), machines).destination(tags)
+                Router::new(vault.path(), agents).destination(tags)
             }
             other => panic!("expected tags for {text:?}, got {other:?}"),
         }
@@ -422,6 +444,14 @@ mod tests {
             ("## #+tailnet +x Go", "dev.md", None, Some("+x Go")),
             // `sase_project:` already names this one.
             ("## #+bob-cli Go", "bob.md", None, Some("Go")),
+            // A macro right after the `#+name` needs no `##`.
+            (
+                "#+bob #@Apollo #plan",
+                "bob.md",
+                Some("apollo"),
+                Some("#plan"),
+            ),
+            ("#+tailnet #plan", "dev.md", None, Some("+Tailnet #plan")),
         ] {
             let to = resolve(text, two_machines()).expect(text);
             assert_eq!(to.parent.label, label, "{text}");
@@ -432,10 +462,15 @@ mod tests {
 
     #[test]
     fn an_old_machine_name_files_the_new_one() {
-        let pin = machines(
+        let pin = agents(
             "agents:\n  machines:\n    - {name: athena, label: home, color: blue}\n    - {name: hypnos, hosts: [mac], label: MacBook, color: green}\n",
         );
-        for text in ["## #+bob #@mac", "## #+bob #@Mac", "## #+bob #@hypnos"] {
+        for text in [
+            "## #+bob #@mac",
+            "## #+bob #@Mac",
+            "## #+bob #@hypnos",
+            "#+bob #plan #@mac",
+        ] {
             let to = resolve(text, pin.clone()).expect(text);
             assert_eq!(to.machine.as_deref(), Some("hypnos"), "{text}");
         }
@@ -490,8 +525,8 @@ mod tests {
     #[test]
     fn a_machine_needs_a_usable_list() {
         for (pin, hint) in [
-            (MachinesPin::Unset, "agents.machines"),
-            (machines("agents:\n  machines: apollo\n"), "config.yml"),
+            (AgentsConfig::default(), "agents.machines"),
+            (agents("agents:\n  machines: apollo\n"), "config.yml"),
         ] {
             let problem = resolve("## #+bob #@apollo", pin.clone())
                 .expect_err("no such machine");
@@ -499,6 +534,41 @@ mod tests {
             assert!(problem.hint.contains(hint), "{}", problem.hint);
             // A note that names no machine does not care.
             assert!(resolve("## #+bob", pin).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_block_names_the_default_machine() {
+        const ROWS: &str = "  machines:\n    - {name: athena, label: home, color: blue}\n    - {name: lab-home, hosts: [mac], label: lab, color: orange}\n";
+        let fence = |text: &str, yaml: &str| {
+            let to = resolve(text, agents(yaml)).expect(text);
+            // What the note names is all that a report or a handoff sees.
+            let named = text.contains("#@");
+            assert_eq!(to.machine.is_some(), named, "{text}");
+            let rows = NoteRoute::To(to).lead_rows("");
+            rows.first().cloned().unwrap_or_default()
+        };
+        let with =
+            |writer: &str| format!("agents:\n  writer: {writer}\n{ROWS}");
+        for (text, yaml, expected) in [
+            ("#+bob #plan", with("athena"), "```sase @athena"),
+            ("## #+bob Go", with("athena"), "```sase @athena"),
+            ("#+bob #plan", with("Lab.Home"), "```sase @lab-home"),
+            // One the note names wins, by its old name too.
+            ("#+bob #plan #@mac", with("athena"), "```sase @lab-home"),
+            ("## #+bob #@mac", with("athena"), "```sase @lab-home"),
+            // Nothing to keep.
+            ("## #+bob", with("athena"), ""),
+            // No writer, no list, or a writer that is not on the list.
+            ("#+bob #plan", format!("agents:\n{ROWS}"), "```sase"),
+            (
+                "#+bob #plan",
+                "agents:\n  writer: athena\n".to_string(),
+                "```sase",
+            ),
+            ("#+bob #plan", with("zeus"), "```sase"),
+        ] {
+            assert_eq!(fence(text, &yaml), expected, "{text}: {yaml}");
         }
     }
 
@@ -522,6 +592,10 @@ mod tests {
     #[test]
     fn a_route_shapes_the_task_it_files() {
         let vault = vault();
+        // Without a config there is no default machine to name.
+        let config = vault.path().join("config.yml");
+        let _env =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
         let shape = |text: &str| {
             let note = note(text);
             let route =
@@ -544,6 +618,14 @@ mod tests {
                 some("dev.md"),
                 "Now".into(),
                 "  ```sase\n  +Tailnet #plan\n  \n  Go\n  ```".into()
+            )
+        );
+        assert_eq!(
+            shape("Now\n#+dev #plan"),
+            (
+                some("dev.md"),
+                "Now".into(),
+                "  ```sase\n  #plan\n  ```".into()
             )
         );
         // No recipe and no machine leave nothing to keep.

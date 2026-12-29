@@ -297,7 +297,9 @@ fn a_note_is_not_taken_while_it_is_typed() {
     drill.assert_one_task("typed");
     let dev = drill.mac().read("dev.md");
     assert!(
-        dev.contains("\n\t```sase\n\tCheck the runbook first.\n\t```\n"),
+        dev.contains(
+            "\n\t```sase @athena\n\tCheck the runbook first.\n\t```\n"
+        ),
         "{dev}"
     );
 }
@@ -333,7 +335,8 @@ fn a_typed_tag_and_a_label_start_the_same_agent() {
         assert!(line.starts_with("- [ ] #task foobar #agent [💡]"), "{line}");
         assert!(line.ends_with(" ^foobar"), "{way}: {line}");
         assert_eq!(
-            children, "\t```sase\n\t#grill #plan\n\t```\n\t- Some note..\n",
+            children,
+            "\t```sase @athena\n\t#grill #plan\n\t```\n\t- Some note..\n",
             "{way}"
         );
         let requests_now = requests(athena);
@@ -633,7 +636,7 @@ fn text_from_after_the_handoff_becomes_a_revised_task() {
         assert_eq!(tasks.iter().filter(is_revised).count(), 1, "{tasks:#?}");
         assert_eq!(receipts(host).len(), 2, "{}", host.name);
         let dev = host.read("dev.md");
-        assert!(dev.contains("\n\t```sase\n\tAnd the pager.\n\t```\n"));
+        assert!(dev.contains("\n\t```sase @athena\n\tAnd the pager.\n\t```\n"));
         assert!(dev.contains("|🤖 bob-7]]"), "{dev}");
         assert!(!dev.contains("#agent"), "{dev}");
     }

@@ -229,6 +229,7 @@ A [tagged](#tags) note also shows what its tags say, right after the title:
 | `→ dev.md` | `#+name` found this area or project note |
 | `→ dev.md  🤖` | The task is for an agent on the default machine |
 | `→ dev.md  🤖 @apollo` | The task is for an agent on `apollo` |
+| `→ dev.md @apollo` | The task gets a recipe for `apollo`, and no agent was asked for |
 | `⚠️ No project "bbo"` | The tags cannot be used; see [Tag problems](#tag-problems) |
 | `## needs #+project` | A dim hint: this tag does nothing by itself |
 
@@ -296,7 +297,7 @@ pull` files the task there, and [`bob gkeep sync`](#sync) starts the agent.
 | --- | --- |
 | `#+name` | The area or project note that gets the task: its file name or one of its `project_name_aliases` |
 | `##` | The task is for an agent. Needs `#+name` |
-| `#@machine` | The agent runs on this machine from `agents.machines`, by its name or an [old name](agents.md#machine-hosts). Needs `##` |
+| `#@machine` | The agent runs on this machine from `agents.machines`, by its name or an [old name](agents.md#machine-hosts). Needs `##`, or a macro right after the `#+name` |
 
 ```text
 Rotate the relay key
@@ -322,7 +323,8 @@ is not one.
 | `## Goals` | A heading: it opens a line that has no `#+name` |
 | `Use ## for agents` | Unclear. If the note has a `#+name` and nothing else asks for an agent, that is a [tag problem](#tag-problems) and nothing starts |
 
-**The task and the recipe.** The first typed `#+name` splits the note.
+**The task and the recipe.** A note with `##` has a recipe, and so has one with a macro
+right after its `#+name`. In both, the first typed `#+name` splits the note.
 
 - Text before it is the task: the first line names it and the rest become notes.
 - Text after it is the recipe. Checklist items there become `- [ ] text` and
@@ -347,14 +349,36 @@ beside them.
   recipe has that macro already. Other labels, such as `Work` or `to do`, stay on the
   task's `🏷` line.
 
-Bob does not know which macros SASE has, so a label `errands` on a note for an agent
+Bob does not know which macros SASE has, so a label `errands` on a note with a recipe
 becomes `#errands` too. Write macros with one `#`: `##plan` in a recipe is a
 [tag problem](#tag-problems).
 
-**Without `##`** there is no recipe. Everything around `#+name` is the task,
-and a `#@machine` stays in the text. `#sase`, the tag before `##`, is ordinary text
-now. A Bob from before `##` files such a note as an ordinary task and archives it, so
-upgrade every host that runs pulls first.
+**Without `##`** no agent starts. A macro right after the first typed `#+name` still
+starts a recipe, so you can file one now and start its agent later. "Right after" means
+in the unbroken row of `#words` that follows it on its line:
+
+| Typed | Recipe |
+| --- | --- |
+| `#+fleet #plan Check first.` | `#plan Check first.` |
+| `#+fleet #@apollo #plan` | `#plan`, for `apollo` |
+| `Buy screws #+dev #errands` | `#errands`: Bob knows what a macro looks like, not which ones there are |
+| `#+dev M4 #plan` | None: a word stands between them |
+| `#plan #+dev` | None: nothing follows the `#+name` |
+| `#+dev #123` or `#+dev ##plan` | None: neither is a macro |
+
+Labels alone never start a recipe here, but they join one as above. Because nothing can
+start by accident, a `#@machine` that does not count is ordinary text and not a problem.
+With no recipe, everything around `#+name` is the task, and a `#@machine` stays in the
+text.
+
+`#sase`, the tag before `##`, is an ordinary `#word` now. A Bob from before `##` files a
+note for an agent as an ordinary task and archives it, so upgrade every host that runs
+pulls first.
+
+**The machine in the block.** A block names the `#@machine` of its note. Without one, it
+names the row of `agents.machines` that `agents.writer` names, so the task keeps that
+machine if the writer changes later. When the writer is unset or not in the list, the
+block names none.
 
 **The `+project` in the recipe.** A file name adds nothing: for `#+fleet`, SASE finds
 the project from `fleet.md`. An alias can name a different project, and SASE would
@@ -375,7 +399,8 @@ For every other note, for a note named with `-i`, and while `gkeep.sync` is off:
 | --- | --- |
 | No tags | A task in `gkeep.target` |
 | `#+name` | A task in that note, without the tag. Pictures, `· revised`, and the 💡 link work as in the inbox |
-| `##` and `#+name` | The same, with the recipe as the task's `sase` block. It has no `#agent`, so no agent starts until you add it; [`bob gkeep sync`](#sync) is the command that starts one. A default machine with an empty recipe needs no block |
+| `#+name` with a macro right after it | The same, with the [recipe](#tags) as the task's `sase` block. It has no `#agent`, so no agent starts until you add it. A sync ignores the note |
+| `##` and `#+name` | The same block, and no `#agent` either; [`bob gkeep sync`](#sync) is the command that starts an agent. An empty recipe without a `#@machine` needs no block |
 | A tag that does nothing alone (`##`, `#@machine`) | A task in `gkeep.target` with the tag left in the text |
 | Tags with a [problem](#tag-problems) | A task in `gkeep.target` with the tags left in the text and a `⚠️ **KEEP ROUTE:**` row that says what is wrong |
 
@@ -391,7 +416,8 @@ A pull adds an agent request only for you: when `agent.name_env` says an agent i
 running it, a note that would add a `sase` block is refused and stays in Keep.
 
 A `#+name` on a [URL-only note](#url-only-notes-go-to-the-reading-queue) names the
-reading task's parent. With `##` the note is always a task, never a clip.
+reading task's parent. With `##`, or with a macro right after the `#+name`, the note is
+always a task, never a clip.
 
 ### Tag problems
 
@@ -413,9 +439,9 @@ Bob writes that row once, with the task. Delete it when you have moved the task.
 | `not_a_project` | `"x" is not an area or project` | The name is any other note |
 | `ambiguous` | `"x" names two notes` | Two notes claim the alias |
 | `two_projects` | `Two projects` | The note has different `#+` names |
-| `two_machines` | `Two machines` | A note with `##` has different `#@` names |
-| `apart` | `Put ## and #+bob together` | It is [unclear](#tags) whether a typed `##` or `#@machine` is a tag. End a line with it, or use a Keep label |
-| `double_hash` | `Write #plan, not ##plan` | A note for an agent has a macro with `##` in its recipe or beside its tags, or a Keep label named `#plan`. Take one `#` off |
+| `two_machines` | `Two machines` | A note with `##` has different `#@` names. In a recipe without `##`, only names that [count](#tags) |
+| `apart` | `Put ## and #+bob together` | It is [unclear](#tags) whether a typed `##`, or the `#@machine` of a note with `##`, is a tag. End a line with it, or use a Keep label |
+| `double_hash` | `Write #plan, not ##plan` | A note with a recipe has a macro with `##` in that recipe or beside its tags, or a Keep label named `#plan`. Take one `#` off |
 | `unknown_machine` | `No machine "apolo"` | The name is not in `agents.machines` |
 | `no_task` | `No task text` | The note has only tags, and no picture |
 | `already_task` | `Already a task` | [Sync](#sync) only: the note was imported before it asked for an agent |
@@ -1455,7 +1481,7 @@ Every JSON document carries `schema_version: 1`.
       // "route": {"note": "fleet.md", "matched": "stem|alias:tailnet",
       //   "task": "…", "agent": false, "hint": "…"}
       // "route": {"note": "fleet.md", "matched": "…", "task": "…",
-      //   "agent": true, "machine": "apollo|null", "recipe": "…"}
+      //   "agent": true|false, "machine": "apollo|null", "recipe": "…"}
       // "route": {"problem": {"kind": "unknown_project", "title": "…", "hint": "…"}}
       // "route": {"hint": "## needs #+project"}
     }]
@@ -1488,8 +1514,10 @@ Every JSON document carries `schema_version: 1`.
 
 `attachments` counts every attachment; `images` counts the pictures a pull
 would copy. `route` says what the note's [tags](#tags) mean: `task` is the
-task's name without them, `machine` is `null` for the default machine, and
-`hint` names a tag that does nothing. `keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
+task's name without them, `agent` says whether the note has `##`, and `hint`
+names a tag that does nothing. `machine` and `recipe` are there when the note has a
+recipe; `machine` is `null` when the note names none, even though its block will name
+the default one. `keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
 snapshot failure reports `keep: {"error": …}` with `ok: false` and still
 prints the vault; config, token, and adapter-resolve failures print the
 generic error document instead. A missing target in JSON gives `tasks: []`.
