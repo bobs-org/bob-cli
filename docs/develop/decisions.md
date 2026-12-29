@@ -988,6 +988,65 @@ Links [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due
 [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), and
 [Drawers Keep Their Real Names](#drawers-keep-their-names).
 
+## Bob Reads Capacity From The Gateway {#bob-reads-capacity-from-the-gateway}
+
+**Status:** Accepted
+
+bob reads each machine's SASE gateway route `GET /api/v1/capacity`; SASE alone decides what capacity means, and one allowed Tailscale login opens only that route.
+
+**Applies to.** `bob agents capacity` and its cache, SASE's capacity publisher, the
+sase-core gateway, and every client that shows capacity.
+
+**Claim.**
+
+1. **SASE decides what capacity means.** Its scheduler publishes the verdict it already
+   computes, every 15 seconds, to `machine_capacity.json`. bob never reads SASE's state,
+   counts agents, or works out a limit.
+2. **bob asks the gateway.** `bob agents capacity` calls `GET /api/v1/capacity` at each
+   `agents.machines` row's `gateway_url`, one `curl` per machine at the same time. It is
+   Bob's only reader of this route. The two apps ask bob, and the machine menu reads
+   bob's cache file, so all of them share one fetch.
+3. **The gateway only serves the file.** It never scans or starts a process. It sends
+   the reading's age by its own clock, so machines need not agree on the time.
+4. **A login opens this one route.** The gateway accepts a request without a device
+   token only on a loopback listener, with exactly one `Tailscale-User-Login` header
+   that equals a login in `mobile_gateway.capacity_logins`, and never through Funnel.
+   Every other route still needs a token.
+
+**Why.** The Mac has few resources and shows this all day. A refresh costs it three
+small `curl` calls, about 60 ms of CPU once a minute, with no Python start and no
+process of its own. The scheduler is already running, so a repeated count costs it
+milliseconds. Rejected alternatives:
+
+- **Start `sase` for each reading.** One start costs 0.41 s of CPU on the Mac and 2 to
+  4 s on apollo.
+- **Compute it in the Rust gateway.** The code that turns agent records into claims is
+  Python, so the gateway would be a second accountant beside SASE's own.
+- **Read it through SASE's fleet.** That needs new enrollments on the Mac.
+- **Let each app ask the gateways.** It puts networking and stored tokens in the Mac
+  app.
+- **Pair bob with each gateway by device token.** Three stored secrets and a setup step
+  on a new Mac, to protect counts. It stays the fallback if the login stops working.
+
+**Cost.** Capacity needs a running scheduler and gateway on each machine, and Tailscale
+Serve in front of the gateway. A program on the gateway's own machine can fake the login
+header, but it learns only these counts. The file's format is a contract between SASE,
+sase-core, and bob, so each side rejects a `schema_version` it does not know.
+
+**Reopens when.** The route has to carry more than counts (task names, prompts, agent
+names), someone else needs to read it, the gateway stops sitting behind Tailscale Serve,
+or SASE offers a view of all machines that bob can read in one call.
+
+**Evidence.** `plan:202612/machine_capacity_glance.md` with its reviewer answers
+`access = login` and `record_decisions = yes`; the 21 login and spoofing probes on
+`bob-cli-19n.1.2`;
+`research:202612/machine_capacity_at_a_glance/machine_capacity_at_a_glance__final.md`;
+sase `a6d05f3737`, sase-core `c24b2d22`, bob-cli `da31297bd`; the gateway crate's README
+and "Capacity" in `docs/agents.md`.
+
+What clients show is [Capacity Glance Shows Room](#capacity-glance-shows-room). Machine names follow
+[Machine Is Known By Its Row](#machine-is-known-by-its-row).
+
 ## Books Are Read Chapter By Chapter In A Book Project {#books-are-read-chapter-by-chapter}
 
 **Status:** Accepted
@@ -1195,6 +1254,57 @@ Superseded in part: Task Links no longer all go under one appended MEET
 placeholder; an ended meeting lands under a closed MEET entry and a running
 one under the running MEET. See
 [Synced Meetings Are Linked By Phase At Birth](#synced-meetings-link-by-phase).
+
+## Capacity Glance Shows Room {#capacity-glance-shows-room}
+
+**Status:** Accepted
+
+A machine's glance number is how many default agents it could start now, not its usage; a reading that cannot be trusted shows `–` or `!`, never room and never zero.
+
+**Applies to.** Every place that shows a machine's capacity: `bob agents capacity`, the
+`%sase:` machine menu, Bob Mac Capture's menu bar item and menu rows, the Obsidian footer
+item, and the Task Card's Agent stage.
+
+**Claim.**
+
+1. **The number is room.** It is the whole number of default agents that fit on that
+   machine now. Usage (`6.25 of 8 in use`) and queued work are the detail behind it, on
+   hover and click.
+2. **An untrusted number is not a number.** From three minutes after the reading, or with
+   no answer at all, a machine shows `–`. It shows `!` when SASE's own count is invalid. A
+   client makes that switch by itself, even when bob has stopped answering.
+3. **Room informs and never decides.** No client refuses a launch, reorders machines, or
+   changes the default machine because one looks full.
+4. **bob writes the words.** Clients draw the `glance`, `tone`, `headline`, `detail`, and
+   `note` that bob sends, and its `stale` form when the reading expires.
+
+**Why.** Bryan asked for the current capacity of each machine, to choose where the next
+agent goes. One digit answers "can I send one there?". A machine that stopped answering
+must not go on advertising room. Rejected alternatives:
+
+- **Usage over limit (`6.25/8`).** Usage is often a fraction. In the research mockup three
+  machines took 142 to 154 points that way, against 77 for digits.
+- **Free units with one decimal (`1.7`).** It shows room for small swarm agents, but it is
+  wider, and a sliver of color in the gauge already hints at less than one.
+- **A dot after the number when work is queued.** Hover and click already say it.
+
+**Cost.** Lighter agents may still start on a machine that shows `0`, and heavier ones may
+queue on one that shows `1`. A task that was just sent is not counted until a dispatcher
+claims it, usually within a minute.
+
+**Reopens when.** Most launches stop weighing one unit, Bryan keeps opening the detail to
+learn what the digit hides, or bob starts choosing the machine itself.
+
+**Evidence.** `plan:202612/machine_capacity_glance.md` with its reviewer answers
+`glance = room` and `record_decisions = yes`; epic `bob-cli-19n.1`;
+`research:202612/machine_capacity_at_a_glance/machine_capacity_at_a_glance__final.md`;
+the "Capacity" section of `docs/agents.md`; bob-cli `da31297bd` and `e1c2fae23`,
+bob-mac-capture `0be6f3cf` and `f197abb1`, bob-plugins `36f40096` and `e58ba042`.
+
+Where the numbers come from is [Bob Reads Capacity From The Gateway](#bob-reads-capacity-from-the-gateway). It
+follows [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client), and
+[Machine Owns Agent Request](#machine-owns-agent-request) still decides where a task runs.
+[The Task Card Has One Agent Stage, And Only Enter Launches](#task-card-agent-stage) keeps `Enter` as the only launch.
 
 ## Capture Bullets Mirror The Task Block {#capture-bullets-mirror-the-task-block}
 
