@@ -18,8 +18,6 @@ use crate::native::{
     config, meetings,
     note_queue::projection::Projection,
     note_tasks, ob,
-    pomodoro_homes::{DiskHomeSource, HomeResolver},
-    questions::is_question_task,
     relation_labels::relation_label_key,
     task_dependencies::format::cross_note_link,
     task_locator::{self, TaskLocator},
@@ -65,7 +63,7 @@ pub(super) fn arg() -> Arg {
         .long("relate-to")
         .short('R')
         .value_name("TASK")
-        .help("Link the new reading task to this task using highlights.report_task_relation if set. Questions keep a plain link")
+        .help("Link the new reading task to this task using highlights.report_task_relation if set")
 }
 
 /// A `-R` value.
@@ -138,11 +136,7 @@ impl RelateTo {
         let task =
             task_locator::find_task(&text, path, &self.locator, &settings)
                 .map_err(|error| error.message)?;
-        let line = text
-            .lines()
-            .nth(task.task.line_index)
-            .expect("located task");
-        let label = report_label(vault, &task.path, line).unwrap_or_else(|why| {
+        let label = report_label().unwrap_or_else(|why| {
             eprintln!(
                 "warning: -R {} uses a plain link: highlights.report_task_relation in {}: {why}",
                 self.requested,
@@ -189,23 +183,13 @@ fn note_text(
 }
 
 /// Reporting a problem with the label must never discard a resolved link.
-fn report_label(
-    vault: &Path,
-    path: &Path,
-    line: &str,
-) -> std::result::Result<Option<String>, String> {
+fn report_label() -> std::result::Result<Option<String>, String> {
     let file = config::config_path();
     let highlights = config::load_highlights_config(&file)
         .map_err(|error| error.to_string())?;
     let Some(raw) = highlights.report_task_relation()? else {
         return Ok(None);
     };
-    let plan =
-        config::load_plan_config(&file).map_err(|error| error.to_string())?;
-    let mut homes = HomeResolver::new(DiskHomeSource::new(vault));
-    if is_question_task(&mut homes, &plan, path, line) {
-        return Ok(None);
-    }
     let label = normalize_relation_label(raw).map_err(|error| {
         format!("invalid label {raw:?} ({})", error.as_str())
     })?;

@@ -412,7 +412,7 @@ failed follow-ups are repaired by reconcile.
 | Cancel-label commit | [§17](#17-cancel-labels). An explicit add or relabel into a cancel label cancels the source as Task Card Cancel would. |
 | Complete-label commit | [§18](#18-complete-labels). An explicit add or relabel into a complete label marks the source Done as that surface's managed Done gesture would. |
 | Highlights annotation tasks (opt-in via `highlights.annotation_task_relation`) | Writes only the new task's LINKS line, at creation time. There is no mint and no mirror (reconcile does both); existing LINKS lines are never edited. It is not an explicit gesture, so §17/§18 never fire. |
-| `bob ref create -R` ([link to the task that asked](highlights-create.md#relate-to)) | Writes the new reading task's LINKS line once, including in a queued insert. Uses `highlights.report_task_relation` when set. Questions keep a plain link. An invalid or immediately closing label warns and gives a plain link. Reconcile adds the mirror. A [close-after label](#25-close-after-labels) only acts on a later finish. |
+| `bob ref create -R` ([link to the task that asked](highlights-create.md#relate-to)) | Writes the new reading task's LINKS line once, including in a queued insert. Uses `highlights.report_task_relation` when set. An invalid or immediately closing label warns and gives a plain link. Reconcile adds the mirror. A [close-after label](#25-close-after-labels) only acts on a later finish. |
 
 All writers share one planner, implemented in Rust with a JS twin and
 pinned by the same LW vectors. Writers compare canonical output

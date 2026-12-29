@@ -282,7 +282,7 @@ fn the_server_chooses_the_report_label_before_queueing_the_reading_task() {
     );
     for (name, id, label) in [
         ("order-report", "order", "closed after "),
-        ("answer", "ask", ""),
+        ("answer", "ask", "closed after "),
     ] {
         let report = library
             .create(server, &["-N", name, "-R", &format!("garden:{id}")]);

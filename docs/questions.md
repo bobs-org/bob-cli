@@ -448,6 +448,8 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 - **One at a time.** A draft that would finish two unfiled questions refuses, even when
   both are complete.
 - **A question that is already filed just closes.** Its record stays as you left it.
+- Finishing a question also finishes eligible reports linked `closed after` it when
+  [close-after labels](task-relations.md#25-close-after-labels) are enabled.
 - An agent is refused, because [agents cannot file](#filing).
 - **No option skips the rule.** When a question no longer matters, cancel it, merge it,
   or mark it as a duplicate. None of those needs an answer, and an answer that is

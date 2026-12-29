@@ -8,7 +8,8 @@ summary: >-
   links are now all met, unless closing it needs Bryan; agent reports for
   non-question tasks get that label by default.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:question-reports-close-with-their-question
 ---
 
 **Applies to.** `bob-cli` (`bob capture`, `bob task relate`, `bob task close-after`,
@@ -100,3 +101,7 @@ reviewer decisions `canceled_target = open`, `question_reports = plain`,
 `110867466`, `7b361508f`, `dfed65d12`, `d0d1c4a47`; bob-plugins `c03be146`, `1054c0df`;
 bob-mac-capture `16060aa9`; `docs/task-relations.md` §25, `docs/highlights-create.md`,
 `docs/agents.md`, and `tests/fixtures/close_after/vectors.json`.
+
+Only the plain-link exception for question reports in clause 5 and its rejected
+alternative is retired; see
+[[decisions:question-reports-close-with-their-question]].

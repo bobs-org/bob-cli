@@ -21,6 +21,7 @@ relations:
   cancel_labels:
     - replaced by
     - duplicate of
+  close_after_labels: [closed after]
 agents:
   writer: athena
 ";
@@ -718,4 +719,89 @@ fn without_the_block_every_way_works_as_before() {
         assert!(!stdout(&output).contains("question_close"), "{}", way.name);
         assert_eq!(status(&bob, "dev.md", way.id), 'x', "{}", way.name);
     }
+}
+
+fn task_line(bob: &Bob, note: &str, id: &str) -> String {
+    let text = bob.read(note);
+    text.lines()
+        .find(|line| {
+            line.contains("#task") && line.ends_with(&format!("^{id}"))
+        })
+        .unwrap_or_else(|| panic!("no ^{id} in {note}:\n{text}"))
+        .to_string()
+}
+
+fn closed_at_field(line: &str) -> Option<&str> {
+    let start = line.find("[closed_at:: ")?;
+    let end = line[start..]
+        .find(']')
+        .map(|offset| start + offset + 1)
+        .unwrap_or_else(|| panic!("unterminated closed_at in: {line}"));
+    Some(&line[start..end])
+}
+
+#[test]
+fn a_report_waiting_on_a_question_finishes_with_it() {
+    let write_report = |bob: &Bob, id: &str| -> String {
+        let note = format!(
+            "---\ntype: \"[[area]]\"\n---\n# Home\n\n## Tasks\n\n\
+             - [ ] #task #ref [[ref/chat/report|Report]] [created:: 2026-12-20] ^ref-report\n\
+             \t- 🪢 **LINKS:** closed after [[dev#^{id}]]\n"
+        );
+        bob.write("home.md", &note);
+        note
+    };
+
+    for way in ways() {
+        let bob = bob(&format!("report-{}", way.name));
+        bob.write("2026/20261222.md", way.day);
+        let report_note = write_report(&bob, way.id);
+        let locator = format!("dev:{}", way.id);
+
+        refused(&bob, &way.args, way.exit);
+        assert_eq!(bob.read("home.md"), report_note, "{}", way.name);
+
+        file(&bob, &locator);
+        assert_eq!(status(&bob, "home.md", "ref-report"), ' ', "{}", way.name);
+        assert_eq!(bob.read("home.md"), report_note, "{}", way.name);
+
+        let output = bob.run_as(None, &way.args);
+        assert_success(&output);
+        assert_eq!(status(&bob, "dev.md", way.id), 'x', "{}", way.name);
+        assert_eq!(status(&bob, "home.md", "ref-report"), 'x', "{}", way.name);
+        let question_line = task_line(&bob, "dev.md", way.id);
+        let report_line = task_line(&bob, "home.md", "ref-report");
+        let question_closed = closed_at_field(&question_line);
+        assert_eq!(
+            question_closed.is_some(),
+            way.name != "past",
+            "{}: {question_line}",
+            way.name
+        );
+        let expected_closed =
+            question_closed.unwrap_or("[closed_at:: 2026-12-22T19:30]");
+        assert_eq!(
+            closed_at_field(&report_line),
+            Some(expected_closed),
+            "{}: {report_line}",
+            way.name
+        );
+    }
+
+    let bob = bob("report-bare-close");
+    write_report(&bob, "pair");
+    let result = captured(&bob, "!dev:pair");
+    assert_eq!(result["question_filed"]["action"], "filed", "{result}");
+    assert_eq!(status(&bob, "dev.md", "pair"), 'x');
+    assert_eq!(status(&bob, "home.md", "ref-report"), 'x');
+    let question_line = task_line(&bob, "dev.md", "pair");
+    let report_line = task_line(&bob, "home.md", "ref-report");
+    let question_closed = closed_at_field(&question_line);
+    assert!(question_closed.is_some(), "{question_line}");
+    assert_eq!(
+        closed_at_field(&report_line),
+        question_closed,
+        "{report_line}"
+    );
+    assert_eq!(bob.ok(&["questions", "check"])["count"], 0);
 }

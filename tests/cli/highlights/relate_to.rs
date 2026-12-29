@@ -148,7 +148,7 @@ fn a_report_gets_the_label_even_when_the_asking_task_is_done() {
 }
 
 #[test]
-fn a_question_gets_a_plain_report_link_even_when_its_type_is_inherited() {
+fn a_question_gets_the_report_label_even_when_its_type_is_inherited() {
     let files = files("question");
     files.config(LABEL_CONFIG);
     write_file(
@@ -158,13 +158,19 @@ fn a_question_gets_a_plain_report_link_even_when_its_type_is_inherited() {
     files.commit();
     assert_eq!(
         files.preview(&["-R", TASK]),
-        json!({"requested": TASK, "link": LINK, "problem": null})
+        json!({"requested": TASK, "link": LINK, "label": "closed after", "problem": null})
     );
     let output = files.create(&["-R", TASK]);
     assert_success(&output);
     assert!(warnings(&output).is_empty(), "{}", stderr(&output));
-    assert!(stdout(&output).contains(&format!("linked: {LINK}\n")));
-    assert_eq!(linked_tasks(&files.read("sase.md")).len(), 1);
+    assert!(stdout(&output).contains(&format!("linked: closed after {LINK}\n")));
+    let note = files.read("sase.md");
+    assert!(
+        note.ends_with(&format!(
+            " ^ref-report\n  - 🪢 **LINKS:** closed after {LINK}\n"
+        )),
+        "{note}"
+    );
 }
 
 #[test]

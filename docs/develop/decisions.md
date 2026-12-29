@@ -2278,7 +2278,7 @@ Evidence: `plan:202611/close_selection_explicit_mode.md`;
 
 ## Closed-After Links Close the Waiting Task {#closed-after-links-close-the-waiting-task}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Question Reports Close With Their Question](#question-reports-close-with-their-question)
 
 Finishing a task in Bob also finishes every open task whose `closed after` links are now all met, unless closing it needs Bryan; agent reports for non-question tasks get that label by default.
 
@@ -2371,6 +2371,10 @@ reviewer decisions `canceled_target = open`, `question_reports = plain`,
 `110867466`, `7b361508f`, `dfed65d12`, `d0d1c4a47`; bob-plugins `c03be146`, `1054c0df`;
 bob-mac-capture `16060aa9`; `docs/task-relations.md` §25, `docs/highlights-create.md`,
 `docs/agents.md`, and `tests/fixtures/close_after/vectors.json`.
+
+Only the plain-link exception for question reports in clause 5 and its rejected
+alternative is retired; see
+[Question Reports Close With Their Question](#question-reports-close-with-their-question).
 
 ## Closing A Planned Task Asks How Long It Took {#closing-a-planned-task-asks-how-long-it-took}
 
@@ -5744,6 +5748,57 @@ Supersedes in part [Questions File Their Answer Before Done](#questions-file-bef
 every question, and [Root Albums Hang From The Vault Root](#root-albums-hang-from-vault-root), which required `area`
 on every root album.
 
+## Question Reports Close With Their Question {#question-reports-close-with-their-question}
+
+**Status:** Accepted
+
+`bob ref create -R` applies `highlights.report_task_relation` (`closed after`) to question tasks under the same conditions as other tasks, so a question's report finishes with its question.
+
+**Applies to.** `bob-cli` (`bob ref create -R`), `chezmoi`
+(`home/dot_config/bob/config.yml`), and the Bob vault.
+
+**Claim.** `bob ref create -R` uses the configured `highlights.report_task_relation`
+(`closed after`) for a [Question Task](../reference/glossary.md#question-task) under the same conditions as for any
+other task. Finishing the question through Bob finishes an eligible linked report
+([Closed-After Links Close the Waiting Task](#closed-after-links-close-the-waiting-task)). All other fallbacks to a
+plain link stay unchanged: an unset or blank setting, an invalid label, a
+recurring-chain label, or a label that would close the reading task immediately. The
+`question` hold for a question that is itself waiting on another task is unchanged
+([Questions File Their Answer Before Done](#questions-file-before-done)).
+
+**Why.** Bryan asked for reports to link the same way whatever kind of task asked for
+them. The earlier decision left questions out over concern that unread reports would
+quietly leave the list as read: 6 of 11 question reports in the original vault audit were
+still open when their question closed (versus 1 of 39 for ordinary work), and a
+2026-12-29 check saw 15 of 26 open at close (11 closed later, 4 still open). Still,
+"still open" does not mean unread, nothing technical required the exception, and the REF
+group walks after REVIEW so reports can close with their asking task before review
+([Ref Tasks Walk After Review](#ref-tasks-walk-after-review)).
+
+**Rejected alternatives.**
+
+- **Keep the plain-link exception for question reports.** Keeps an inconsistency
+  between question tasks and ordinary tasks and leaves question reports open in REF
+  after their question closes.
+
+**Cost.** A report that has not been read yet closes with its question and shows as
+read until it is reopened; Bob's close notice names waiting reports it closed, and a
+reopened report stays open.
+
+**Reopens when.** Bryan keeps reopening reports that closed this way (for example, to
+consider holding back reports marked Next).
+
+**Evidence.** Approved plan `plan:202612/question_reports_close_after.md` (bead
+`bob-cli-1am`, reviewer decision `memory_records = yes`); earlier research
+`research:202612/closed_after_links/closed_after_links__final.md`;
+`docs/highlights-create.md`, `docs/task-relations.md` §8 and §25, and
+`docs/questions.md`.
+
+Partly supersedes [Closed-After Links Close the Waiting Task](#closed-after-links-close-the-waiting-task) (the
+question-report exception in clause 5 and its rejected alternative) and
+[Ref Tasks Walk After Review](#ref-tasks-walk-after-review) (the remark that question reports keep plain
+links).
+
 ## Questions File Their Answer Before Done {#questions-file-before-done}
 
 **Status:** Superseded in part by [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root)
@@ -6231,7 +6286,7 @@ Superseded: the earlier bundle-path and task-identity claim is consolidated in [
 
 ## Ref Tasks Walk After Review {#ref-tasks-walk-after-review}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Question Reports Close With Their Question](#question-reports-close-with-their-question)
 
 Due reading tasks (`#ref` or exact `^ref`) walk in REF, after REVIEW and before PENDING, stale ones included; the group only regroups, answers follow the row's base group, and a Done answer passes over likely closing reports once.
 
@@ -6308,6 +6363,9 @@ Partly supersedes [Review Walks In Its Own Group](#review-walks-in-its-own-group
 and the PENDING fallback for reading tasks with unreadable agents) and
 [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due) (the sentence that reading tasks use
 ordinary groups).
+
+Only the remark that reports for a question task keep plain links is retired; see
+[Question Reports Close With Their Question](#question-reports-close-with-their-question).
 
 ## Reference Ids Follow File Stems {#reference-ids-follow-file-stems}
 

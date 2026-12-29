@@ -1996,6 +1996,14 @@ returns the task to review; multi-day deferral is `[scheduled::]`. Never an
 [Event Task](#event-task), whose span already says when it applies; not the Reading Board's
 Snoozed lane or a project-frontmatter `snooze:` hold. See `docs/snooze.md`.
 
+### Standing Task {#standing-task}
+
+*Aliases: standing bug, standing bead.*
+
+A SASE bead that keeps a statement true by starting agents when it becomes false. It
+isn't a recurring task, which belongs to you and makes its next copy when you finish it.
+A Bob task can be one run of a standing task. Finishing it leaves the standing task open.
+
 ### Stats Dash {#stats-dash}
 
 *Aliases: dash_stats.*

@@ -139,10 +139,11 @@ entry on the **LINKS** line. The server includes the label in the queued task.
 task this way marks the reference read. If the asking task is already Done, or
 finishes while the report is still queued, the reading task arrives open and stays open.
 
-A [question](questions.md) always gets a plain link so you can read the report
-after filing the answer. Leaving the setting unset or blank keeps every link
-plain. If the label is invalid or would immediately cancel, complete, or merge
-the reading task, Bob warns once and files the report with a plain link.
+A [question](questions.md) report gets the label too, so it finishes with the
+question; reopen it if you have not read it yet. Leaving the setting unset or
+blank keeps every link plain. If the label is invalid or would immediately
+cancel, complete, or merge the reading task, Bob warns once and files the report
+with a plain link.
 
 `-R` never holds a reference back. If there is no link, create files the reference as usual,
 exits 0, and says why on stderr, as in `warning: -R sase_bob:link-refs adds no link: <reason>`.

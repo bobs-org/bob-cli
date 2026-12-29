@@ -9,8 +9,9 @@ aliases:
   - ref tier
   - twelve-group walk
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-28
+  superseded_by: decisions:question-reports-close-with-their-question
 ---
 
 **Applies to.** `bob-cli` `bob freshness` (schema 19 and later) and `bob walks`; the
@@ -86,3 +87,6 @@ Partly supersedes [[decisions:review-walks-in-its-own-group]] (the list of eleve
 and the PENDING fallback for reading tasks with unreadable agents) and
 [[decisions:recurring-occurrences-walk-when-due]] (the sentence that reading tasks use
 ordinary groups).
+
+Only the remark that reports for a question task keep plain links is retired; see
+[[decisions:question-reports-close-with-their-question]].
