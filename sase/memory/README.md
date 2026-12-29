@@ -110,7 +110,7 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
   Mac Capture, and the Bob vault — the choice, its rejected alternatives, and what would
   reopen it.
 - Lines: 810
-- Approx. tokens: 14422
+- Approx. tokens: 14423
 
 ### `sase/memory/glossary.md`
 
@@ -179,7 +179,7 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Reference notes: 5
 - Web descriptor notes: 3
 - Total lines: 1387
-- Total approx. tokens: 21930
+- Total approx. tokens: 21931
 
 ## Commands
 

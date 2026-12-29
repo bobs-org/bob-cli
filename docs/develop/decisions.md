@@ -1831,8 +1831,8 @@ Superseded in part by [Capture Percent O Writes Off](#capture-percent-o-writes-o
 **Claim.** `@` says where a capture goes, `#` names a place or a type, and `%` says
 how the draft expands. `@note`, `@note#Heading`, `@note+id`, `@note+id#drawer`, and
 `@@note` route the item. A `#` glued to a destination token names a place inside it: a
-note heading, a [[task-drawer]], or a Pomodoro name. A `#` standing alone at an item
-edge names a [[task-type]]: `#fix` types a new task or retypes the selected existing
+note heading, a [Task Drawer](../reference/glossary.md#task-drawer), or a Pomodoro name. A `#` standing alone at an item
+edge names a [Task Type](../reference/glossary.md#task-type): `#fix` types a new task or retypes the selected existing
 task in the same transaction. `%c`, `%n`, `%t`, and `%l` at an item edge declare clip,
 Pomodoro-note, template, and listen directives. Commit matching is exact and creation
 is on demand; the drawer menu's prefix assistance never decides what exists.
@@ -3115,7 +3115,7 @@ On a task destination, Alt+Enter sends a single task through
 
 **Status:** Accepted
 
-Flagged bank rows carry bidirectional [[<home>#^<id>|⚑]] links to an ordinary unstamped NEW #task, with active flag status resolved at read time and zero rewrites back to bank/YYYY-MM.md.
+Flagged bank rows carry bidirectional `[[<home>#^<id>|⚑]]` links to an ordinary unstamped NEW #task, with active flag status resolved at read time and zero rewrites back to bank/YYYY-MM.md.
 
 **Applies to.** `bob-cli`, `bob-plugins` (`bob-ledger-tools`, `bob-navigation-hotkeys`),
 and the Bob vault (`bank/YYYY-MM.md` and valid task homes).

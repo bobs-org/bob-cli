@@ -346,7 +346,7 @@ place.
       move stays in the plugin and is instant; every other destination goes through
       `bob task merge`. Filing parks the review, and new destinations rank after moves.
 72. **Flagged Bank Rows Link To Flag Tasks** (`flagged-bank-rows-link-to-flag-tasks`)
-    - Flagged bank rows carry bidirectional [[<home>#^<id>|⚑]] links to an ordinary
+    - Flagged bank rows carry bidirectional `[[<home>#^<id>|⚑]]` links to an ordinary
       unstamped NEW #task, with active flag status resolved at read time and zero
       rewrites back to bank/YYYY-MM.md.
 73. **Fresh Confirms At Birth** (`fresh-confirms-at-birth`)

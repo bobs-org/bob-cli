@@ -20,8 +20,8 @@ aka:
 **Claim.** `@` says where a capture goes, `#` names a place or a type, and `%` says
 how the draft expands. `@note`, `@note#Heading`, `@note+id`, `@note+id#drawer`, and
 `@@note` route the item. A `#` glued to a destination token names a place inside it: a
-note heading, a [[task-drawer]], or a Pomodoro name. A `#` standing alone at an item
-edge names a [[task-type]]: `#fix` types a new task or retypes the selected existing
+note heading, a [[glossary:task-drawer]], or a Pomodoro name. A `#` standing alone at an item
+edge names a [[glossary:task-type]]: `#fix` types a new task or retypes the selected existing
 task in the same transaction. `%c`, `%n`, `%t`, and `%l` at an item edge declare clip,
 Pomodoro-note, template, and listen directives. Commit matching is exact and creation
 is on demand; the drawer menu's prefix assistance never decides what exists.

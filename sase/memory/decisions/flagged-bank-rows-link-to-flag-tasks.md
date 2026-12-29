@@ -5,7 +5,7 @@ aliases:
   - flagged bank row groups
   - bank flag links
   - "|⚑"
-summary: "Flagged bank rows carry bidirectional [[<home>#^<id>|⚑]] links to an ordinary unstamped NEW #task, with active flag status resolved at read time and zero rewrites back to bank/YYYY-MM.md."
+summary: "Flagged bank rows carry bidirectional `[[<home>#^<id>|⚑]]` links to an ordinary unstamped NEW #task, with active flag status resolved at read time and zero rewrites back to bank/YYYY-MM.md."
 ---
 
 **Applies to.** `bob-cli`, `bob-plugins` (`bob-ledger-tools`, `bob-navigation-hotkeys`),
