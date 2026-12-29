@@ -8,8 +8,9 @@ aliases:
   - free agent room
   - machine capacity
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-28
+  superseded_by: decisions:capacity-stays-out-of-the-footer
 ---
 
 **Applies to.** Every place that shows a machine's capacity: `bob agents capacity`, the
@@ -56,3 +57,6 @@ Where the numbers come from is [[decisions:bob-reads-capacity-from-the-gateway]]
 follows [[decisions:mac-capture-is-a-thin-client]], and
 [[decisions:machine-owns-agent-request]] still decides where a task runs.
 [[decisions:task-card-agent-stage]] keeps `Enter` as the only launch.
+
+Only the Obsidian footer item is retired; see
+[[decisions:capacity-stays-out-of-the-footer]].

@@ -73,6 +73,7 @@ plugins:
         refs.md: reference/mac-capture/refs.md
         refs-inspector.md: reference/mac-capture/refs-inspector.md
         reference/plugins/bob-copy-chips.md: reference/plugins/bob-chips.md
+        reference/plugins/machine-capacity.md: agents.md#capacity
         pomodoro-themes.md: task-types.md
         articles.md: prose.md
         reference/cli/articles.md: reference/cli/prose.md
