@@ -19,7 +19,7 @@ Ref Card also gates on `props_v1` alone; its `=` extension opens the Reference
 editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
-semantics. The path-canonical `root.md` vault root is untyped and taskless;
+semantics. The path-canonical vault root (see [[root-card]]) is untyped and taskless;
 its one Root Card gates on `props_v1`, and `=` focuses `summary`. The foot is the Properties [[cabinet]]: `created` and every
 top-level key. In Live Preview Vim normal mode, `-` always arms the cabinet
 pick; `-0` toggles Properties, `-1` through `-9` toggle numbered cabinets

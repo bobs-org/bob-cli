@@ -137,9 +137,10 @@ place.
       short gesture lock swallows double presses; every walk landing records a <C-o>
       jump.
 24. **Areas Hang From The Vault Root** (`areas-hang-from-the-vault-root`)
-    - The top-level areas take `parent: "[[root]]"`; the exact path root.md is the
-      area-graph sentinel and hosts the bob-owned root `## Areas` catalog, and area.md
-      is only the Area type note.
+    - _[partly superseded by `decisions:vault-root-file-is-configured`]_ The top-level
+      areas take `parent: "[[root]]"`; the exact path root.md is the area-graph sentinel
+      and hosts the bob-owned root `## Areas` catalog, and area.md is only the Area type
+      note.
 25. **Awaiting A Gmail Reply Is A Tagged Schedule Hold**
     (`gmail-reply-wait-is-a-tagged-hold`) - A watched Gmail send holds its open tasks
     with exact #awaiting_reply plus one scheduled nudge date; a reply or bounce lifts
@@ -626,9 +627,10 @@ place.
        whose agent waits on Bryan walk in REVIEW, after PROJECTS and before PENDING; the
        group only regroups PENDING rows, and answers follow the row's base group.
 140. **Root Albums Hang From Vault Root** (`root-albums-hang-from-vault-root`)
-     - _[partly superseded by `decisions:question-answers-file-under-their-root`]_ A
-       vault-root album parent requires a scalar area field; Area Cards paint slices at
-       render time, and an omitted walk_by groups by area.
+     - _[partly superseded by `decisions:question-answers-file-under-their-root`,
+       `decisions:vault-root-file-is-configured`]_ A vault-root album parent requires a
+       scalar area field; Area Cards paint slices at render time, and an omitted walk_by
+       groups by area.
 141. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
      - _[partly superseded by `next-keeps-ask-an-optional-rotten-reason`,
        `task-decay-is-one-ladder`, `task-log-entries-are-stamped-at-write`]_ Every
@@ -644,9 +646,10 @@ place.
      decision that enters the existing priority ladder; nothing decays silently and
      freshness itself still never changes priority or schedule.
 143. **Route Scopes Cover Task Homes** (`route-scopes-cover-task-homes`)
-     - Route-scope kinds leaf, root, project, and area filter capture's task homes by
-       HomeResolver role (4|5) or note type (6|7), with row detail; every scoped row
-       without a continuation overtypes after a prefix or segment match.
+     - _[partly superseded by `decisions:vault-root-file-is-configured`]_ Route-scope
+       kinds leaf, root, project, and area filter capture's task homes by HomeResolver
+       role (4|5) or note type (6|7), with row detail; every scoped row without a
+       continuation overtypes after a prefix or segment match.
 144. **Route Scopes Expand Unique Word-Boundary Matches**
      (`route-scopes-expand-unique-word-boundary-matches`) - _[partly superseded by
      `decisions:route-scopes-cover-task-homes`]_ With route_scope_expand unique, a
@@ -791,10 +794,15 @@ place.
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-179. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
-     - The untyped, parentless, taskless root.md hub is identified by its exact path,
-       with one Root Card owner, and @root refuses tasks.
-180. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
+179. **Vault Root File Is Configured** (`vault-root-file-is-configured`)
+     - The vault root is the exact top-level `<root_file>.md` named by `vault.root_file`
+       (default `root`; Bryan's is `life`), while role words in JSON, codes, and config
+       stay `root`.
+180. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+     - _[partly superseded by `decisions:vault-root-file-is-configured`]_ The untyped,
+       parentless, taskless root.md hub is identified by its exact path, with one Root
+       Card owner, and @root refuses tasks.
+181. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
      - After a review answer, the next note shows within 0.5 s (median) and 1 s (worst)
        of the answer's notice, with five tabs open; background refreshes wait for the
        landing, and a miss gets a follow-up bead.

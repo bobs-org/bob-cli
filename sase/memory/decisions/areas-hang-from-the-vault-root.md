@@ -8,8 +8,9 @@ summary:
   area-graph sentinel and hosts the bob-owned root `## Areas` catalog, and
   area.md is only the Area type note.'
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-03
+  superseded_by: decisions:vault-root-file-is-configured
 ---
 
 **Applies to.** bob-cli (area graph, `bob areas`, theme hue, breadcrumbs),
@@ -61,3 +62,8 @@ and `1925645c3` (`areas: sync catalogs (1 notes)`).
 Supersedes in part [[decisions:theme-hue-is-config-pin-exempt-area-hash]]
 (its "(parent `[[area]]`)" definition of a top-level area). See
 [[glossary:area-note]] and [[glossary:root-card]].
+
+Superseded in part: the area-graph sentinel path and top-level area `parent`
+target are no longer hard-coded to `root.md` and `"[[root]]"`; `vault.root_file`
+names the exact top-level vault root (default `root`, Bryan's `life`). See
+[[decisions:vault-root-file-is-configured]].

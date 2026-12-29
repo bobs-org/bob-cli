@@ -4,7 +4,7 @@ keyword: Album Note
 
 A root-level Bob vault Markdown note with frontmatter `type: "[[album]]"` that owns
 one record-note schema and its record folder. The note stem is the folder name and the
-capture route. Its `parent` names an area, a project, or the vault root (`root.md` — a
+capture route. Its `parent` names an area, a project, or the vault root (see [[root-card]] — a
 [[root-album]]), and its `summary` describes the collection. The nested `record:`
 mapping defines the record noun, label, date policy, and ordered fields. A choice may
 include a short plain-text description beside its label and parent; every field carries

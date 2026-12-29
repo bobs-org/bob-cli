@@ -9,8 +9,9 @@ summary:
   "The untyped, parentless, taskless root.md hub is identified by its exact
   path, with one Root Card owner, and @root refuses tasks."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-02
+  superseded_by: decisions:vault-root-file-is-configured
 ---
 
 **Applies to.** bob-cli, bob-plugins, and the Bob vault. Bob Mac Capture
@@ -59,3 +60,9 @@ the path-canonical Root Card.
 
 See [[glossary:root-card]], [[glossary:property-card]], and
 [[decisions:bank-hub-is-path-canonical-never-area]].
+
+Superseded in part: the vault root's exact path and refused capture route are
+no longer hard-coded to `root.md` and `@root`; `vault.root_file` names the
+top-level file (default `root`, Bryan's `life`) and its refused `@<root_file>`
+route, while identity stays path-canonical, untyped, parentless, and taskless.
+See [[decisions:vault-root-file-is-configured]].

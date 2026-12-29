@@ -15,7 +15,7 @@ order, with the **Properties** cabinet always last and numbered `0`. Content
 cabinets come first. An [[area-card]] or [[project-card]] can show Snapshots,
 Areas, Projects, Notebooks, Albums, and Prose. A [[track-card]] can show Snapshots,
 Tracks, and Outline. A [[prose-card]] can show Snapshots, Prose, Beats, and Outline.
-The [[root-card]] has Branches and can show Areas when `root.md` stores the
+The [[root-card]] has Branches and can show Areas when the vault root stores the
 `[!areas]` catalog. Configuration cabinets (Schema on an [[album-card]], Setup
 on the [[bank-card]]) follow content. The Prose cabinet lists
 direct child [[prose-note]]s derived from their `parent:` keys, with each child's
@@ -32,8 +32,8 @@ on every eligible card with history (Prose, Album, Track, Record, Project includ
 terminal, Area, and Notebook). The album owns one history. Track and Record cards
 show only the versions that printed that page. The cabinet hides no callout.
 See [[decisions:snapshots-top-the-cabinet-stack]].
-The Root Card's Branches cabinet lists every direct child of `root.md` that
-LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
+The [[root-card]]'s Branches cabinet lists every direct child of the vault root that
+AREAS and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
 for no callout and hides nothing. The Links cabinet on a [[record-card]] lists
 same-album outgoing and incoming record links derived from the shared Record

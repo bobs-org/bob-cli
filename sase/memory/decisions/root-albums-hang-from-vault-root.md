@@ -4,7 +4,9 @@ summary: >-
   slices at render time, and an omitted walk_by groups by area.
 metadata:
   status: superseded-in-part
-  superseded_by: decisions:question-answers-file-under-their-root
+  superseded_by:
+    - decisions:question-answers-file-under-their-root
+    - decisions:vault-root-file-is-configured
 ---
 
 # Root Albums Hang From The Vault Root
@@ -62,3 +64,10 @@ bob-cli `9893b7d5` (root identity and `values: area`) and `0a0445e6`
 Superseded in part: `area` is no longer the only choice. A root album has exactly one of a
 required `area` or a required `root` field, and walks by that field; see
 [[decisions:question-answers-file-under-their-root]].
+
+Superseded in part: the vault-root album parent path (`root.md` /
+`parent: "[[root]]"`) and the Area Card slice badge (`🌳 ROOT`) are no longer
+hard-coded to `root`; `vault.root_file` names the exact top-level vault root
+(default `root`, Bryan's `life`), and Area Cards render `🌳 <STEM>` (`🌳 LIFE`
+for `life`) while keeping `data-album-slice="root"`. See
+[[decisions:vault-root-file-is-configured]].

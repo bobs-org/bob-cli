@@ -90,7 +90,7 @@ write the vault; syncing explicitly invokes Bob's writer. See
 
 A root-level Bob vault Markdown note with frontmatter `type: "[[album]]"` that owns
 one record-note schema and its record folder. The note stem is the folder name and the
-capture route. Its `parent` names an area, a project, or the vault root (`root.md` — a
+capture route. Its `parent` names an area, a project, or the vault root (see [Root Card](#root-card) — a
 [Root Album](#root-album)), and its `summary` describes the collection. The nested `record:`
 mapping defines the record noun, label, date policy, and ordered fields. A choice may
 include a short plain-text description beside its label and parent; every field carries
@@ -231,8 +231,8 @@ type. See `docs/reference/plugins/area-and-project-cards.md`.
 A Bob vault Markdown file with frontmatter `type: "[[area]]"` for an ongoing sphere of
 responsibility with no end state, such as `cash`, `job`, or `dev`. Unlike a
 [Project Note](#project-note), it has no `^prj` task and no done/canceled lifecycle, so Bob always
-treats it as open. Its `parent` names the area it sits under (`"[[root]]"`, the vault
-root, for a top-level area); sub-areas and projects point `parent` at the area (or, for a
+treats it as open. Its `parent` names the area it sits under (the vault root,
+see [Root Card](#root-card), for a top-level area); sub-areas and projects point `parent` at the area (or, for a
 sub-project, the project) they belong to. Every `#task` belongs in exactly one area or
 project note by residence, the file holding its checkbox line; a [Task Link](#task-link) or embed
 elsewhere never moves it. Area notes hold the ongoing tasks, usually under `## Tasks`,
@@ -242,7 +242,7 @@ Root-level area notes are `@route` capture targets, and every area note gets the
 per-note Ready cap and `## Tasks` status grouping. `offclock: true|false` sets the clock default for tasks on the root walk beneath it; `offclock_types` sets the clock off only for tasks whose effective type is listed. When both keys are present, `offclock_types` decides (see [Off-Clock Note Defaults Filter By Task Type](../develop/decisions.md#off-clock-note-defaults-filter-by-task-type) and [Off-Clock Follows Tag Then Note Default](../develop/decisions.md#off-clock-follows-tag-then-note-default)).
 Each area or project also lists its descendant albums in a machine-owned `## Albums`
 catalog maintained by `bob albums sync`, beside the `## Notebooks` catalog.
-The vault root (`root.md`, never itself an area) lists the whole forest, and every area
+The vault root (see [Root Card](#root-card), never itself an area) lists the whole forest, and every area
 with sub-areas lists its descendant areas, in a machine-owned, nested `## Areas` catalog
 maintained by `bob areas sync`. An area may
 also carry an optional one-line `summary:`, shown after its link in the catalog.
@@ -384,7 +384,7 @@ order, with the **Properties** cabinet always last and numbered `0`. Content
 cabinets come first. An [Area Card](#area-card) or [Project Card](#project-card) can show Snapshots,
 Areas, Projects, Notebooks, Albums, and Prose. A [Track Card](#track-card) can show Snapshots,
 Tracks, and Outline. A [Prose Card](#prose-card) can show Snapshots, Prose, Beats, and Outline.
-The [Root Card](#root-card) has Branches and can show Areas when `root.md` stores the
+The [Root Card](#root-card) has Branches and can show Areas when the vault root stores the
 `[!areas]` catalog. Configuration cabinets (Schema on an [Album Card](#album-card), Setup
 on the [Bank Card](#bank-card)) follow content. The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
@@ -401,8 +401,8 @@ on every eligible card with history (Prose, Album, Track, Record, Project includ
 terminal, Area, and Notebook). The album owns one history. Track and Record cards
 show only the versions that printed that page. The cabinet hides no callout.
 See [Snapshots Top the Cabinet Stack](../develop/decisions.md#snapshots-top-the-cabinet-stack).
-The Root Card's Branches cabinet lists every direct child of `root.md` that
-LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
+The [Root Card](#root-card)'s Branches cabinet lists every direct child of the vault root that
+AREAS and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
 for no callout and hides nothing. The Links cabinet on a [Record Card](#record-card) lists
 same-album outgoing and incoming record links derived from the shared Record
@@ -1264,7 +1264,7 @@ A Bob vault note for one period above the day, in whole ISO weeks:
 - `all_time.md`: the singleton.
 
 Each `parent` is the next period up (a daily note's is its week, a year's is
-`all_time`, and `all_time`'s is `root`), so the tree is also an exact partition of
+`all_time`, and `all_time`'s is the vault root — see [Root Card](#root-card)), so the tree is also an exact partition of
 days. bob creates them, create-only and one week ahead (`bob periods ensure`).
 
 Each opens with a [Stats Strip](#stats-strip) and a live parts table that summarizes every child
@@ -1407,7 +1407,7 @@ Ref Card also gates on `props_v1` alone; its `=` extension opens the Reference
 editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
-semantics. The path-canonical `root.md` vault root is untyped and taskless;
+semantics. The path-canonical vault root (see [Root Card](#root-card)) is untyped and taskless;
 its one Root Card gates on `props_v1`, and `=` focuses `summary`. The foot is the Properties [Cabinet](#cabinet): `created` and every
 top-level key. In Live Preview Vim normal mode, `-` always arms the cabinet
 pick; `-0` toggles Properties, `-1` through `-9` toggle numbered cabinets
@@ -1771,45 +1771,49 @@ without that tag remain recognized. Follow-up tasks track separate work. See
 
 *Aliases: root album.*
 
-An [Album Note](#album-note) whose `parent` is the exact vault root (`root.md`, `parent: "[[root]]"`),
+An [Album Note](#album-note) whose `parent` is the exact vault root (see [Root Card](#root-card)),
 used for collections whose records span multiple life areas (such as `podcasts` and
-`question`). An album may parent `[[root]]` if and only if its schema declares exactly
+`question`). An album may parent the vault root if and only if its schema declares exactly
 one of two required, scalar fields: `area` (`values: area`), so every [Record Note](#record-note)
 links to one existing non-inbox [Area Note](#area-note), or `root` (`values: root`), so every record
 links to an area or a project that is its own [Root Parent](#root-parent).
 
-The Root Card lists a root album in its derived Branches [Cabinet](#cabinet), never in a stored
-`root.md` catalog. Each [Area Card](#area-card) whose area has at least one matching record (a
-`root` record counts under the nearest area at or above its root) paints a slice row in its Albums cabinet at render time — marked with a `ROOT` badge
+The [Root Card](#root-card) lists a root album in its derived Branches [Cabinet](#cabinet), never in a stored
+vault-root catalog. Each [Area Card](#area-card) whose area has at least one matching record (a
+`root` record counts under the nearest area at or above its root) paints a slice row in its Albums cabinet at render time — marked with a `🌳 <STEM>` badge (the configured vault-root stem in uppercase, while keeping `data-album-slice="root"`)
 and showing the area's count alongside the album total — without writing rows into
 area notes. When `walk_by` is omitted, `[n` / `]n` group records by that field: by `area`
 in area-tree order, or by `root` in root order (`walk_by: false` opts out to title
 order). A root album is neither a task home nor a [Root Parent](#root-parent). See
+[Vault Root File Is Configured](../develop/decisions.md#vault-root-file-is-configured),
 [Root Albums Hang From The Vault Root](../develop/decisions.md#root-albums-hang-from-vault-root),
 [Question Answers File Under Their Task's Root](../develop/decisions.md#question-answers-file-under-their-root), and `docs/records.md`.
 
 ### Root Card {#root-card}
 
-*Aliases: vault root card.*
+*Aliases: vault root card, vault root.*
 
-The [Property Card](#property-card) for the vault root, `root.md` (formerly `org.md`),
-where every `parent:` chain ends. Like the
+The [Property Card](#property-card) for the vault root, `life.md`, named by `vault.root_file`
+in Bob's config (default `root`; formerly `root.md` and `org.md`), where every
+`parent:` chain ends. Like the
 [Bank Card](#bank-card)'s hub, it is identified by its exact path, never by a `type:`.
 It is untyped, parentless, and taskless, and a stray `type:` never hands it
 to another card. A medallion tile bearing a tree, ringed by one arc per
-top-level area in that area's hue, and a `ROOT` kicker name the species. The
+top-level area in that area's hue, and an uppercase stem kicker (`LIFE` for
+`life`, `ROOT` for the default) name the species. The
 title comes from the eligible H1, first alias, or stem; there are no crumbs
 and no walk rail. The authored `summary:` is the dek, with a `＋ Add summary`
 ghost when it is missing. A quiet lint chip names a stray `type:` or
-`parent:` and opens that key. The top-level areas are `root.md`'s direct
-children (`parent: "[[root]]"`); LIFE shows each as a hue-dot chip from
+`parent:` and opens that key. The top-level areas are the vault root's direct
+children (`parent: "[[life]]"` with `vault.root_file: life`); AREAS shows each
+as a hue-dot chip from
 the cached areas report, and is absent (never empty, never zero) when the
 report is cold. TIME walks down from All time through this ISO year,
 quarter, and week to today, opening only notes that exist; missing period
 notes stay dashed and `aria-disabled`. The kit foot is the Properties
-[Cabinet](#cabinet). Above it sit Branches (derived direct children LIFE and TIME
+[Cabinet](#cabinet). Above it sit Branches (derived direct children AREAS and TIME
 do not show) and, on top, the Areas cabinet, which absorbs the whole-forest
-`[!areas]` catalog `bob areas sync` stores in `root.md`. No
+`[!areas]` catalog `bob areas sync` stores in the vault root. No
 Today, Ready, or lane counts appear; `dash` owns operations. `-` arms the
 cabinet pick, `--` toggles Properties when it is the only rung, `=` focuses
 `summary`, and `+` opens the Property Editor. Painting reads local
@@ -1818,6 +1822,7 @@ bob. Missing data stays absent, never zero, and uncertain evidence restores
 native Properties. Not a [Root Note](#root-note), a [Root Parent](#root-parent), a `root: true`
 project or its ROOT pill, a `[root:: NOTE]` field, the `area.md` type note,
 or `dash.md`. See `docs/reference/plugins/root-card.md`,
+[Vault Root File Is Configured](../develop/decisions.md#vault-root-file-is-configured),
 [Vault Root Is Path Canonical](../develop/decisions.md#vault-root-is-path-canonical), and
 [Areas Hang From The Vault Root](../develop/decisions.md#areas-hang-from-the-vault-root).
 
@@ -1829,7 +1834,7 @@ project with nothing above it. These are the homes Bob reports by. Every root no
 its own [Root Parent](#root-parent). Being a root note is a role derived from the note tree at read
 time and never stored; only `root: true` is authored. Area and project notes split
 exactly into root notes and [Leaf Project](#leaf-project)s, and a `root` [Route Scope](#route-scope) (`@5`)
-lists the open ones. Not `root.md`, the vault root (see [Root Card](#root-card)); not a file in
+lists the open ones. Not the vault root (see [Root Card](#root-card)); not a file in
 the vault-root directory (a "vault-root file"); not the note a task's `[root:: NOTE]`
 override names; and not only the projects that wear the ROOT pill.
 

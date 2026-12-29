@@ -692,7 +692,7 @@ close parks the walk instead of advancing; see
 
 ## Areas Hang From The Vault Root {#areas-hang-from-the-vault-root}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Vault Root File Is Configured](#vault-root-file-is-configured)
 
 The top-level areas take `parent: "[[root]]"`; the exact path root.md is the area-graph sentinel and hosts the bob-owned root `## Areas` catalog, and area.md is only the Area type note.
 
@@ -745,6 +745,11 @@ and `1925645c3` (`areas: sync catalogs (1 notes)`).
 Supersedes in part [Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash](#theme-hue-is-config-pin-exempt-area-hash)
 (its "(parent `[[area]]`)" definition of a top-level area). See
 [Area Note](../reference/glossary.md#area-note) and [Root Card](../reference/glossary.md#root-card).
+
+Superseded in part: the area-graph sentinel path and top-level area `parent`
+target are no longer hard-coded to `root.md` and `"[[root]]"`; `vault.root_file`
+names the exact top-level vault root (default `root`, Bryan's `life`). See
+[Vault Root File Is Configured](#vault-root-file-is-configured).
 
 ## Bank Hub Is Path Canonical Never Area {#bank-hub-is-path-canonical-never-area}
 
@@ -7102,7 +7107,7 @@ with an unreadable agent walks in REF (unless a newer reply puts it in GMAIL).
 
 ## Root Albums Hang From The Vault Root {#root-albums-hang-from-vault-root}
 
-**Status:** Superseded in part by [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root)
+**Status:** Superseded in part by [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root), [Vault Root File Is Configured](#vault-root-file-is-configured)
 
 A vault-root album parent requires a scalar area field; Area Cards paint slices at render time, and an omitted walk_by groups by area.
 
@@ -7159,6 +7164,13 @@ bob-cli `9893b7d5` (root identity and `values: area`) and `0a0445e6`
 Superseded in part: `area` is no longer the only choice. A root album has exactly one of a
 required `area` or a required `root` field, and walks by that field; see
 [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root).
+
+Superseded in part: the vault-root album parent path (`root.md` /
+`parent: "[[root]]"`) and the Area Card slice badge (`🌳 ROOT`) are no longer
+hard-coded to `root`; `vault.root_file` names the exact top-level vault root
+(default `root`, Bryan's `life`), and Area Cards render `🌳 <STEM>` (`🌳 LIFE`
+for `life`) while keeping `data-album-slice="root"`. See
+[Vault Root File Is Configured](#vault-root-file-is-configured).
 
 ## Rotten Keeps Are Logged {#rotten-keeps-are-logged}
 
@@ -7310,7 +7322,7 @@ P-level Not now reusing the roll recommendation — see
 
 ## Route Scopes Cover Task Homes {#route-scopes-cover-task-homes}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Vault Root File Is Configured](#vault-root-file-is-configured)
 
 Route-scope kinds leaf, root, project, and area filter capture's task homes by HomeResolver role (4|5) or note type (6|7), with row detail; every scoped row without a continuation overtypes after a prefix or segment match.
 
@@ -7383,6 +7395,11 @@ scope expansion"; epic `bob-cli-wm` commits `2459b827` (kinds, roles, domains,
 row detail) and the `bob-cli-wm.2` home-expand commit (overtype, home
 expansion, a live worked-query re-measure that matched the report in every
 cell).
+
+Superseded in part: the excluded vault-root path is no longer hard-coded to
+`root.md`; route scopes exclude the exact top-level file named by
+`vault.root_file` (default `root`, Bryan's `life`). See
+[Vault Root File Is Configured](#vault-root-file-is-configured).
 
 ## Route Scopes Expand Unique Word-Boundary Matches {#route-scopes-expand-unique-word-boundary-matches}
 
@@ -9753,9 +9770,99 @@ Evidence: `plan:202611/untracked_calendar_events.md`; `docs/gcal.md`
 of `[t::]` no longer means off the clock; off-clock time is recorded and
 counted on its own clock.
 
-## Vault Root Is Path Canonical {#vault-root-is-path-canonical}
+## Vault Root File Is Configured {#vault-root-file-is-configured}
 
 **Status:** Accepted
+
+The vault root is the exact top-level `<root_file>.md` named by `vault.root_file` (default `root`; Bryan's is `life`), while role words in JSON, codes, and config stay `root`.
+
+**Applies to.** bob-cli (vault root identity, areas, albums, periods, capture,
+props, bank, completion, snapshots, theme hues, host-currency probes),
+bob-plugins (`bob-ledger-tools`, `bob-navigation-hotkeys`), Bob Mac Capture
+(renders Bob's routes, previews, and capture refusals unchanged under
+[Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client)), chezmoi
+(`home/dot_config/bob/config.yml`), and the Bob vault.
+
+**Claim.** The vault root is the exact top-level note `<root_file>.md` named by
+`vault.root_file` in Bob's config (`BOB_CONFIG_FILE`, then
+`XDG_CONFIG_HOME/bob/config.yml`, then `~/.config/bob/config.yml`), defaulting
+to `root` when unset; Bryan's is `life` (`life.md`). Valid values match
+`^[a-z0-9_][a-z0-9_-]*$` with at least one letter and exclude reserved names
+(`area`, `project`, `type`, `bank`, `dash`, `all_time`, `inbox`, `mac_inbox`,
+`gmail_inbox`, `gkeep_inbox`, `meet_inbox`). Identity stays an exact top-level
+path after `\` and `./` normalization — never matching a nested namesake — and
+the note stays untyped, parentless, and taskless, refusing `@<root_file>`
+captures (`root_holds_no_tasks`) while treating an old name like `@root` as an
+ordinary route after a switch. Role words in JSON, error/diagnostic codes, and
+config stay `root` (`note_kind: root`, `root_holds_no_tasks`,
+`area_root_missing`, `parent_kind: root`, `root_album: true`,
+`walk_by_origin: root_default`, `links.parent.id: root`, `cabinets.root`,
+`data-album-slice="root"`, `root: true` and its `ROOT` pill, **Open vault
+root**, and the glossary terms [Root Card](../reference/glossary.md#root-card) and
+[Root Album](../reference/glossary.md#root-album)). UI surfaces that echo the file stem follow the
+configured name (the Root Card's uppercase stem kicker `LIFE`, `🌳 LIFE`
+root-album slice badges, `[[life|↑ life]]`, and navigation notices); the Root
+Card's top-level areas row becomes **AREAS** under every name; "vault root"
+stays the role phrase in docs, help, and errors. Three caches (`pomodoro_themes`
+area hue defaults, `reconcile-facts`, and `snapshot-facts`) key on the
+configured stem.
+
+**Why.** "Root" has a precise, consistent meaning elsewhere in Bob — a
+[Root Note](../reference/glossary.md#root-note) (an area, or a project that reports for itself),
+[Root Parent](../reference/glossary.md#root-parent), `root: true`, `[root:: NOTE]`, the `@5` `root`
+[Route Scope](../reference/glossary.md#route-scope), and the `ROOT` pill — and `root.md` was none of
+those, pointing at the wrong concept every day. `life` names what the note
+holds (ten of its 13 direct children are life areas and root albums,
+`dev › life` reads naturally, and docs already call areas "life areas") and
+eliminates the vault collision with `_generated/tag_pages/topic/root.md`.
+Reading the name from config instead of compiling `life.md` in avoids another
+multi-repo code migration after `org.md` → `root.md` four weeks earlier.
+Rejected alternatives:
+
+- **Hard-code `life.md` in code.** Forces another multi-repo code migration on
+  any future rename and breaks vaults that keep the `root.md` default.
+- **Keep `root.md` and improve docs.** Leaves the misleading filename Bryan
+  sees every day and the collision with `_generated/tag_pages/topic/root.md`.
+- **Use `home.md`, `bob.md`, or `dash.md`.** Already have other jobs.
+- **Use `top.md` or `index.md`.** Describe position only and say nothing about
+  content.
+- **Name the key `vault_root` or `root_note`.** `vault_root` reads as the vault
+  directory ("Bob vault root" in help), and `root_note` repeats the confusion
+  with [Root Note](../reference/glossary.md#root-note).
+- **Keep the Root Card's `LIFE` row name.** Produces a `LIFE` card with a
+  `LIFE` row; renaming the row to `AREAS` avoids ambiguity under every name.
+- **Rename role words in JSON, codes, or config to `life`.** Breaks contracts
+  and couples the domain model to one vault's filename choice.
+
+**Cost.** Every host must carry the same `vault.root_file` value (host mismatch
+breaks area checks and root-album default walks until all hosts agree), and the
+name is read once per `bob` process and once per Obsidian load (changing config
+requires reloading Obsidian). Future moves still need coordinated link/template
+updates and a synchronized host switch. Mobile Obsidian cannot read
+`config.yml` and falls back to `root`.
+
+**Reopens when.** One host serves two vaults that need different names.
+
+**Evidence.** `plan:202612/vault_root_named_life.md` (epic `bob-cli-19o.1`,
+sponsoring task `bob-cli-19o`); bob-cli `adea15469`
+(`feat(vault): let config name the vault root note`, phase `bob-cli-19o.1.1`);
+bob-plugins `f1a5ad71`
+(`feat(vault-root): read vault.root_file from config and relabel Root Card`,
+`bob-ledger-tools` 1.231.0 and `bob-navigation-hotkeys` 2.148.0, marker
+`bob-vault-root-file-v1`, phase `bob-cli-19o.1.2`); chezmoi `370c177a`
+(`feat(bob): configure vault.root_file as life`); Bob vault `d4a7826b9b`
+(renaming `root.md` → `life.md` and retargeting links and templates, verified
+across `apollo`, `athena`, and `mac` in phase `bob-cli-19o.1.3`).
+
+Supersedes in part [Vault Root Is Path Canonical](#vault-root-is-path-canonical),
+[Areas Hang From The Vault Root](#areas-hang-from-the-vault-root),
+[Root Albums Hang From The Vault Root](#root-albums-hang-from-vault-root), and
+[Route Scopes Cover Task Homes](#route-scopes-cover-task-homes). See [Root Card](../reference/glossary.md#root-card),
+[Root Note](../reference/glossary.md#root-note), and [Root Album](../reference/glossary.md#root-album).
+
+## Vault Root Is Path Canonical {#vault-root-is-path-canonical}
+
+**Status:** Superseded in part by [Vault Root File Is Configured](#vault-root-file-is-configured)
 
 The untyped, parentless, taskless root.md hub is identified by its exact path, with one Root Card owner, and @root refuses tasks.
 
@@ -9805,6 +9912,12 @@ the path-canonical Root Card.
 
 See [Root Card](../reference/glossary.md#root-card), [Property Card](../reference/glossary.md#property-card), and
 [Bank Hub Is Path Canonical Never Area](#bank-hub-is-path-canonical-never-area).
+
+Superseded in part: the vault root's exact path and refused capture route are
+no longer hard-coded to `root.md` and `@root`; `vault.root_file` names the
+top-level file (default `root`, Bryan's `life`) and its refused `@<root_file>`
+route, while identity stays path-canonical, untyped, parentless, and taskless.
+See [Vault Root File Is Configured](#vault-root-file-is-configured).
 
 ## The Mac `w` Mark Counts Lane Excess {#w-count-reads-lane-excess}
 

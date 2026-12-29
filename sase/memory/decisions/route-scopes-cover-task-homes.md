@@ -9,8 +9,9 @@ summary:
   HomeResolver role (4|5) or note type (6|7), with row detail; every scoped row
   without a continuation overtypes after a prefix or segment match.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-10
+  superseded_by: decisions:vault-root-file-is-configured
 ---
 
 *Accepted · project*
@@ -82,3 +83,8 @@ scope expansion"; epic `bob-cli-wm` commits `2459b827` (kinds, roles, domains,
 row detail) and the `bob-cli-wm.2` home-expand commit (overtype, home
 expansion, a live worked-query re-measure that matched the report in every
 cell).
+
+Superseded in part: the excluded vault-root path is no longer hard-coded to
+`root.md`; route scopes exclude the exact top-level file named by
+`vault.root_file` (default `root`, Bryan's `life`). See
+[[decisions:vault-root-file-is-configured]].
