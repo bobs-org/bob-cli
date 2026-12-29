@@ -19,8 +19,10 @@ use crate::native::{
 
 /// v2: `area_hue` distinguishes a grey area (`Some(None)`) from a
 /// non-area note (`None`); v1 caches hashed `grey` as an invalid value.
-/// v3: a top-level area's parent is the vault root (`root`/`root.md`), with
-/// the legacy `area` spelling still accepted for one train.
+/// v3: a top-level area's parent is the configured vault root, with
+/// the legacy `area` spelling still accepted for one train. The saved
+/// `vault_root` stem is checked alongside `VERSION` before reusing
+/// `area_hue`.
 pub(crate) const VERSION: u32 = 3;
 type Fingerprint = (u64, u64);
 
@@ -56,6 +58,8 @@ fn present_area_hue<'de, D: serde::Deserializer<'de>>(
 #[derive(Serialize, Deserialize)]
 struct Cache {
     version: u32,
+    #[serde(default)]
+    vault_root: String,
     root: Directory,
 }
 
@@ -92,6 +96,7 @@ pub(super) fn load(
     // The vault itself may be a symlink; fingerprint its target directory.
     let root = root.canonicalize()?;
     let path = cache_path(&root, cache_dir);
+    let current_vault_root = crate::native::vault_root::stem();
     let previous = if fresh {
         None
     } else {
@@ -100,12 +105,14 @@ pub(super) fn load(
             .and_then(|bytes| serde_json::from_slice::<Cache>(&bytes).ok())
             .filter(|cache| {
                 cache.version == VERSION
+                    && cache.vault_root == current_vault_root
                     && valid_names(&cache.root, Path::new(""))
             })
     };
     let mut dirty = previous.is_none();
-    let mut cache = previous.unwrap_or(Cache {
+    let mut cache = previous.unwrap_or_else(|| Cache {
         version: VERSION,
+        vault_root: current_vault_root.to_owned(),
         root: Directory::default(),
     });
     let mut files = Vec::new();
@@ -346,10 +353,56 @@ mod tests {
         let text = fs::read_to_string(cache_path(&root, cache.path())).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["version"], VERSION);
+        assert_eq!(value["vault_root"], "root");
         let files = &value["root"]["files"];
         assert!(files["quiet.md"]["area_hue"].is_null());
         assert!(files["quiet.md"].get("area_hue").is_some());
         assert_eq!(files["dev.md"]["area_hue"], "blue");
         assert!(files["sase.md"].get("area_hue").is_none());
+    }
+
+    #[test]
+    fn flipping_only_vault_root_recomputes_cached_area_hues() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
+        fs::write(
+            vault.path().join("dev.md"),
+            "---\ntype: [[area]]\nparent: \"[[life]]\"\ncolor: blue\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            vault.path().join("cash.md"),
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\ncolor: magenta\n---\n",
+        )
+        .unwrap();
+
+        let under_root = load(vault.path(), false, cache.path()).expect("root");
+        assert_eq!(
+            under_root.areas,
+            BTreeMap::from([("cash".to_string(), Some(Hue::Magenta))])
+        );
+
+        {
+            let _life =
+                crate::native::vault_root::TestVaultRootGuard::set("life");
+            let under_life =
+                load(vault.path(), false, cache.path()).expect("life");
+            assert_eq!(
+                under_life.areas,
+                BTreeMap::from([("dev".to_string(), Some(Hue::Blue))])
+            );
+            let root = vault.path().canonicalize().unwrap();
+            let text =
+                fs::read_to_string(cache_path(&root, cache.path())).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["vault_root"], "life");
+        }
+
+        let back_to_root =
+            load(vault.path(), false, cache.path()).expect("root again");
+        assert_eq!(
+            back_to_root.areas,
+            BTreeMap::from([("cash".to_string(), Some(Hue::Magenta))])
+        );
     }
 }

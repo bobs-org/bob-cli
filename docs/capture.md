@@ -126,7 +126,7 @@ anything is written, and any failure rolls the whole batch back.
 | `Note text @dir/stem` | Update an existing Record Note's supplied fields and append note text |
 | `Title @eat` | An album route refuses with `album_holds_no_tasks` and teaches `@eat/` |
 | `Buy stamps @bank` | The bank hub holds no tasks: `@bank` refuses with `bank_holds_no_tasks` and teaches `@cash` |
-| `Buy stamps @root` | The vault root holds no tasks: `@root` refuses with `root_holds_no_tasks` and teaches `@mac_inbox` |
+| `Buy stamps @root` | The vault root (`root.md` by default; configured by `vault.root_file`) holds no tasks: capturing to it refuses with `root_holds_no_tasks` and teaches `@mac_inbox` |
 | `test idea @sase_blog_contents` | A prose note holds no tasks: `@sase_blog_contents` refuses with `prose_holds_no_tasks` and teaches `@sase_blog_contents#section <text>` |
 | `@route+id @route+id <note>` | Apply the same note, child bullets, and item operations to each named existing task (see [Several tasks on one line](#several-tasks-on-one-line)) |
 | `@route` alone on its line, with no bullets or other markers | Pull the note's unlinked, unblocked Pending, Next, and Ready tasks into today's Pomodoros through the explicit Pull-In choice; see [Pulling ready tasks from a note](#pulling-ready-tasks-from-a-note) |
@@ -1499,7 +1499,7 @@ type:
 So every leaf is a project, every area is a root note, and each task home
 appears in exactly one role menu and one type menu. Membership follows the
 row's note: the default inbox row is an area home when `mac_inbox.md` is an
-area note, and the vault root `root.md` is never a row. Roles come from the
+area note, and the [vault root](reference/vault-format.md#vault-root) is never a row. Roles come from the
 resolver that Stats and keep-moving use, so a note's role matches where Stats
 reports its tasks; a task's `[root::]` field never changes a note's role.
 
@@ -9139,14 +9139,17 @@ Pomodoro-link/snooze drop at `@bank` — refuses with `bank_holds_no_tasks`
 and writes nothing. `capture-parse` reports the same code with an `@cash`
 rewrite. Money tasks go to `@cash`.
 
-`root.md` is the untyped vault root and holds no tasks. A task routed
-at `@root` — `--route root`, a draft-wide `@@root`, an inline `@root`, or a
-Pomodoro-link/snooze drop at `@root` — refuses with `root_holds_no_tasks`
-("root.md is the vault root and holds no tasks — capture to an area, a project, or @mac_inbox")
+The [vault root](reference/vault-format.md#vault-root) (`root.md` by default,
+configured by [`vault.root_file`](reference/configuration.md#vault)) is untyped
+and holds no tasks. A task routed at the vault root — `--route <root_file>`, a
+draft-wide `@@<root_file>`, an inline `@<root_file>`, or a Pomodoro-link/snooze
+drop there — refuses with `root_holds_no_tasks`
+("`<root_file>.md` is the vault root and holds no tasks — capture to an area, a project, or @mac_inbox")
 and writes nothing. `capture-parse` reports the same code with an `@mac_inbox`
-rewrite. Identity is the route, whatever `root.md`'s frontmatter says and
-whether or not the file exists, so `@root` can never fall through to the tag
-page.
+rewrite. Identity is the configured route, whatever the file's frontmatter says
+and whether or not the file exists, so it can never fall through to a nested
+namesake. When `vault.root_file` is not `root`, `@root` is an ordinary capture
+route and can create top-level `root.md`.
 
 A prose note (`type: "[[prose]]"` or legacy `type: "[[article]]"`) holds no
 tasks. A task routed at that note — `--route`, a draft-wide `@@route`, an
@@ -9309,7 +9312,7 @@ rules as `bob records update`.
 #### Area fields {#area-fields}
 
 A root album's required `area` field (`values: area`) completes against live
-non-inbox Area notes. Candidates list top-level life areas in `root.md`
+non-inbox Area notes. Candidates list top-level life areas in vault-root
 forest order first, then nested sub-areas in AreaGraph outline pre-order.
 Each row inserts a canonical `[[stem]]` wikilink and may carry `detail`
 (breadcrumb such as `Love › Fun`), `description` (the area's summary),

@@ -545,12 +545,12 @@ pub(crate) fn plan_create(
     let index = snapshot.index();
     let parent_is_vault_root = vault_root::is_vault_root_link_target(&wanted);
     let parent_path = if parent_is_vault_root {
-        let root_path = PathBuf::from(vault_root::VAULT_ROOT_PATH);
+        let root_path = PathBuf::from(vault_root::path());
         if !snapshot.files.contains_key(&root_path) {
             return Err(CreateRefusal::new(
                 "album_parent_missing",
                 format!("parent `{wanted}` is not a note in the vault"),
-                Some("create root.md first".to_string()),
+                Some(format!("create {} first", vault_root::path())),
             ));
         }
         root_path
@@ -571,10 +571,10 @@ pub(crate) fn plan_create(
                 return Err(CreateRefusal::new(
                     "album_parent_missing",
                     format!("parent `{wanted}` is not a note in the vault"),
-                    Some(
-                        "name an area, a project, or the vault root"
-                            .to_string(),
-                    ),
+                    Some(format!(
+                        "name an area, a project, or the vault root ({})",
+                        vault_root::path()
+                    )),
                 ));
             }
         }
@@ -600,10 +600,10 @@ pub(crate) fn plan_create(
                         "{} is not an area, a project, or the vault root",
                         parent_path.display()
                     ),
-                    Some(
-                        "albums hang directly under an area, a project, or root.md"
-                            .to_string(),
-                    ),
+                    Some(format!(
+                        "albums hang directly under an area, a project, or {}",
+                        vault_root::path()
+                    )),
                 ));
             }
         }
@@ -612,7 +612,7 @@ pub(crate) fn plan_create(
     let title = inputs.title.clone().unwrap_or_else(|| default_title(&stem));
     let created = format_created_timestamp(request.now, request.timezone);
     let parent_link = if parent_is_vault_root {
-        vault_root::VAULT_ROOT_STEM.to_owned()
+        vault_root::stem().to_owned()
     } else {
         link_destination(&index, &parent_path)
     };

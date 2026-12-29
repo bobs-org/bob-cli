@@ -116,5 +116,6 @@ mod tick;
 mod tick_time_boundaries;
 mod vault_git_root;
 mod vault_merge;
+mod vault_root_file;
 mod vault_sync;
 mod walks;

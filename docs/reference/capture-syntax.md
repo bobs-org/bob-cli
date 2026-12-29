@@ -194,14 +194,14 @@ off-clock. See the
 
 ### `@route` {#at-route}
 
-Write a `#task` into `<route>.md` at the vault root, or a plain note when
-the destination is a [notebook](../notebooks.md#capture). Route names are
-`A–Z a–z 0–9 _ -`, lower-cased; the default is `mac_inbox`.
-`@root` refuses tasks (`root_holds_no_tasks`); use `@mac_inbox`.
-Prose routes require a section (`@route#Section`); they refuse tasks.
+Write a `#task` into `<route>.md` at the vault root, or a plain note for a
+[notebook](../notebooks.md#capture). Routes use `A–Z a–z 0–9 _ -`, lower-cased
+(default `mac_inbox`). The [vault root](vault-format.md#vault-root)
+([`vault.root_file`](configuration.md#vault), default `@root`) refuses tasks
+(`root_holds_no_tasks` → `@mac_inbox`). Prose routes require `@route#Section`.
 
-Configured [route scopes](../capture.md#route-scopes) filter destinations by kind;
-`root` means [root notes](glossary.md#root-note), not `root.md`. `@10` stays ordinary;
+Configured [route scopes](../capture.md#route-scopes) filter by kind;
+`root` means [root notes](glossary.md#root-note), not the vault root. `@10` stays ordinary;
 `--route` reaches literal digit-leading names. With `capture.route_scope_expand: unique`,
 any scope can expand a unique filename-stem or `_`/`-` segment prefix.
 Unresolved scopes refuse capture.

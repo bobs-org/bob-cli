@@ -1421,7 +1421,7 @@ present: the area and project notes walked up from the frontmatter
 Each entry is `{route, kind, closed}`: `route` is the vault-relative note
 path without `.md`, `kind` is `project` or `area`, and `closed` is true
 only for a project whose `status` is done or canceled. Reference
-collections such as `sase_ref`, notebooks, and `root.md` are walked
+collections such as `sase_ref`, notebooks, and the vault root are walked
 through but never listed, so a `sase_ref` row reports `sase` then `dev`.
 It is `[]` when the parent is missing, ambiguous, or unresolvable, or when
 the walk reaches no area or project. `task` is always present

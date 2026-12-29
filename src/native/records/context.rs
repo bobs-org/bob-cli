@@ -407,6 +407,23 @@ fn route_album_identity_with_source(
             )
         })?;
 
+    if declaration
+        .parent
+        .as_deref()
+        .is_some_and(super::area::parent_raw_targets_vault_root)
+    {
+        let root_path = PathBuf::from(crate::native::vault_root::path());
+        let exists =
+            relative_path != root_path && source.file_exists(&root_path)?;
+        return Ok(AlbumRecordIdentity {
+            stem: declaration.stem,
+            title: declaration.title.clone(),
+            owner: exists.then(|| crate::native::vault_root::stem().to_owned()),
+            breadcrumb: vec![declaration.title],
+            schema_field_lines: declaration.schema_field_lines,
+        });
+    }
+
     let mut resolver = HomeResolver::new(source);
     let home = resolver.resolve_note(&relative_path);
     let owner = home
@@ -498,6 +515,37 @@ impl RoutePresentationSource {
             heads: RefCell::new(BTreeMap::new()),
             reads,
         }
+    }
+
+    fn file_exists(&self, relative: &Path) -> io::Result<bool> {
+        let absolute = self.root.join(relative);
+        let metadata = match fs::symlink_metadata(&absolute) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        if let Err(message) =
+            registry::confine_vault_file(&self.root, &absolute)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                message,
+            ));
+        }
+        let root = fs::canonicalize(&self.root)?;
+        let target = fs::canonicalize(&absolute)?;
+        if !target.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "note {} resolves outside the vault",
+                    absolute.display()
+                ),
+            ));
+        }
+        Ok(metadata.is_file() || target.is_file())
     }
 
     fn read_head(&self, relative: &Path) -> io::Result<Option<String>> {
@@ -808,5 +856,64 @@ mod tests {
             .usable_kinds()
             .iter()
             .all(|kind| { kind.record_type().id != "restaurant" }));
+    }
+
+    #[test]
+    fn root_album_route_preview_matches_full_registry_under_configured_root() {
+        let _life = crate::native::vault_root::TestVaultRootGuard::set("life");
+        for (label, life_body) in [
+            ("untyped_no_frontmatter", "# Life\n"),
+            ("stray_area_type", "---\ntype: \"[[area]]\"\n---\n# Life\n"),
+        ] {
+            let temp = tempfile::tempdir().expect("fixture");
+            let vault = temp.path().join("vault");
+            write(&vault.join("life.md"), life_body);
+            write(
+                &vault.join("root.md"),
+                "---\ntype: \"[[area]]\"\n---\n# Decoy root\n",
+            );
+            write(
+                &vault.join("sub/life.md"),
+                "---\ntype: \"[[area]]\"\nparent: \"[[life]]\"\n---\n# Nested life\n",
+            );
+            write(
+                &vault.join("dev.md"),
+                "---\ntype: \"[[area]]\"\nparent: \"[[life]]\"\n---\n# Dev\n",
+            );
+            write(
+                &vault.join("podcasts.md"),
+                "---\ntype: [[album]]\nparent: \"[[life]]\"\nsummary: Shows.\nrecord:\n  noun: podcast\n  label: Podcast\n  fields:\n    area:\n      label: Area\n      required: true\n      values: area\n---\n# Podcasts\n",
+            );
+
+            let full = RecordContext::discover(&vault).lookup_stem("podcasts");
+            let preview =
+                RecordContext::resolve_route_head(&vault, "podcasts", None)
+                    .expect("route preview");
+
+            let RecordKindResolution::Valid {
+                kind: full_kind, ..
+            } = full
+            else {
+                panic!("{label}: expected valid full registry kind");
+            };
+            let RecordKindResolution::Valid {
+                kind: preview_kind, ..
+            } = preview
+            else {
+                panic!("{label}: expected valid route preview kind");
+            };
+            assert_eq!(
+                preview_kind.album, full_kind.album,
+                "{label}: album identity mismatch"
+            );
+            assert_eq!(
+                preview_kind.metadata_json(),
+                full_kind.metadata_json(),
+                "{label}: metadata JSON mismatch"
+            );
+            let album = preview_kind.album.expect("album identity");
+            assert_eq!(album.owner.as_deref(), Some("life"), "{label}");
+            assert_eq!(album.breadcrumb, vec!["Podcasts"], "{label}");
+        }
     }
 }

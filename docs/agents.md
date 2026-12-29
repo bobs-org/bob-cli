@@ -1098,7 +1098,7 @@ agent_instructions:
 The value is a list of one-line items, or one string. Every area and project
 note on `parent_chain` contributes, so a task can inherit from several. When two
 notes disagree, the nearer one wins, and the task and its feedback win over
-both. Notebooks, albums, records, `root.md`, and plain notes pass instructions
+both. Notebooks, albums, records, the vault root, and plain notes pass instructions
 through but never add any: the key on such a note is ignored with a warning.
 
 Pick the narrowest place that fits:

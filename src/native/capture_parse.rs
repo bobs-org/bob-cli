@@ -4422,9 +4422,9 @@ fn collection_route_diagnostics(
                 });
             }
             // Vault root refuses as a task home before policy logic:
-            // identity is the `root` route, whatever `root.md`'s
-            // frontmatter says and whether or not the file exists, so
-            // `@root` can never fall through to the tag page.
+            // identity is the configured vault-root route, whatever its
+            // frontmatter says and whether or not the file exists, so it
+            // can never fall through to a nested namesake.
             if capture_language::is_vault_root_route(route) {
                 return Some(Diagnostic {
                     severity: Severity::Error,
@@ -4481,6 +4481,24 @@ fn collection_route_diagnostics(
                         "a"
                     };
                     let (message, rewrite) = match album.owner.as_deref() {
+                        Some(owner)
+                            if capture_language::is_vault_root_route(owner) =>
+                        {
+                            (
+                                format!(
+                                    "{}.md is an album and holds no tasks — `@{route}/` adds {article} {noun}; choose an area or project for tasks",
+                                    album.stem,
+                                ),
+                                Some(DiagnosticRewrite {
+                                    start: span.start,
+                                    end: span.end,
+                                    replacement: format!("@{route}/"),
+                                    label: format!(
+                                        "Use `@{route}/` to add {article} {noun}"
+                                    ),
+                                }),
+                            )
+                        }
                         Some(owner) => (
                             format!(
                                 "{}.md is an album and holds no tasks — `@{route}/` adds {article} {noun}; tasks go to `@{owner}`",
@@ -6000,6 +6018,57 @@ record:
                 .get("rewrite")
                 .is_none_or(|rewrite| rewrite.is_null()),
             "no unsafe rewrite without owner: {refusal:?}"
+        );
+    }
+
+    #[test]
+    fn bare_root_album_refusal_never_suggests_the_taskless_vault_root() {
+        let _life = crate::native::vault_root::TestVaultRootGuard::set("life");
+        let vault = tempfile::tempdir().expect("scratch vault");
+        std::fs::write(vault.path().join("life.md"), "# Life\n").expect("life");
+        std::fs::write(
+            vault.path().join("dev.md"),
+            "---\ntype: [[area]]\nparent: \"[[life]]\"\n---\n# Dev\n",
+        )
+        .expect("dev");
+        std::fs::write(
+            vault.path().join("podcasts.md"),
+            "---\ntype: [[album]]\nparent: \"[[life]]\"\nsummary: Shows.\nrecord:\n  noun: podcast\n  label: Podcast\n  fields:\n    area:\n      label: Area\n      required: true\n      values: area\n---\n# Podcasts\n",
+        )
+        .expect("podcasts");
+        std::fs::create_dir_all(vault.path().join("podcasts"))
+            .expect("record folder");
+
+        let value = parse_with_albums("Buy mic @podcasts", vault.path());
+        let diagnostics = value["diagnostics"].as_array().unwrap();
+        let refusal = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic["code"] == "album_holds_no_tasks")
+            .expect("bare root album refusal");
+        let message = refusal["message"].as_str().unwrap();
+        assert!(message.contains("`@podcasts/` adds a podcast"), "{message}");
+        assert!(
+            message.contains("choose an area or project for tasks"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("@life"),
+            "must never suggest tasks go to the vault root: {message}"
+        );
+        assert_eq!(
+            refusal["rewrite"]["replacement"], "@podcasts/",
+            "{refusal}"
+        );
+
+        let cli_message = capture_language::album_holds_no_tasks_error(
+            "podcasts",
+            "podcast",
+            Some("life"),
+        );
+        assert!(
+            cli_message.contains("choose an area or project for tasks")
+                && !cli_message.contains("@life"),
+            "{cli_message}"
         );
     }
 

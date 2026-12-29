@@ -8,28 +8,29 @@ catalog that `bob areas list` and `bob areas check` report.
 
 ## The root
 
-The root is the snapshot file at the exact vault-relative path `root.md`,
+The root is the snapshot file at the exact top-level path named by
+[`vault.root_file`](reference/configuration.md#vault) (`root.md` by default),
 the same identity as the vault root. It has no frontmatter requirement.
 It is a terminal sentinel: its own `parent:` is never followed
 and it is never a catalog row, even when a fixture types it
 `type: "[[area]]"`.
 
-- If `root.md` is missing, `bob areas` reports one `area_root_missing`
-  warning on `root.md`.
-- While the root is missing, parents that target `root`/`root.md` or
+- If the vault root file is missing, `bob areas` reports one `area_root_missing`
+  warning on its path.
+- While the root is missing, parents that target the vault root or
   `area`/`area.md` get no per-area finding: the single root finding
   covers them.
 - While the root is found, a parent that resolves to exact `area.md`
   still counts as a top-level edge to the sentinel, plus a soft
   `area_parent_legacy_root` warning for one train.
-- An edge reaches the sentinel only when the parent resolves to exactly
-  `root.md`. Any other `root.md` (the tag page, `sub/root.md`) is judged
-  like any other note.
+- An edge reaches the sentinel only when the parent resolves to the exact
+  top-level vault root path. Any nested namesake (such as a tag page or
+  `sub/<root_file>.md`) is judged like any other note.
 - Bob never creates the root file. `type.md` and other type notes never
   host.
 
-Today's vault uses untyped `root.md`, and every top-level area is parented to
-`[[root]]`.
+Every top-level area is parented to the vault root (for example `"[[root]]"`
+with the default setting).
 
 ## Hosts and membership
 
@@ -62,7 +63,7 @@ Hard errors:
 | --- | --- |
 | `area_parent_missing` | No `parent:` value |
 | `area_parent_list` | List-form or duplicate `parent:` keys (more than one parent) |
-| `area_parent_unresolved` | Target resolves to no note (suppressed for `root`/`area` targets when the root is missing) |
+| `area_parent_unresolved` | Target resolves to no note (suppressed for vault-root/`area` targets when the root is missing) |
 | `area_parent_ambiguous` | Target matches several notes |
 | `area_parent_self` | Target is the area itself |
 | `area_parent_kind` | Target is neither the vault root nor an area note |
@@ -73,8 +74,8 @@ Soft warnings:
 
 | Code | Trigger |
 | --- | --- |
-| `area_root_missing` | The vault root `root.md` does not exist |
-| `area_parent_legacy_root` | Parent resolves to legacy `area.md`; set parent to `"[[root]]"` |
+| `area_root_missing` | The configured vault root file does not exist |
+| `area_parent_legacy_root` | Parent resolves to legacy `area.md`; set parent to the vault root link |
 | `area_parent_unquoted` | Parent otherwise resolves, but uses the unquoted `[[x]]` spelling |
 | `area_summary_long` | Summary exceeds 140 characters |
 | `area_summary_multiline` | Summary spans multiple lines |
@@ -150,22 +151,23 @@ agent_instructions:
 ```
 
 Use it for guidance that holds for the whole area. A nearer note's instructions
-win over an area's, and the text may be published with a task's bead. `root.md`
-never contributes. See [Agent instructions](agents.md#agent-instructions) for
+win over an area's, and the text may be published with a task's bead. The
+vault root never contributes. See [Agent instructions](agents.md#agent-instructions) for
 the accepted values and for when a repository's memory, a SASE block, or the
 task's own notes fit better.
 
 ## Root album slices
 
-A [root album](records.md#root-albums) (`parent: "[[root]]"`) is not a
+A [root album](records.md#root-albums) (parented to the vault root) is not a
 structurally owned child of any area note. `bob albums sync` never writes
 record-dependent rows into an area's stored `[!albums]` callout for those
-records, and `root.md` never gets a stored `## Albums` catalog.
+records, and the vault root never gets a stored `## Albums` catalog.
 
 `bob albums list -f json` emits per-area `slices[]` on each root album
 (direct area only, `count > 0`). An album that files its records by
 [`root`](records.md#root-fields) counts each one under the nearest area at or
-above its root, worked out when the report is read. Area Cards paint `🌳 ROOT` slice rows at
+above its root, worked out when the report is read. Area Cards paint a
+`🌳 <ROOT>` slice badge (for example `🌳 ROOT` or `🌳 LIFE`) at
 render time whenever `slice.count > 0`, including areas with zero owned
 albums. Cold reports omit slice rows rather than painting zeros. Clicking
 the album title opens the album; clicking the local count or lead chip opens
@@ -240,6 +242,9 @@ Output respects `NO_COLOR` and piped output.
 Every envelope carries `schema_version: 1` and emits no ANSI escapes or
 human preamble. List and check share one report shape; `check` uses
 `"command": "check"`. `ok` is false when any error-severity finding exists.
+`root.path`, `root.stem`, and the root catalog's `path` / `host` follow
+[`vault.root_file`](reference/configuration.md#vault) (`root.md` / `root` by
+default).
 
 ```json
 {

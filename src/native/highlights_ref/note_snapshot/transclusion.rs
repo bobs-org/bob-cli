@@ -1511,20 +1511,12 @@ fn parent_label<L: SourceLoader>(
     let parsed = super::resolve::parse_link_target(&raw);
     // The generic root `[[area]]` parent is never printed; match the
     // parsed note part case-insensitively, the same way `projects`
-    // treats the root type notes. A `root`/`root.md` target with no
-    // folder is the exact vault root and is never printed either.
-    if parsed.note.eq_ignore_ascii_case("area") {
+    // treats the root type notes. A configured vault-root target with no
+    // folder is never printed either.
+    if parsed.note.eq_ignore_ascii_case("area")
+        || crate::native::vault_root::is_vault_root_link_target(&parsed.note)
+    {
         return None;
-    }
-    if !parsed.note.contains('/') && !parsed.note.contains('\\') {
-        let stem = parsed
-            .note
-            .strip_suffix(".md")
-            .or_else(|| parsed.note.strip_suffix(".MD"))
-            .unwrap_or(&parsed.note);
-        if stem.eq_ignore_ascii_case("root") {
-            return None;
-        }
     }
     if let Some(alias) = parsed
         .alias
@@ -4873,6 +4865,46 @@ parent: \"[[area]]\"\n\
                 ),
                 "AREA",
                 "{parent}"
+            );
+        }
+        // Under a configured vault root (`life`), `[[life]]` is omitted while
+        // `[[root]]` behaves as an ordinary parent.
+        {
+            let _life =
+                crate::native::vault_root::TestVaultRootGuard::set("life");
+            for parent in ["[[life]]", "[[life.md]]", "[[LIFE]]"] {
+                let vault_root = vault(&[(
+                    "Cash.md",
+                    &format!(
+                        "---\ntype: [[area]]\nparent: '{parent}'\n---\n# Cash\n"
+                    ),
+                )]);
+                assert_eq!(
+                    plain_inline_text(
+                        &project_bob(&vault_root, "Cash.md", false, true)
+                            .view
+                            .masthead
+                            .kicker
+                    ),
+                    "AREA",
+                    "{parent}"
+                );
+            }
+            let ordinary_root = vault(&[
+                ("root.md", "---\ntype: [[area]]\n---\n# Old Root\n"),
+                (
+                    "Cash.md",
+                    "---\ntype: [[area]]\nparent: '[[root]]'\n---\n# Cash\n",
+                ),
+            ]);
+            assert_eq!(
+                plain_inline_text(
+                    &project_bob(&ordinary_root, "Cash.md", false, true)
+                        .view
+                        .masthead
+                        .kicker
+                ),
+                "AREA · Old Root"
             );
         }
     }

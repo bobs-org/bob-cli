@@ -1,6 +1,8 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::UNIX_EPOCH,
 };
 
 use serde::Deserialize;
@@ -32,6 +34,7 @@ pub(crate) mod snooze;
 pub(crate) mod stats;
 pub(crate) mod task_templates;
 pub(crate) mod themes;
+pub(crate) mod vault;
 
 #[allow(unused_imports)]
 pub(crate) use agent::{is_valid_env_name, load_agent_config, AgentConfig};
@@ -104,6 +107,8 @@ pub(crate) use themes::{
     display_config_path, load_theme_sources, load_theme_sources_from,
     ConfiguredTheme, ThemesConfig,
 };
+#[cfg(not(test))]
+pub(crate) use vault::load_vault_root_file;
 
 const CONFIG_RELATIVE_PATH: &str = "bob/config.yml";
 
@@ -131,7 +136,131 @@ fn resolve_config_path(
 }
 
 fn non_empty_os_string(value: Option<OsString>) -> Option<OsString> {
-    value.filter(|value| !value.is_empty())
+    value.filter(|value| {
+        value
+            .to_str()
+            .map_or(!value.is_empty(), |text| !text.trim().is_empty())
+    })
+}
+
+/// Shared startup settings (`timezone` and `vault.root_file`), parsed once per
+/// config file fingerprint so startup validation, clock reads, and vault-root
+/// resolution never re-read or re-parse `config.yml`.
+#[derive(Debug, Clone)]
+pub(crate) struct StartupConfig {
+    pub(crate) timezone: Result<Option<chrono_tz::Tz>, ConfigError>,
+    pub(crate) vault_root_file: Result<Option<String>, ConfigError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawStartupConfig {
+    #[serde(default)]
+    timezone: Option<serde_yaml::Value>,
+    #[serde(default)]
+    vault: Option<serde_yaml::Value>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StartupConfigFingerprint {
+    Missing,
+    Present { len: u64, mtime_ns: u128 },
+}
+
+struct CachedStartupConfig {
+    path: PathBuf,
+    fingerprint: StartupConfigFingerprint,
+    config: StartupConfig,
+}
+
+fn startup_config_fingerprint(path: &Path) -> Option<StartupConfigFingerprint> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                return None;
+            }
+            let mtime_ns = metadata
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_nanos();
+            Some(StartupConfigFingerprint::Present {
+                len: metadata.len(),
+                mtime_ns,
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(StartupConfigFingerprint::Missing)
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn load_startup_config(path: &Path) -> StartupConfig {
+    let fingerprint = startup_config_fingerprint(path);
+    static CACHE: OnceLock<Mutex<Option<CachedStartupConfig>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if let (Some(fingerprint), Some(entry)) =
+        (fingerprint.as_ref(), cache.as_ref())
+        && entry.path == path
+        && entry.fingerprint == *fingerprint
+    {
+        return entry.config.clone();
+    }
+
+    let config = read_startup_config(path);
+    if let Some(fingerprint) = fingerprint {
+        *cache = Some(CachedStartupConfig {
+            path: path.to_path_buf(),
+            fingerprint,
+            config: config.clone(),
+        });
+    }
+    config
+}
+
+fn read_startup_config(path: &Path) -> StartupConfig {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return StartupConfig {
+                timezone: Ok(None),
+                vault_root_file: Ok(None),
+            };
+        }
+        Err(error) => {
+            let err =
+                ConfigError::Read(format!("read {}: {error}", path.display()));
+            return StartupConfig {
+                timezone: Err(err.clone()),
+                vault_root_file: Err(err),
+            };
+        }
+    };
+    // Both `timezone` and `vault.root_file` are shared optional startup
+    // settings, while several commands intentionally tolerate unrelated broken
+    // config sections. If the document cannot be parsed at all, treat both as
+    // unset so those command-specific config behaviors stay intact.
+    match serde_yaml::from_str::<RawStartupConfig>(&text) {
+        Ok(raw) => StartupConfig {
+            timezone: day_timezone::parse_day_timezone_value(
+                raw.timezone,
+                path,
+            ),
+            vault_root_file: vault::parse_vault_root_file_value(
+                raw.vault, path,
+            ),
+        },
+        Err(_) => StartupConfig {
+            timezone: Ok(None),
+            vault_root_file: Ok(None),
+        },
+    }
 }
 
 /// Parse an optional gog executable path. Unlike ordinary optional strings,

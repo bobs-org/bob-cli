@@ -4,7 +4,7 @@
 //! [`super::build_index`] already reads), resolved relative to the ref
 //! note through the [`HomeResolver`] link resolution, and follows that
 //! note's residence chain. Only area and project notes are emitted,
-//! nearest first; ref collections, notebooks, records, and `root.md` are
+//! nearest first; ref collections, notebooks, records, and the vault root are
 //! walked through but never emitted. A missing, ambiguous, or unresolvable
 //! parent, or a walk that reaches no home, yields `[]`. `bob ref list -P`
 //! keeps matching the direct parent only.

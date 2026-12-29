@@ -97,6 +97,11 @@ fn run_complete_inner(argv: &[OsString]) -> i32 {
                     std::thread::spawn(move || {
                         let lines = std::panic::catch_unwind(
                             std::panic::AssertUnwindSafe(|| {
+                                if crate::native::vault_root::init_from_config()
+                                    .is_err()
+                                {
+                                    return Vec::new();
+                                }
                                 present::complete_request(&request)
                             }),
                         )

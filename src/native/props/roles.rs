@@ -122,18 +122,18 @@ impl RoleContext {
         if self.note_kind == NoteKind::Root {
             if key == "type" {
                 let mut role = loose();
-                role.diagnostic = Some(
-                    "root.md is the untyped vault root; identity is its path — remove `type:`"
-                        .to_owned(),
-                );
+                role.diagnostic = Some(format!(
+                    "{} is the untyped vault root; identity is its path — remove `type:`",
+                    crate::native::vault_root::path()
+                ));
                 return role;
             }
             if key == "parent" {
                 let mut role = loose();
-                role.diagnostic = Some(
-                    "root.md is where every parent chain ends — remove `parent:`"
-                        .to_owned(),
-                );
+                role.diagnostic = Some(format!(
+                    "{} is where every parent chain ends — remove `parent:`",
+                    crate::native::vault_root::path()
+                ));
                 return role;
             }
         }

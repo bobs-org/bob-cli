@@ -918,7 +918,10 @@ fn apply_field_add(
             "album_area_needs_root",
             index,
             "area fields are only allowed on albums whose parent is the vault root",
-            "hang the album from root.md, or use a different field kind",
+            format!(
+                "hang the album from {}, or use a different field kind",
+                crate::native::vault_root::path()
+            ),
         );
         error.field = Some(derived);
         return Err(error);

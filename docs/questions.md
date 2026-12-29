@@ -34,11 +34,12 @@ block is broken, in `bob types list` and in captures that read task types. A bro
 
 ### Answer album
 
-With `album: question`, Bob reads `question.md` beside the vault's
-`root.md` and files records in `question/`. The album needs three
-single-value fields. The [root field](records.md#root-fields) identifies
-the area or root project. The text fields `ask` and `answer` hold the
-question and its answer. This frontmatter defines all three.
+With `album: question`, Bob reads `question.md` beside the
+[vault root](reference/vault-format.md#vault-root) and files records in `question/`.
+The album needs three single-value fields. The [root field](records.md#root-fields)
+identifies the area or root project. The text fields `ask` and `answer` hold the
+question and its answer. This frontmatter defines all three (set `parent` to your
+configured vault root; `"[[root]]"` is the default).
 
 ```yaml
 ---

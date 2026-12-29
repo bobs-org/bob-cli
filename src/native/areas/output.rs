@@ -17,10 +17,11 @@ pub(crate) fn print_list(report: &AreaReport) {
     );
     if report.root.state == super::RootState::Found {
         if let Some(path) = &report.root.path {
+            let fallback = crate::native::vault_root::stem();
             let stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
-                .unwrap_or("root");
+                .unwrap_or(fallback);
             println!("{}", styler.bold(stem));
         }
         print_tree(report, &styler);

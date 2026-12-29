@@ -80,7 +80,7 @@ See docs/records.md for the album contract.
 Create an album with its Base and catalog rows
 
 ```text title="bob albums create --help"
-Create STEM.md at the vault root as an album owned by PARENT (an area, a project of any status, or the vault root), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. A vault-root parent scaffolds a required area field and writes no catalog rows on root.md. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.
+Create STEM.md at the vault root as an album owned by PARENT (an area, a project of any status, or the vault root), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. A vault-root parent scaffolds a required area field and writes no catalog rows on the vault root. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.
 
 Usage: bob albums create [OPTIONS] --noun <NOUN> --summary <SUMMARY> <PARENT> <STEM>
 
@@ -140,7 +140,7 @@ See docs/records.md for the album creation contract.
 List albums grouped by root (default)
 
 ```text title="bob albums list --help"
-Albums grouped by root (and a Root group for vault-root albums), with titles, record counts, group counts, freshness, and issue markers. Pass `-a/--area` to show owned albums plus root-album slices for one area. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.
+Albums grouped by root (and a group for vault-root albums), with titles, record counts, group counts, freshness, and issue markers. Pass `-a/--area` to show owned albums plus root-album slices for one area. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.
 
 Usage: bob albums list [OPTIONS]
 

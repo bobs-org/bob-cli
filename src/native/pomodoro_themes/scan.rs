@@ -249,24 +249,27 @@ fn scan_root_areas_matching(
 /// `color:` still hashes the stem.
 ///
 /// A top-level area is an area note at the vault root directory whose parent
-/// target is exactly `root` or `root.md` with no folder, plus the legacy
-/// `area` spelling for one train.
+/// target is the configured vault root (`<stem>` or `<stem>.md`) with no
+/// folder, plus the legacy `area` spelling for one train.
 pub(crate) fn root_area_hue(stem: &str, contents: &str) -> Option<Option<Hue>> {
+    if crate::native::vault_root::is_vault_root_route(stem) {
+        return None;
+    }
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_is_area(&frontmatter) {
         return None;
     }
     let parent = frontmatter_value(&frontmatter, "parent")
         .and_then(wikilink_path_target)?;
-    if parent.contains('/') || parent.contains('\\') {
-        return None;
-    }
-    let parent_stem = parent
-        .strip_suffix(".md")
-        .or_else(|| parent.strip_suffix(".MD"))
-        .unwrap_or(&parent);
-    if !(parent_stem.eq_ignore_ascii_case("root")
-        || parent_stem.eq_ignore_ascii_case("area"))
+    let is_legacy_area = !parent.contains('/')
+        && !parent.contains('\\')
+        && parent
+            .strip_suffix(".md")
+            .or_else(|| parent.strip_suffix(".MD"))
+            .unwrap_or(&parent)
+            .eq_ignore_ascii_case("area");
+    if !(crate::native::vault_root::is_vault_root_link_target(&parent)
+        || is_legacy_area)
     {
         return None;
     }

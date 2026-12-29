@@ -141,12 +141,12 @@ pub(crate) fn next_label(neighbour: PeriodId, current_year: i32) -> String {
     }
 }
 
-/// Up label: `↑ 2026-Q4`, `↑ 2026`, `↑ All time`, or `↑ root`.
+/// Up label: `↑ 2026-Q4`, `↑ 2026`, `↑ All time`, or `↑ <root_file>`.
 pub(crate) fn up_label(parent: Option<PeriodId>) -> String {
     match parent {
         Some(PeriodId::AllTime) => "↑ All time".to_string(),
         Some(id) => format!("↑ {id}"),
-        None => "↑ root".to_string(),
+        None => format!("↑ {}", crate::native::vault_root::stem()),
     }
 }
 

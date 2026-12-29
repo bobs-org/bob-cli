@@ -65,6 +65,19 @@ Offset-free values use Bob's timezone; RFC 3339 `BOB_NOW` values preserve the in
 Created/captured stamps share that zone. Custom `DATE` commands use its `TZ`.
 See [Plan](../plan.md).
 
+### `vault`
+
+| Key | Type and rules | Default or effect |
+| --- | --- | --- |
+| `vault.root_file` | Trimmed `^[a-z0-9_][a-z0-9_-]*$` with a lowercase letter (no `.md`), excluding reserved `area`, `project`, `type`, `bank`, `dash`, `all_time`, `inbox`, `mac_inbox`, `gmail_inbox`, `gkeep_inbox`, `meet_inbox` | `root`. Exact top-level `<root_file>.md` [vault root](vault-format.md#vault-root). |
+
+```yaml
+vault:
+  root_file: life
+```
+
+Unset, `null`, missing, or unparseable config uses `root`. Invalid values or non-mapping `vault` fail startup (exit 2); `bob __complete` fails quietly. Keep the same key across hosts for `bob` and plugins.
+
 ### `agent`
 
 `agent.name_env` lists environment variables; the first one set signs agent
@@ -500,20 +513,20 @@ on whitespace without shell quoting.
 
 | Variable | Default or unset behavior | Effect |
 | --- | --- | --- |
-| `BOB_DIR` | `$HOME/bob` | Default vault root when `--bob-dir` is omitted; a leading `~` is expanded. |
-| `BOB_CONFIG_FILE` | `XDG_CONFIG_HOME/bob/config.yml`, else `~/.config/bob/config.yml` | Exact config file; empty means unset; leading `~` and `~/` expand. |
-| `BOB_DAY_FILE` | `<BOB_DIR>/YYYY/YYYYMMDD.md` for the selected day | Daily note path for Pomodoro commands; `timezone` selects the day. |
-| `BOB_NOW` | Current time in configured or host timezone | Accepts `YYYY-MM-DD`, space- or `T`-separated timestamps, and RFC 3339 offsets or `Z`; invalid values are ignored. |
-| `BOB_NO_CACHE` | Shared vault fact cache enabled | `1` bypasses shared cache reads and writes for one command. |
-| `BOB_PRIORITY_ROLL_SEED` | Fresh time/process-derived seed | A nonnegative integer seed makes `%p<N>` priority rolls reproducible. |
-| `BOB_CAPTURE_TEMPLATES_FILE` | `$XDG_STATE_HOME/bob-cli/capture/templates.json`, else `$HOME/.local/state/bob-cli/capture/templates.json` | Exact saved-template shelf file. |
-| `BOB_VAULT_SYNC_LOCK_FILE` | `$XDG_RUNTIME_DIR/bob_sync.lock` when that directory exists, otherwise `/tmp/bob_sync.lock` | Shared maintenance lock path for vault sync, nightly maintenance, task reconcile and reroll, and theme/relation-label journal writes and renames. |
-| `BOB_VAULT_SYNC_NOTIFY` | Desktop notification on each quarantined clobber | Exact value `0`, `false`, or `no` suppresses desktop notifications: vault-sync clobber/conflict, Gmail archive receipts, and unattended `bob ref scan` parent reverts (`osascript` on macOS, `notify-send` on Linux). |
-| `BOB_VAULT_SYNC_STATE_FILE` | `$XDG_STATE_HOME/bob-cli/vault-sync.json`, else `$HOME/.local/state/bob-cli/vault-sync.json` | Vault-sync status JSON path. |
-| `BOB_CLI_USE_SCRIPT` | Native Rust path | Exact value `1` selects an embedded shell compatibility implementation where supported. See [compatibility shims](compatibility.md#compatibility-shims). |
-| `BOB_MAX_THREADS` | One per CPU | Positive integer caps parallel scan workers, including the `bob ref scan --jobs` default. |
-| `BOB_PROGRESS` | Progress only on TTY stderr | Exact `1` also enables progress on non-TTY stderr, including `bob ref create` fetch/capture/compose and `bob gkeep` spinners. Non-TTY progress uses lines. |
-| `BOB_RUN_RECEIPT` | No receipt | JSON receipt path with an existing parent directory, for every command including script-backed commands and quiet-EPIPE exit 0: `{"schema_version":1,"exit_code":N,"finished_at":"<RFC3339>"}`. Writes atomically through a same-directory temporary file. Failure warns once on stderr without changing the exit code. Panic and unhandled signals produce no receipt. |
+| `BOB_DIR` | `$HOME/bob` | Default vault root when `--bob-dir` is omitted; `~` expands. |
+| `BOB_CONFIG_FILE` | `XDG_CONFIG_HOME/bob/config.yml`, else `~/.config/bob/config.yml` | Exact config file; blank means unset; `~` and `~/` expand. |
+| `BOB_DAY_FILE` | `<BOB_DIR>/YYYY/YYYYMMDD.md` for selected day | Daily note override; `timezone` selects the day. |
+| `BOB_NOW` | Live clock (configured or host timezone) | `YYYY-MM-DD`, space/`T` timestamps, or RFC 3339 offsets/`Z`; invalid values ignored. |
+| `BOB_NO_CACHE` | Shared cache enabled | `1` bypasses shared cache reads and writes for one command. |
+| `BOB_PRIORITY_ROLL_SEED` | Time/process seed | Nonnegative integer seed for reproducible `%p<N>` rolls. |
+| `BOB_CAPTURE_TEMPLATES_FILE` | `$XDG_STATE_HOME/bob-cli/capture/templates.json` | Exact saved-template shelf file. |
+| `BOB_VAULT_SYNC_LOCK_FILE` | `$XDG_RUNTIME_DIR/bob_sync.lock`, else `/tmp/bob_sync.lock` | Shared maintenance lock for sync, nightly, reconcile, reroll, and theme/relation journals. |
+| `BOB_VAULT_SYNC_NOTIFY` | Notify on clobbers | `0`/`false`/`no` suppresses desktop notifications (sync clobbers, Gmail archives, unattended `bob ref scan` reverts; `osascript`/`notify-send`). |
+| `BOB_VAULT_SYNC_STATE_FILE` | `$XDG_STATE_HOME/bob-cli/vault-sync.json` | Vault-sync status JSON path. |
+| `BOB_CLI_USE_SCRIPT` | Native Rust path | `1` selects embedded shell shims where supported ([compatibility shims](compatibility.md#compatibility-shims)). |
+| `BOB_MAX_THREADS` | One per CPU | Positive integer cap on parallel scan workers (including `bob ref scan --jobs`). |
+| `BOB_PROGRESS` | TTY stderr only | `1` enables line progress on non-TTY stderr (`bob ref create`, `bob gkeep`). |
+| `BOB_RUN_RECEIPT` | No receipt | JSON receipt path (existing parent) for every command including shims and EPIPE exit 0: `{"schema_version":1,"exit_code":N,"finished_at":"<RFC3339>"}`. Atomic write; failure warns without altering exit code; panics/signals write none. |
 
 ### Capture and query adapters
 
@@ -531,10 +544,10 @@ See [capture command reference](cli/capture.md) and
 
 | Variable | Default or unset behavior | Effect |
 | --- | --- | --- |
-| `BOB_HIGHLIGHTS_LIB_DIR` | `lib` beneath the vault | Highlights PDF library directory; relative paths resolve under the vault and a leading `~` expands. |
-| `BOB_HIGHLIGHTS_REF_DIR` | `ref` beneath the vault | Reference-note directory; relative paths resolve under the vault and a leading `~` expands. |
-| `BOB_HIGHLIGHTS_XLIB_DIR` | `xlib` beneath the vault | Intake directory for PDFs awaiting scan; relative paths resolve under the vault and a leading `~` expands. |
-| `BOB_HIGHLIGHTS_AUDIO_LIBRARY` | Configured `highlights.audio_library`, then XDG data path, then `~/.local/share/sase-listen/library` | Companion-audio search root; a leading `~` expands. |
+| `BOB_HIGHLIGHTS_LIB_DIR` | `lib` under vault | PDF library dir; relative to vault, `~` expands. |
+| `BOB_HIGHLIGHTS_REF_DIR` | `ref` under vault | Reference-note dir; relative to vault, `~` expands. |
+| `BOB_HIGHLIGHTS_XLIB_DIR` | `xlib` under vault | Intake dir for unscanned PDFs; relative to vault, `~` expands. |
+| `BOB_HIGHLIGHTS_AUDIO_LIBRARY` | `highlights.audio_library`, XDG data, or `~/.local/share/sase-listen/library` | Companion-audio root; `~` expands. |
 | `BOB_HIGHLIGHTS_AUDIO_LINK_TEMPLATE` | `highlights.audio_link_template`, then the default URI template | Overrides the PDF audio-button URI; empty disables the button. |
 | `BOB_HIGHLIGHTS_CURL` | `curl` resolved through `PATH` | Executable used for Highlights downloads (PDF, arXiv, Spotify, Audible, YouTube). |
 | `BOB_YOUTUBE_API_KEY` | `highlights.youtube.api_key` | Optional YouTube Data API v3 key; non-empty overrides config. Zero-config works without it. |

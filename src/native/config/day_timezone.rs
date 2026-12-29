@@ -1,10 +1,12 @@
 use std::path::Path;
 
 use chrono_tz::Tz;
+#[cfg(test)]
 use serde::Deserialize;
 
-use super::ConfigError;
+use super::{load_startup_config, ConfigError};
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct RawDayTimezone {
     #[serde(default)]
@@ -14,39 +16,30 @@ struct RawDayTimezone {
 pub(crate) fn load_day_timezone(
     path: &Path,
 ) -> Result<Option<Tz>, ConfigError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None);
-        }
-        Err(error) => {
-            return Err(ConfigError::Read(format!(
-                "read {}: {error}",
-                path.display()
-            )));
-        }
-    };
-    parse_day_timezone(&text, path)
+    load_startup_config(path).timezone
 }
 
+#[cfg(test)]
 fn parse_day_timezone(
     text: &str,
     path: &Path,
 ) -> Result<Option<Tz>, ConfigError> {
-    // The timezone is a shared, optional setting, but several commands
-    // intentionally tolerate unrelated broken config sections (for example,
-    // capture's URL routing fallback and gkeep's vault-only source). If the
-    // document cannot be parsed at all, there is no readable timezone value
-    // to validate; preserve those command-specific config behaviors. A
-    // syntactically valid but invalid `timezone:` value still returns a clear
-    // config error below.
     let Ok(config) = serde_yaml::from_str::<RawDayTimezone>(text) else {
         return Ok(None);
     };
+    parse_day_timezone_value(config.timezone, path)
+}
 
-    let Some(value) = config.timezone else {
+pub(crate) fn parse_day_timezone_value(
+    timezone: Option<serde_yaml::Value>,
+    path: &Path,
+) -> Result<Option<Tz>, ConfigError> {
+    let Some(value) = timezone else {
         return Ok(None);
     };
+    if value.is_null() {
+        return Ok(None);
+    }
     let Some(value) = value.as_str() else {
         return Err(ConfigError::Invalid(format!(
             "timezone in {} must be an IANA timezone name",

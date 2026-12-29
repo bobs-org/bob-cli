@@ -52,8 +52,10 @@ fn frontmatter_year(id: PeriodId) -> String {
 }
 
 fn frontmatter_all_time() -> String {
-    "---\nparent: \"[[root]]\"\ntype: \"[[day]]\"\nid: all_time\naliases:\n  - \"All time\"\ntags:\n  - all-time\n---"
-        .to_string()
+    format!(
+        "---\nparent: \"[[{}]]\"\ntype: \"[[day]]\"\nid: all_time\naliases:\n  - \"All time\"\ntags:\n  - all-time\n---",
+        crate::native::vault_root::stem(),
+    )
 }
 
 fn week_nav(id: PeriodId) -> String {
@@ -199,10 +201,11 @@ fn render_year(id: PeriodId) -> String {
 }
 
 fn render_all_time() -> String {
+    let vault_root_stem = crate::native::vault_root::stem();
     let parts = vec![
         frontmatter_all_time(),
         "# All time".to_string(),
-        "[[root|↑ root]]".to_string(),
+        format!("[[{vault_root_stem}|{}]]", labels::up_label(None)),
         "```bob-stats-strip\n\n```".to_string(),
         "## Years\n\n```bob-period-parts\n\n```".to_string(),
         "## Notes".to_string(),

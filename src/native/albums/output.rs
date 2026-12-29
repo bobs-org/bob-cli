@@ -86,7 +86,9 @@ pub(crate) fn print_list(
                         None => styler.bold(root),
                     }
                 }
-                ListGroupKey::RootAlbums => styler.bold("Root"),
+                ListGroupKey::RootAlbums => {
+                    styler.bold(crate::native::vault_root::label())
+                }
                 ListGroupKey::InvalidOrUnowned => {
                     styler.bold("invalid / unowned")
                 }
@@ -215,7 +217,10 @@ fn print_slice_rows(
             .map(|age| format!("  {age}"))
             .unwrap_or_default();
         let issues = issue_marker(entry);
-        println!("  {emoji} {title}  {stem}  🌳 ROOT  {counts}{age}{issues}");
+        let badge = crate::native::vault_root::label().to_ascii_uppercase();
+        println!(
+            "  {emoji} {title}  {stem}  🌳 {badge}  {counts}{age}{issues}"
+        );
     }
 }
 

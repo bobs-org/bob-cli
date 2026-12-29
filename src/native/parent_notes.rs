@@ -250,7 +250,10 @@ impl ParentError {
                         noun,
                         owner.as_deref(),
                     ),
-                    None => match owner.as_deref() {
+                    None => match owner
+                        .as_deref()
+                        .filter(|route| !crate::native::vault_root::is_vault_root_route(route))
+                    {
                         Some(route) => format!(
                             "{label} is an album and holds no tasks — fix the album and use its owner @{route} for tasks"
                         ),

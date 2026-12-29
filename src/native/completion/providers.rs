@@ -179,9 +179,9 @@ fn album_stems(bob_dir: &Path) -> Vec<String> {
 }
 
 /// Areas and projects that can own a new album, as extensionless
-/// vault-relative paths. `root` is always offered for a root album even
-/// when `root.md` is missing; create still refuses a missing vault root.
-/// Read-only scan; never broadens the task-route provider.
+/// vault-relative paths. The configured vault root is always offered for a
+/// root album even when its file is missing; create still refuses a missing
+/// vault root. Read-only scan; never broadens the task-route provider.
 fn album_parents(bob_dir: &Path) -> Vec<String> {
     let snapshot =
         crate::native::notebooks::snapshot::VaultSnapshot::load_read_only(
@@ -189,7 +189,7 @@ fn album_parents(bob_dir: &Path) -> Vec<String> {
         );
     let mut lines = Vec::new();
     if let Some(line) = protocol::candidate_line(
-        OsStr::new("root"),
+        OsStr::new(crate::native::vault_root::stem()),
         "vault root (root album)",
         "album parents",
         false,
@@ -200,14 +200,14 @@ fn album_parents(bob_dir: &Path) -> Vec<String> {
     let mut projects = Vec::new();
     for (path, file) in &snapshot.files {
         let slashed = path.to_string_lossy().replace('\\', "/");
+        if crate::native::vault_root::is_vault_root_path(&slashed) {
+            continue;
+        }
         let relative = slashed
             .strip_suffix(".md")
             .or_else(|| slashed.strip_suffix(".MD"))
             .unwrap_or(&slashed)
             .to_owned();
-        if relative == "root" {
-            continue;
-        }
         match file.lite.kind {
             crate::native::notebooks::snapshot::LiteKind::Area => areas.push((
                 relative,

@@ -23,7 +23,7 @@ You need three things:
 - **The same Bob everywhere.** Update `bob` and the plugins on every computer first. An
   older `bob` closes a question without asking.
 - **The album.** Add the [answer album frontmatter](../questions.md#answer-album)
-  to `question.md` beside `root.md`.
+  to `question.md` beside the [vault root](../reference/vault-format.md#vault-root).
 - **The switch.** Add the type and the block to
   [Bob's config](../reference/configuration.md):
 

@@ -140,7 +140,7 @@ body, spacing, comment, and order changes; semantic changes alter the digest.
 
 `roles` is the authority for both `show` and every update operation. Kinds
 resolve from canonical subjects, canonical records and albums through the
-existing rules, bank from the bank hub rule, root by its exact `root.md` path
+existing rules, bank from the bank hub rule, root by the exact configured vault-root path
 beside the bank check and before any frontmatter classification,
 and area/project/notebook/prose through
 the existing predicates. A `type: [[ref]]` note is `reference` only when it is
@@ -205,12 +205,14 @@ its `bank` key stays card-owned with editor `=`, and it exposes no settings cont
 The Bank Card is gated by `props_v1` and ignores any legacy Area contract. `setting.*`
 ops on `bank.md` refuse with `prop_setting_disabled`.
 
-`root.md` is the untyped, parentless, taskless vault root: its `note_kind` is
-`root`, matched by path — an area-typed `root.md` is still `root`, and
-`sub/root.md` never is. `summary` and `aliases` stay loose. A `type` or
-`parent` key on the root keeps its value and carries a diagnostic
-("root.md is the untyped vault root; identity is its path — remove `type:`",
-"root.md is where every parent chain ends — remove `parent:`"). Root exposes
+The [vault root](reference/vault-format.md#vault-root) (`root.md` by default,
+configured by [`vault.root_file`](reference/configuration.md#vault)) is untyped,
+parentless, and taskless: its `note_kind` is `root`, matched by exact top-level
+path — an area-typed vault root is still `root`, and a nested namesake never is.
+`summary` and `aliases` stay loose. A `type` or `parent` key on the vault root
+keeps its value and carries a diagnostic naming its file
+("`<root_file>.md` is the untyped vault root; identity is its path — remove `type:`",
+"`<root_file>.md` is where every parent chain ends — remove `parent:`"). Root exposes
 no settings contract, so `setting.*` ops refuse through the existing refusal
 for kinds without settings.
 

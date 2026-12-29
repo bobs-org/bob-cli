@@ -342,8 +342,8 @@ pub(crate) struct CompletionRouteInventory {
     pub(crate) report: CaptureTargetsReport,
     pub(crate) prose: Vec<ProseRouteTarget>,
     /// Task-home facts keyed by row route, filled only `with_homes`. Rows
-    /// absent here are not task homes: records, notebooks, the vault root
-    /// `root.md`, and a default inbox row with no area or project note.
+    /// absent here are not task homes: records, notebooks, the vault root,
+    /// and a default inbox row with no area or project note.
     pub(crate) homes: HashMap<String, HomeRowFacts>,
 }
 
@@ -473,7 +473,7 @@ fn scan_completion_route_inventory_inner(
 
 /// Note type, summary, and (optionally) role for every area and project
 /// capture row, read from the already-loaded snapshot with no body reads.
-/// The exact vault root `root.md` is never a home, whatever its
+/// The exact configured vault root is never a home, whatever its
 /// frontmatter says. The default inbox row counts only when its note is an
 /// area or open project.
 fn collect_home_row_facts(

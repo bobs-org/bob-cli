@@ -166,7 +166,7 @@ pub(crate) fn collect_problems(
         let is_all_time = matches!(id, PeriodId::AllTime);
         let expected_parent = match id.parent() {
             Some(parent) => format!("[[{}]]", parent.link_target()),
-            None => "[[root]]".to_string(),
+            None => format!("[[{}]]", super::super::vault_root::stem()),
         };
         let parent = parsed
             .frontmatter
@@ -180,7 +180,7 @@ pub(crate) fn collect_problems(
             format!("[[{}]]", super::super::vault_root::LEGACY_VAULT_ROOT_STEM);
         if is_all_time && (parent == expected_parent || parent == legacy_parent)
         {
-            // Accepted: `[[root]]`, or temporarily `[[org]]`.
+            // Accepted: configured vault root, or temporarily `[[org]]`.
         } else if parent != expected_parent {
             problems.push(Problem {
                 kind: ProblemKind::WrongParent,
@@ -191,7 +191,9 @@ pub(crate) fn collect_problems(
                     format!("parent is {parent} (expected {expected_parent})")
                 },
                 fix: if is_all_time {
-                    "set parent: \"[[root]]\" (bob periods migrate does not rewrite all_time's parent)".to_string()
+                    format!(
+                        "set parent: \"{expected_parent}\" (bob periods migrate does not rewrite all_time's parent)"
+                    )
                 } else {
                     "run bob periods migrate".to_string()
                 },

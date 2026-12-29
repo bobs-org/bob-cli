@@ -371,7 +371,7 @@ fn build_graph(
     }
 
     for entry in &registry.albums {
-        // Root albums live directly under `root.md`, which never stores a
+        // Root albums live directly under the vault root, which never stores a
         // `## Albums` catalog, and root-album slices are never written into
         // area notes' stored callouts.
         if entry.parent_kind == Some("root") {

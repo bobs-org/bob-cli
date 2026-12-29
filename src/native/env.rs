@@ -3,8 +3,6 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
-    time::UNIX_EPOCH,
 };
 
 #[cfg(unix)]
@@ -561,73 +559,14 @@ pub(crate) fn next_day_boundary_utc(
 }
 
 /// The config `timezone` that defines Bob's day, or `None` for the host
-/// zone. Startup validation already rejected an invalid name. The config
-/// path and its length/mtime fingerprint keep repeated clock reads from
-/// reparsing YAML while still observing in-process config changes.
+/// zone. Startup validation already rejected an invalid name. The shared
+/// startup config cache keeps repeated clock reads from reparsing YAML
+/// while still observing in-process config changes.
 pub fn configured_timezone() -> Option<Tz> {
     let path = super::config::config_path();
-    let fingerprint = timezone_config_fingerprint(&path);
-    static CACHE: OnceLock<Mutex<Option<CachedTimezone>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-    if let (Some(fingerprint), Some(entry)) =
-        (fingerprint.as_ref(), cache.as_ref())
-        && entry.path == path
-        && entry.fingerprint == *fingerprint
-    {
-        return entry.timezone;
-    }
-
-    let timezone =
-        super::config::load_day_timezone(&path).unwrap_or_else(|error| {
-            panic!("invalid Bob timezone configuration: {error}")
-        });
-    if let Some(fingerprint) = fingerprint {
-        *cache = Some(CachedTimezone {
-            path,
-            fingerprint,
-            timezone,
-        });
-    }
-    timezone
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum TimezoneConfigFingerprint {
-    Missing,
-    Present { len: u64, mtime_ns: u128 },
-}
-
-struct CachedTimezone {
-    path: PathBuf,
-    fingerprint: TimezoneConfigFingerprint,
-    timezone: Option<Tz>,
-}
-
-fn timezone_config_fingerprint(
-    path: &Path,
-) -> Option<TimezoneConfigFingerprint> {
-    match std::fs::metadata(path) {
-        Ok(metadata) => {
-            let mtime_ns = metadata
-                .modified()
-                .ok()?
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_nanos();
-            Some(TimezoneConfigFingerprint::Present {
-                len: metadata.len(),
-                mtime_ns,
-            })
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Some(TimezoneConfigFingerprint::Missing)
-        }
-        Err(_) => None,
-    }
+    super::config::load_day_timezone(&path).unwrap_or_else(|error| {
+        panic!("invalid Bob timezone configuration: {error}")
+    })
 }
 
 fn localized_datetime(

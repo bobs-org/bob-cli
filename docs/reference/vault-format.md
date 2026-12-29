@@ -271,8 +271,8 @@ an existing Review row can stay there even while Plan counts it as Pending.
 
 Frontmatter `type: "[[area]]"`. An ongoing sphere of responsibility with no
 end state and no `^prj` task. `parent` names the area it sits under
-(`"[[root]]"` for a top-level area). Root-level area notes are `@route`
-capture targets.
+(the [vault root](#vault-root), `"[[root]]"` by default, for a top-level area).
+Root-level area notes are `@route` capture targets.
 
 ```yaml
 ---
@@ -286,7 +286,7 @@ Optional `summary:` describes the area's scope in one plain line.
 Missing summaries are valid; `area_summary_long` and `area_summary_multiline`
 warn above 140 characters or across lines.
 
-The untyped `root.md` ends area ancestry: its `parent:` is ignored and it
+The untyped vault root ends area ancestry: its `parent:` is ignored and it
 never becomes a catalog row. With top-level areas, it hosts a `## Areas`
 catalog of the whole forest. Areas with valid child areas host descendant
 catalogs. Bob owns only the `> [!areas]` callout.
@@ -470,7 +470,8 @@ Choices accept `label`, `parent`, and `description`; records store keys, not pat
 `index_by` / `index_facets` control subgroups and facets, and
 `prose` names [its note](../records.md#prose-albums).
 
-With `parent: "[[root]]"`, a [root album](../records.md#root-albums) needs
+With its `parent` set to the [vault root](#vault-root) (`"[[root]]"` by default),
+a [root album](../records.md#root-albums) needs
 exactly one of these fields, marked `required: true`, with a single value
 and no default. Walks group by that field unless overridden.
 
@@ -671,35 +672,19 @@ Starting that `MEET` writes the linked event span and records an off-clock run
 with `[off:: Nm]`: [MEET starts follow the
 calendar](../capture.md#meet-starts-follow-the-calendar).
 
-`bob gcal sync` writes rows in this shape, with a blank line between the
-`## Events` heading and the section's first line. That first line is Bob's
-Events stamp: which Google account last synced the section, and when. A written Event Task carries a
-`📅` identity badge (Google's event link, also the adoption key), an optional
-`📹` join badge, and an optional `📍` maps badge for a non-URL location (the
-`📅`/`📹`/`📍` badges are plain `[emoji](url)` links with no link title), then
-` #off` for Google off-clock events (`#on` is the on-clock override; Google
-also accepts deprecated `#offclock`, `#off-clock`, and `#untracked`), then
-`[buffer:: -30m +15m]` for buffered events (each
-side omitted when zero; no field without buffers), then `[root::]`, then
-`[type:: MEET]` only when needed, then a `^block-id` minted from the bare
-title, unique within the note. A row from a
-non-primary calendar starts its Google-owned title span with that calendar's
-configured mark (`- **all day** 🎂 Ava's Birthday [📅](…)`); primary rows are
-unmarked. When the Google event has a human
-description, sync writes it as flat first-child bullets under the row (see
-[Description bullets](../gcal.md#description-bullets)), led by `↤`/`↦`
-buffer-reason bullets. The buffer widens
-the span the event occupies (sync phases, MEET filing) while the bold span
-keeps the meeting time. A written context row carries
-the span (`**all day**` or `**HHMM-HHMM**`) plus optional `· *day N of M*`,
-`· *maybe*`, or `· *free*` tags and the `📅` badge, and never carries
-an off-clock tag or `[buffer::]`. Event Tasks linked under
-an open MEET show `[*]`; a row first synced after its event ended shows
-`[x]` with `[completion:: YYYY-MM-DD]` for the note's day under a closed MEET.
-Titles are data: `#task`, trailing `^id`, `%%`, `::`, `🔁`, Tasks
-emoji, and leading markers are escaped or neutralized, and a resolved
-`@route` token is stripped from the title. Off-clock aliases are stripped
-before the route is read.
+`bob gcal sync` writes rows after a blank line and an Events stamp (account and
+time). Event Tasks carry a `📅` link (adoption key), optional `📹` join and
+`📍` maps `[emoji](url)` badges, `#off`/`#on` (deprecated aliases accepted),
+`[buffer:: -30m +15m]` when buffered (widening occupied spans while bold keeps
+meeting time), `[root::]`, `[type:: MEET]` when needed, and a unique `^block-id`.
+Non-primary calendars prepend their mark (`- **all day** 🎂 …`). Descriptions
+land as flat child bullets led by `↤`/`↦` buffer reasons
+([Description bullets](../gcal.md#description-bullets)). Context rows carry
+`**all day**` or `**HHMM-HHMM**`, optional `· *day N of M*`/`*maybe*`/`*free*`,
+and `📅`, without `#off` or `[buffer::]`. Open MEET links show `[*]`; rows
+first synced after end show `[x]` with `[completion:: YYYY-MM-DD]`. Titles
+escape `#task`, `^id`, `%%`, `::`, `🔁`, Tasks emoji, and leading markers, and
+strip resolved `@route` and off-clock aliases.
 
 Contract: [Event Task](glossary.md#event-task), [Bob Gcal](../gcal.md#sync).
 
@@ -809,31 +794,40 @@ See [Books](../books.md).
 
 ### Period notes
 
-Daily notes belong to ISO weeks (Monday–Sunday), then quarters,
-week-years, `all_time`, and `root`. Folders use the calendar year; `YYYY`
-is the ISO week-year. Quarters group weeks 1–13, 14–26, 27–39, 40–52/53,
-not calendar months.
+Daily notes belong to ISO weeks (Monday–Sunday), quarters, week-years,
+`all_time`, and the vault root. Folders use the calendar year; `YYYY` is the
+ISO week-year. Quarters group weeks 1–13, 14–26, 27–39, 40–52/53.
 
 | Period | Path | Parent |
 | --- | --- | --- |
 | Week | `YYYY/YYYY-Www.md` | Its quarter |
 | Quarter | `YYYY/YYYY-Qn.md` | `YYYY.md` |
 | Year | `YYYY.md` | `all_time.md` |
-| All time | `all_time.md` | `root.md` |
+| All time | `all_time.md` | Vault root (`root.md` by default) |
 
-These notes use `type: "[[day]]"` and hold no tasks. `bob periods ensure`
-creates missing notes and fills empty or frontmatter-only stubs; existing
-body content stays intact. `bob periods draft` writes a day's summary, or a
-closed period's `summary` plus `## Review` body when eligibility allows. All
-time has no Review. Intentions, reflection, and Notes are user-owned. See
-[Period notes](../periods.md) for scaffolds and review states.
+Period notes use `type: "[[day]]"` and hold no tasks. `bob periods ensure`
+creates or fills stubs; `bob periods draft` drafts summaries and `## Review`
+(except All time). Intentions, reflection, and Notes are user-owned. See
+[Period notes](../periods.md).
 
 ### Vault root
 
-`root.md` is the [vault root](https://bobs-org.github.io/reference/plugins/root-card/):
-the untyped, parentless, taskless hub where every
-`parent:` chain ends. Path-identified, with `aliases: [org]`; `@root` refuses
-tasks (`root_holds_no_tasks` → `@mac_inbox`).
+The [vault root](https://bobs-org.github.io/reference/plugins/root-card/) is
+the untyped, parentless, taskless hub at the top-level note named by
+[`vault.root_file`](configuration.md#vault) (`root.md` by default). Identity
+is exact `<root_file>.md` (nested namesakes never match; stray `type:` is
+ignored); `@<root_file>` refuses tasks (`root_holds_no_tasks` → `@mac_inbox`).
+
+Rename steps:
+
+1. Pause writers and capture (close Obsidian outside the rename, hold vault sync, avoid `bob nightly`).
+2. Move the note to `<new>.md` and retarget child `parent:` links, `all_time.md`, and templates.
+3. Sync all hosts and confirm no conflicts.
+4. Set `vault.root_file: <new>` in `config.yml` on each host.
+5. Reload Obsidian and restart Bob Mac Capture.
+6. Verify with `areas list|check`, `areas|albums sync -d`, `props show`, and `capture -d "@<new> test"`.
+
+**Warning:** after switching off `root`, a stale `@root` capture targets top-level `root.md` and can create a note.
 
 ### Mail notes
 
@@ -873,8 +867,8 @@ vault/
 ├── 2026/2026-W43.md         # ISO week note
 ├── 2026/2026-Q4.md          # 13-week quarter (plus W53 in Q4)
 ├── 2026.md                 # ISO year note
-├── all_time.md             # period-tree root beneath root.md
-├── root.md                 # vault root: untyped, parentless, taskless hub
+├── all_time.md             # period-tree root beneath the vault root
+├── root.md                 # vault root (default; set by vault.root_file): untyped, parentless, taskless hub
 ├── dash.md                  # dashboard (not a capture route)
 ├── done/                    # bob task archive
 ├── ref/                     # generated reference notes

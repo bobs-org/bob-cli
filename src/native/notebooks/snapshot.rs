@@ -32,6 +32,15 @@ pub(crate) const SNAPSHOT_NAMESPACE: &str = "snapshot-facts";
 const SNAPSHOT_SCHEMA: u32 = 2;
 const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v2";
 
+fn snapshot_input_fingerprint() -> Vec<u8> {
+    let stem = crate::native::vault_root::stem().as_bytes();
+    let mut input = Vec::with_capacity(SNAPSHOT_INPUT.len() + 1 + stem.len());
+    input.extend_from_slice(SNAPSHOT_INPUT);
+    input.push(0);
+    input.extend_from_slice(stem);
+    input
+}
+
 /// Note-local facts cached per file. Cross-note classification (the
 /// whole-vault `record_ids` set) is rebuilt after loading, so an album noun
 /// change reclassifies unchanged record notes without re-reading them.
@@ -144,13 +153,14 @@ impl VaultSnapshot {
             .iter()
             .map(|relative| bob_dir.join(relative))
             .collect();
+        let snapshot_input = snapshot_input_fingerprint();
         let load_facts = if read_only {
             vault_cache::load_namespace_lenient_read_only(
                 bob_dir,
                 &absolute_paths,
                 SNAPSHOT_NAMESPACE,
                 SNAPSHOT_SCHEMA,
-                SNAPSHOT_INPUT,
+                &snapshot_input,
                 parse_snapshot_fact,
             )
         } else {
@@ -159,7 +169,7 @@ impl VaultSnapshot {
                 &absolute_paths,
                 SNAPSHOT_NAMESPACE,
                 SNAPSHOT_SCHEMA,
-                SNAPSHOT_INPUT,
+                &snapshot_input,
                 parse_snapshot_fact,
             )
         };
@@ -677,5 +687,53 @@ pub(crate) fn first_alias(contents: &str) -> Option<String> {
                 .map(str::to_string)
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flipping_only_vault_root_updates_retained_body_across_warm_loads() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "XDG_CACHE_HOME",
+            Some(cache.path().as_os_str()),
+        )]);
+        fs::write(vault.path().join("root.md"), "# Root\n").unwrap();
+        fs::write(vault.path().join("life.md"), "# Life\n").unwrap();
+
+        let root_rw = VaultSnapshot::load(vault.path());
+        assert_eq!(root_rw.contents(Path::new("root.md")), Some("# Root\n"));
+        assert_eq!(root_rw.contents(Path::new("life.md")), None);
+        let root_ro = VaultSnapshot::load_read_only(vault.path());
+        assert_eq!(root_ro.contents(Path::new("root.md")), Some("# Root\n"));
+        assert_eq!(root_ro.contents(Path::new("life.md")), None);
+
+        {
+            let _life =
+                crate::native::vault_root::TestVaultRootGuard::set("life");
+            // Read-only load against a cache warmed under `root` must miss
+            // on the augmented SNAPSHOT_INPUT and retain `life.md` live.
+            let life_ro = VaultSnapshot::load_read_only(vault.path());
+            assert_eq!(
+                life_ro.contents(Path::new("life.md")),
+                Some("# Life\n")
+            );
+            assert_eq!(life_ro.contents(Path::new("root.md")), None);
+
+            let life_rw = VaultSnapshot::load(vault.path());
+            assert_eq!(
+                life_rw.contents(Path::new("life.md")),
+                Some("# Life\n")
+            );
+            assert_eq!(life_rw.contents(Path::new("root.md")), None);
+        }
+
+        let back_ro = VaultSnapshot::load_read_only(vault.path());
+        assert_eq!(back_ro.contents(Path::new("root.md")), Some("# Root\n"));
+        assert_eq!(back_ro.contents(Path::new("life.md")), None);
     }
 }

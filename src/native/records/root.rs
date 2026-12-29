@@ -104,7 +104,10 @@ impl RootProblem {
                 format!("{stem} is an inbox note — {PICK}")
             }
             Self::VaultRoot => {
-                format!("root.md is the vault root, not an area — {PICK}")
+                format!(
+                    "{} is the vault root, not an area — {PICK}",
+                    vault_root::path()
+                )
             }
             Self::OtherNote { stem, kind } => {
                 let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {

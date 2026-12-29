@@ -1597,6 +1597,8 @@ fn album_teaching_detail(
         .unwrap_or(&display)
         .strip_suffix(".md")
         .unwrap_or(&display);
+    let owner = owner
+        .filter(|route| !crate::native::vault_root::is_vault_root_route(route));
     match (noun, owner) {
         (Some(noun), Some(route)) => format!(
             "{display} is an album and holds no tasks — @{stem}/ adds a {noun}; tasks go to @{route}"

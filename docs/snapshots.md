@@ -79,7 +79,7 @@ Nothing is written.
 | Daily note (`YYYY/YYYYMMDD.md`)                          | `daily`     | Daily and period notes are already dated records; vault Git keeps their history.   |
 | Period note (weekly, quarterly, yearly, all-time)        | `period`    | Daily and period notes are already dated records; vault Git keeps their history.   |
 | `bank.md` and bank month notes                           | `bank`      | Bank notes are ledgers; vault Git keeps their history.                             |
-| `root.md`                                                | `root`      | The vault root is a hub, not a document; snapshot an area or project instead.      |
+| The vault root (`root.md` by default)                    | `root`      | The vault root is a hub, not a document; snapshot an area or project instead.      |
 | Mail note (`type: [[mail]]` or a `gmail_thread_id`)      | `mail`      | Mail notes mirror Gmail; snapshot the note you are writing from it.                |
 
 The refusal message is `<note> is <a kind>. <teaching>`, for example

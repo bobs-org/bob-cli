@@ -288,7 +288,7 @@ impl AlbumDeclaration {
     }
 
     /// Whether the album declaration has root-album identity shape (`parent`
-    /// targeting `root.md` with a required scalar `area` or `root` field).
+    /// targeting the vault root with a required scalar `area` or `root` field).
     pub(crate) fn is_root_album_candidate(&self) -> bool {
         self.parent.as_deref().is_some_and(
             crate::native::records::area::parent_raw_targets_vault_root,

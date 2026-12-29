@@ -755,9 +755,13 @@ fn report_base(
     let mut links = Map::new();
     links.insert(
         "parent".to_string(),
-        parent.unwrap_or_else(
-            || json!({ "id": "root", "path": "root.md", "label": "↑ root" }),
-        ),
+        parent.unwrap_or_else(|| {
+            json!({
+                "id": "root",
+                "path": crate::native::vault_root::path(),
+                "label": labels::up_label(None),
+            })
+        }),
     );
     links.insert("prev".to_string(), prev.unwrap_or(Value::Null));
     links.insert("next".to_string(), next.unwrap_or(Value::Null));

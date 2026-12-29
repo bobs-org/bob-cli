@@ -679,14 +679,16 @@ fn resolve_home(
             "destination task home is empty",
         ));
     }
-    if matches!(normalized.to_ascii_lowercase().as_str(), "bank" | "root") {
+    if normalized.eq_ignore_ascii_case("bank") {
         return Err(FlagError::new(
-            if normalized.eq_ignore_ascii_case("bank") {
-                "bank_holds_no_tasks"
-            } else {
-                "root_holds_no_tasks"
-            },
+            "bank_holds_no_tasks",
             format!("{normalized}.md cannot hold tasks"),
+        ));
+    }
+    if crate::native::vault_root::is_vault_root_route(&normalized) {
+        return Err(FlagError::new(
+            "root_holds_no_tasks",
+            format!("{} cannot hold tasks", crate::native::vault_root::path()),
         ));
     }
     if is_daily_note(&normalized) {
@@ -707,11 +709,14 @@ fn resolve_home(
             FlagError::new(parent_error_code(&error), error.message())
         })?;
     if resolved.route.eq_ignore_ascii_case("bank")
-        || resolved.route.eq_ignore_ascii_case("root")
+        || crate::native::vault_root::is_vault_root_route(&resolved.route)
     {
         return Err(FlagError::new(
             "route_invalid",
-            "bank and root notes cannot hold tasks",
+            format!(
+                "bank and {} notes cannot hold tasks",
+                crate::native::vault_root::stem()
+            ),
         ));
     }
     let path = format!("{}.md", resolved.route);

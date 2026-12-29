@@ -215,7 +215,7 @@ impl AlbumRegistry {
                     parent_kind = None;
                 }
                 if parent_kind == Some("root") {
-                    owner = Some(vault_root::VAULT_ROOT_STEM.to_owned());
+                    owner = Some(vault_root::stem().to_owned());
                     root = None;
                     breadcrumb = vec![declaration.title.clone()];
                 } else if let Some(parent) = parent_path.as_ref() {
@@ -639,7 +639,7 @@ fn analyze_direct_parent(
     };
     let path = Path::new(&declaration.path);
     if vault_root::is_vault_root_link_target(&target) {
-        let root_path = PathBuf::from(vault_root::VAULT_ROOT_PATH);
+        let root_path = PathBuf::from(vault_root::path());
         if root_path == path {
             push_finding(
                 findings,

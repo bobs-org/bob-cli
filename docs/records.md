@@ -60,10 +60,10 @@ record:
 ```
 
 - **Parent:** exactly one quoted `"[[stem]]"` that resolves to an area, a
-  project, or the vault root (`root.md`). The chain must reach a Root Parent
+  project, or the [vault root](reference/vault-format.md#vault-root). The chain must reach a Root Parent
   or the vault root and must not cycle. Folder and parent on the record
   schema are derived (`dir` = stem, `parent` = `"[[stem]]"`); they are not
-  album schema keys. An album whose parent is `root.md` is a [root
+  album schema keys. An album whose parent is the vault root is a [root
   album](#root-albums).
 - **Stem / noun:** the stem is a lower-case capture route and cannot be
   `done`, `ref`, a dot folder, or `.bob`. `record.noun` is required
@@ -157,7 +157,7 @@ record:
   `catalogs[].state` as `current`, `missing`, `stale`, or `damaged`. Missing
   and stale warn `album_catalog_stale` with `bob albums sync`; damage errors
   `album_catalog_damaged` and leave the authored region intact. Record
-  capture and `records new|update` never rewrite owner notes. `root.md`
+  capture and `records new|update` never rewrite owner notes. The vault root
   never gets a stored `## Albums` callout. A [root album](#root-albums)
   never writes record-dependent rows into area notes; Area Cards paint those
   slices at render time from `slices[]`.
@@ -603,9 +603,10 @@ the final `vault-sync`; a failure never stops that final publish.
 
 Human `list` groups albums by root with root hues, record and group counts,
 freshness (`today` / `Nd` / `Nw`, using `BOB_NOW` when set), and `!N` / `~N`
-issue markers. Vault-root albums print under a **Root** group rather than
-under `"invalid / unowned"`. With `-a/--area`, that Root group shows each
-matching slice as `🌳 ROOT` plus `N in <Area> / M`. Invalid or unowned
+issue markers. Vault-root albums print under the vault root's display label
+(`Root` by default) rather than under `"invalid / unowned"`. With `-a/--area`,
+that group shows each matching slice with `🌳 <ROOT>` (`🌳 ROOT` by default)
+plus `N in <Area> / M`. Invalid or unowned
 albums get a visible group. Human `check`
 groups findings by album path and ends with an album, record, error, and
 warning summary.
@@ -707,10 +708,11 @@ failure warns without rolling back. Human success ends with a paste-ready nested
 notebook-style envelope with the created `album` identity, `changed`,
 `changes`, `catalogs`, and `findings`. The created album is ready for record
 creation; its index and affected owner catalogs are already synchronized.
-`bob albums create root <stem>` resolves `root` strictly to `root.md`,
+Passing the configured vault root stem (for example `bob albums create root <stem>`
+with the default setting) resolves strictly to the top-level vault root file,
 scaffolds a required scalar `area: { values: area }` field whose description
-is `The life area this record belongs to.`, writes `parent: "[[root]]"`, and
-writes no catalog rows on `root.md`.
+is `The life area this record belongs to.`, writes `parent: "[[<root_file>]]"`, and
+writes no catalog rows on the vault root.
 
 Destination checks for `<stem>.md` and `<stem>.base` ignore case and include
 directories and dangling symlinks.
@@ -731,14 +733,15 @@ is never blocked solely on unrelated failures.
 
 ### Root albums
 
-A **root album** hangs from the vault root: `parent: "[[root]]"` resolves
-strictly to exact `root.md` (never nested `*/root.md`). That parent is
+A **root album** hangs from the [vault root](reference/vault-format.md#vault-root):
+its `parent` resolves strictly to the exact top-level vault root file (never a
+nested namesake). That parent is
 allowed if and only if the schema files its records by exactly one field: `area`
 with `values: area`, or [`root`](#root-fields) with `values: root`. The field is
 scalar, `required: true`, and `list: false`, with no `default:`. An album with
 neither is `album_root_needs_area`. Declaring `values: area` on a non-root album
 is `album_area_needs_root`. The `area` field is locked while the parent is
-`root.md`: `field.remove`, making it optional, or `list: true` refuses
+the vault root: `field.remove`, making it optional, or `list: true` refuses
 `root_album_area_locked`.
 
 `area` values are canonical quoted wikilinks (`"[[dev]]"`). They must
@@ -747,11 +750,11 @@ resolve to a live Area note that is not an inbox (`inbox`, `mac_inbox`,
 `record_area_inbox_forbidden`; a project or other non-area refuses with
 `<stem> is a <kind> — pick an area`. `default:` on an area field is invalid.
 
-`root.md` stores no `## Albums` callout and no separate Albums cabinet. The
+The vault root stores no `## Albums` callout and no separate Albums cabinet. The
 Root Card's derived Branches cabinet lists the album automatically. Area
 notes keep only structurally owned albums in stored `[!albums]` callouts.
 `bob albums list -f json` emits per-area `slices[]`; Area Cards paint
-`🌳 ROOT` slice rows at render time whenever `slice.count > 0`, including
+`🌳 <ROOT>` slice rows at render time whenever `slice.count > 0`, including
 areas with zero owned albums, without writing to those notes. See
 [Areas](areas.md#root-album-slices).
 
@@ -778,7 +781,7 @@ root:
 | --- | --- |
 | Shape | The key is `root`. It holds one required link and has no default. |
 | Accepted | An area that is not an inbox, or a project that is its own root parent, open or closed. |
-| Refused | Inboxes (`record_root_inbox_forbidden`), missing or ambiguous notes (`record_root_missing`), and `root.md` and every other note (`record_root_invalid`). |
+| Refused | Inboxes (`record_root_inbox_forbidden`), missing or ambiguous notes (`record_root_missing`), and the vault root and every other note (`record_root_invalid`). |
 | A sub-project | Refused when written (`record_root_not_root`); the message names the root to use. On a stored record it is only a warning, because a project can move later. Sending the stored value back unchanged is not a new write. |
 | Offered in menus | Open roots only, in root order. |
 | Neither `area` nor `root` | `album_root_needs_area`, with a message that names both choices. |

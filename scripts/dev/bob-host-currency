@@ -54,6 +54,10 @@ Probes:
   task-templates       bob templates add adds a template's task once and then
                        reports it as existing, in a throwaway vault with its
                        own config and state under the host's temp directory
+  vault-root-file      bob areas list reads vault.root_file: life from an
+                       isolated config and reports life.md as the area-graph
+                       sentinel with one top-level area in a throwaway vault
+                       under the host's temp directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
@@ -477,6 +481,31 @@ esac
 exit 0
 PROBE
             ;;
+        vault-root-file)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault" || exit 1
+printf '%s\n' 'vault:' '  root_file: life' >"$tmp/config.yml" || exit 1
+printf '%s\n' '# Life' >"$vault/life.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[life]]"' '---' '' \
+    '# Probe' >"$vault/probe.md" || exit 1
+out=$(BOB_CONFIG_FILE="$tmp/config.yml" BOB_DIR="$vault" \
+    XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+    BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+    bob areas list -b "$vault" -f json 2>/dev/null) || exit 1
+case $out in
+    *'"path":"life.md"'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"top_level":1'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         *)
             return 1
             ;;
@@ -494,12 +523,13 @@ probe_detail() {
         root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
         question-root) printf "bob questions file -d returns form.root from the question's note" ;;
         task-templates) printf 'bob templates add adds a dated task once' ;;
+        vault-root-file) printf 'bob areas list reports configured life.md with top_level 1' ;;
     esac
 }
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root task-templates)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root task-templates vault-root-file)\n' "$probe" >&2
         exit 2
     fi
 done

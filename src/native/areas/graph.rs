@@ -15,7 +15,7 @@ use crate::native::{
     },
     projects::wikilink_path_target,
     vault_links::{LinkResolution, NoteIndex},
-    vault_root::VAULT_ROOT_PATH,
+    vault_root,
 };
 
 #[derive(Debug, Clone)]
@@ -29,12 +29,13 @@ struct ParentEdge {
 /// tree fields for one immutable vault snapshot.
 ///
 /// The area-graph sentinel is the snapshot file at the exact vault-relative
-/// path `root.md`, the same identity as `vault_root::VAULT_ROOT_PATH`. It is
-/// never found by resolving `[[root]]`: an edge reaches the sentinel only
-/// when the parent resolves to exactly `root.md`.
+/// path returned by `vault_root::path()`. It is never found by resolving a
+/// wikilink: an edge reaches the sentinel only when the parent resolves to
+/// that exact path.
 pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
     let index = snapshot.index();
-    let root_candidate = PathBuf::from(VAULT_ROOT_PATH);
+    let root_path_str = vault_root::path();
+    let root_candidate = PathBuf::from(root_path_str);
     let (root, mut findings) = if snapshot.discovered.contains(&root_candidate)
     {
         (
@@ -51,10 +52,10 @@ pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
                 path: None,
             },
             vec![AreaIssue::warning(
-                VAULT_ROOT_PATH,
+                root_path_str,
                 "area_root_missing",
                 None,
-                "the vault root root.md does not exist",
+                format!("the vault root {root_path_str} does not exist"),
             )],
         )
     };
@@ -71,7 +72,7 @@ pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
         // parent noise.
         if file.lite.kind != LiteKind::Area
             || root_path.as_ref() == Some(path)
-            || path == Path::new(VAULT_ROOT_PATH)
+            || path == Path::new(root_path_str)
             || file.lite.stem.eq_ignore_ascii_case("area")
         {
             continue;
@@ -275,18 +276,11 @@ pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
     }
 }
 
-/// A `root`/`root.md` target with no folder, the vault-root spelling.
-/// `sub/root.md` and the tag page never count: an edge reaches the sentinel
-/// only when the parent resolves to exactly `root.md`.
+/// A configured vault-root target (`<stem>` or `<stem>.md`) with no folder.
+/// Nested namesakes and tag pages never count: an edge reaches the sentinel
+/// only when the parent resolves to the exact top-level vault root.
 fn is_root_target(target: &str) -> bool {
-    if target.contains('/') || target.contains('\\') {
-        return false;
-    }
-    target
-        .strip_suffix(".md")
-        .or_else(|| target.strip_suffix(".MD"))
-        .unwrap_or(target)
-        .eq_ignore_ascii_case("root")
+    vault_root::is_vault_root_link_target(target)
 }
 
 /// A legacy `area`/`area.md` target with no folder, accepted for one train
@@ -351,7 +345,10 @@ fn resolve_edge(
             current,
             "area_parent_unresolved",
             line,
-            "parent does not resolve to the vault root (`root.md`) or an area note",
+            format!(
+                "parent does not resolve to the vault root (`{}`) or an area note",
+                vault_root::path()
+            ),
         ));
         return ParentEdge {
             parent: None,
@@ -421,7 +418,10 @@ fn resolve_edge(
                     current,
                     "area_parent_legacy_root",
                     line,
-                    "top-level areas hang from the vault root; set parent to `\"[[root]]\"`",
+                    format!(
+                        "top-level areas hang from the vault root; set parent to `\"[[{}]]\"`",
+                        vault_root::stem()
+                    ),
                 ));
                 return ParentEdge {
                     parent: root_path.map(Path::to_path_buf),

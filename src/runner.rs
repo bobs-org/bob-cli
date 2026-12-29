@@ -3007,6 +3007,11 @@ fn run_command_or_report(
         return 2;
     }
 
+    if let Err(error) = native::validate_vault_root_file() {
+        eprintln!("{invocation}: {error}");
+        return 2;
+    }
+
     if let Err(error) = bob_env::ensure_bob_cli_cache_dir() {
         eprintln!("{invocation}: {error}");
         return 1;

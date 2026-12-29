@@ -161,12 +161,17 @@ fn parse_fact(
 }
 
 fn settings_fingerprint(settings_bytes: Option<&[u8]>) -> Vec<u8> {
+    let vault_root_stem = crate::native::vault_root::stem().as_bytes();
     let mut fingerprint = Vec::with_capacity(
         RECONCILE_INPUT_PREFIX.len()
+            + 1
+            + vault_root_stem.len()
             + 1
             + settings_bytes.map_or(0, <[u8]>::len),
     );
     fingerprint.extend_from_slice(RECONCILE_INPUT_PREFIX);
+    fingerprint.push(0);
+    fingerprint.extend_from_slice(vault_root_stem);
     fingerprint.push(0);
     match settings_bytes {
         Some(bytes) => fingerprint.extend_from_slice(bytes),
@@ -355,4 +360,61 @@ pub(super) fn catalog_from_cached_facts(
         sources.clone(),
         warnings,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn flipping_only_vault_root_recomputes_reconcile_area_hue() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "XDG_CACHE_HOME",
+            Some(cache.path().as_os_str()),
+        )]);
+        let dev_path = vault.path().join("dev.md");
+        let dev_text =
+            "---\ntype: [[area]]\nparent: \"[[life]]\"\ncolor: blue\n---\n";
+        fs::write(&dev_path, dev_text).unwrap();
+        let cash_path = vault.path().join("cash.md");
+        let cash_text =
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\ncolor: magenta\n---\n";
+        fs::write(&cash_path, cash_text).unwrap();
+
+        let captured = vec![
+            (dev_path, "dev.md".to_owned(), dev_text.as_bytes().to_vec()),
+            (
+                cash_path,
+                "cash.md".to_owned(),
+                cash_text.as_bytes().to_vec(),
+            ),
+        ];
+        let settings =
+            super::super::settings::read_tasks_settings(vault.path());
+
+        let under_root =
+            load_reconcile_facts(vault.path(), &captured, &settings, None)
+                .expect("root facts");
+        assert_eq!(under_root["dev.md"].area_hue, None);
+        assert_eq!(under_root["cash.md"].area_hue, Some(Some(Hue::Magenta)));
+
+        {
+            let _life =
+                crate::native::vault_root::TestVaultRootGuard::set("life");
+            let under_life =
+                load_reconcile_facts(vault.path(), &captured, &settings, None)
+                    .expect("life facts");
+            assert_eq!(under_life["dev.md"].area_hue, Some(Some(Hue::Blue)));
+            assert_eq!(under_life["cash.md"].area_hue, None);
+        }
+
+        let back_to_root =
+            load_reconcile_facts(vault.path(), &captured, &settings, None)
+                .expect("root facts again");
+        assert_eq!(back_to_root["dev.md"].area_hue, None);
+        assert_eq!(back_to_root["cash.md"].area_hue, Some(Some(Hue::Magenta)));
+    }
 }

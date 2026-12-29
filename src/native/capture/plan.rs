@@ -4757,9 +4757,9 @@ fn bank_task_home_refusal(route: &str) -> Option<CaptureError> {
     ))
 }
 
-/// Refuse a task routed at the vault root (`root.md`). Identity is the
-/// route `root`, whatever `root.md`'s frontmatter says and whether or not
-/// the file exists, so `@root` can never fall through to the tag page.
+/// Refuse a task routed at the configured vault root. Identity is the
+/// vault-root route, whatever its file's frontmatter says and whether or not
+/// the file exists, so it can never fall through to a nested namesake.
 /// The root holds no tasks; the one-key fix sends the capture to the inbox.
 fn root_task_home_refusal(route: &str) -> Option<CaptureError> {
     if !capture_language::is_vault_root_route(route) {

@@ -345,7 +345,7 @@ pub(crate) fn album_holds_no_tasks_error(
     noun: &str,
     owner: Option<&str>,
 ) -> String {
-    match owner {
+    match owner.filter(|owner| !is_vault_root_route(owner)) {
         Some(owner) => format!(
             "{stem}.md is an album and holds no tasks — @{stem}/ adds a {noun}; tasks go to @{owner}"
         ),
@@ -367,8 +367,10 @@ pub(crate) fn is_bank_hub_route(route: &str) -> bool {
 }
 
 pub(crate) fn root_holds_no_tasks_error() -> String {
-    "root.md is the vault root and holds no tasks — capture to an area, a project, or @mac_inbox"
-        .to_owned()
+    format!(
+        "{} is the vault root and holds no tasks — capture to an area, a project, or @mac_inbox",
+        crate::native::vault_root::path(),
+    )
 }
 
 pub(crate) fn prose_holds_no_tasks_error(route: &str) -> String {
@@ -377,9 +379,9 @@ pub(crate) fn prose_holds_no_tasks_error(route: &str) -> String {
     )
 }
 
-/// The vault-root route (`root`), whatever `root.md`'s frontmatter says
+/// The configured vault-root route, whatever its file's frontmatter says
 /// and whether or not the file exists. Root identity is path-canonical,
-/// never type-based, so `@root` can never fall through to the tag page.
+/// never type-based, so it can never fall through to a nested namesake.
 pub(crate) fn is_vault_root_route(route: &str) -> bool {
     crate::native::vault_root::is_vault_root_route(route)
 }

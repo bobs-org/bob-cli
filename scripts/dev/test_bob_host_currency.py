@@ -256,6 +256,7 @@ class HostCurrencyTest(unittest.TestCase):
         self.assertIn("root-field", proc.stdout)
         self.assertIn("question-root", proc.stdout)
         self.assertIn("task-templates", proc.stdout)
+        self.assertIn("vault-root-file", proc.stdout)
 
     def test_choice_field_rules_and_root_albums_probes(self) -> None:
         proc = self.currency(
@@ -340,12 +341,29 @@ class HostCurrencyTest(unittest.TestCase):
 
         unknown = self.currency("--probe", "templates", version="bob 0.8.0")
         self.assertEqual(unknown.returncode, 2)
-        self.assertIn("task-templates)", unknown.stderr)
+        self.assertIn("task-templates ", unknown.stderr)
 
         failed = self.currency(
             "--probe", "task-templates",
             version="bob 0.8.0",
             failing_probe="task-templates",
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed", failed.stdout)
+
+    def test_vault_root_file_probe(self) -> None:
+        passed = self.currency("--probe", "vault-root-file", version="bob 0.8.0")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertIn("configured life.md with top_level 1", passed.stdout)
+
+        unknown = self.currency("--probe", "vault-root", version="bob 0.8.0")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("vault-root-file)", unknown.stderr)
+
+        failed = self.currency(
+            "--probe", "vault-root-file",
+            version="bob 0.8.0",
+            failing_probe="vault-root-file",
         )
         self.assertEqual(failed.returncode, 1)
         self.assertIn("failed", failed.stdout)

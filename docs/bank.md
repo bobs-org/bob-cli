@@ -806,7 +806,7 @@ an optional `expect` destination digest. Duplicate `^bank-` IDs, unknown
 selectors, stale row preimages, and invalid option combinations refuse
 with exit 2 and write nothing. Without `-a`, `flag` defaults `-r/--route`
 to `bank.md`'s `parent:` target (typically `cash`), refuses invalid task
-homes (`bank.md`, `root.md`, notebooks, albums, prose, daily notes), mints
+homes (`bank.md`, the vault root, notebooks, albums, prose, daily notes), mints
 a vault-unique `^flag-<8-hex>` ID across active and `done/` notes, and
 creates an unstamped Ready `[ ] #task` carrying `[created_at::]` /
 `[created::]` (no `[fresh::]`, no `#off`, so it enters the `NEW` tier of
