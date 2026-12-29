@@ -6,13 +6,17 @@
 use super::{
     cli::{list_row_json, note_json},
     model::{
-        AgentMode, AgentOrigin, AgentState, ForBeadState, HostOutcome,
-        TaskChangesReason, TaskChangesState, FOR_BEAD_INVALID,
-        FOR_BEAD_STATE_BEAD, ID_MAX_CHARS, TASK_CHANGES_REASON_STATE,
+        AgentMode, AgentOrigin, AgentOutcome, AgentState, ForBeadState,
+        HostOutcome, TaskChangesReason, TaskChangesState, FOR_BEAD_INVALID,
+        FOR_BEAD_STATE_BEAD, ID_MAX_CHARS, RESUME_ACTIVE_STATE,
+        RESUME_CONFLICTS_LOG_SETTLED, RESUME_CONFLICTS_NEXT,
+        RESUME_DISPATCH_ONLY, RESUME_EMPTY, RESUME_REQUEST_REQUIRED,
+        TASK_CHANGES_REASON_STATE,
     },
     note::{
-        apply_update, new_note, parse_note, render_note, Clock, NewAgentNote,
-        RunFacts, TaskChanges, UpdateError, UpdateRequest,
+        apply_update, new_note, parse_note, render_note, Clock, Evidence,
+        EvidenceInput, NewAgentNote, ResumeRefusal, RunFacts, TaskChanges,
+        UpdateError, UpdateRequest,
     },
     store::Located,
 };
@@ -1131,4 +1135,541 @@ fn an_older_generation_changes_no_for_bead_fact() {
     .expect("older request");
     assert!(outcome.stale_run);
     assert!(!outcome.text.contains("for_bead"), "{}", outcome.text);
+}
+
+/// A failed dispatch note carrying end time, reason, agent result, and
+/// host-attested result, plus preserved active metadata and user notes.
+fn failed_dispatch_note() -> String {
+    let base = claimed().replace("## Notes\n", "## Notes\n\nKeep my notes.\n");
+    let running = apply(
+        &base,
+        &UpdateRequest {
+            state: Some(AgentState::Running),
+            for_bead: Some("sase-7qd".to_owned()),
+            for_bead_state: Some(Some(ForBeadState::Working)),
+            report_artifact: Some("research:202612/report.md".to_owned()),
+            facts: RunFacts {
+                host: Some("athena".to_owned()),
+                model: Some("opus".to_owned()),
+                launched_at: Some("2026-12-15T10:03:00-05:00".to_owned()),
+                observed_at: Some("2026-12-15T10:05:00-05:00".to_owned()),
+                ..RunFacts::default()
+            },
+            task_changes: TaskChanges {
+                sent: Some(1),
+                state: Some(Some(TaskChangesState::Sent)),
+                ..TaskChanges::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:05",
+    );
+    apply(
+        &running,
+        &UpdateRequest {
+            state: Some(AgentState::Failed),
+            reason: Some("agent exited 1".to_owned()),
+            outcome: Some(AgentOutcome::Partial),
+            summary: Some("stopped halfway".to_owned()),
+            verify: Some("do not ship".to_owned()),
+            evidence: Some(EvidenceInput {
+                items: vec!["abc1234".to_owned()],
+                ..EvidenceInput::default()
+            }),
+            facts: RunFacts {
+                ended_at: Some("2026-12-15T10:20:30-05:00".to_owned()),
+                host_outcome: Some(HostOutcome::Failed),
+                host_commits: Some(0),
+                host_artifacts: Some(2),
+                ..RunFacts::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:21",
+    )
+}
+
+fn resume_request(state: AgentState, who: &str) -> UpdateRequest {
+    UpdateRequest {
+        state: Some(state),
+        resume: Some(who.to_owned()),
+        ..dispatch()
+    }
+}
+
+#[test]
+fn resume_moves_failed_to_any_active_state_and_clears_old_result() {
+    let failed = failed_dispatch_note();
+    assert_eq!(
+        facts(&failed).ended_at.as_deref(),
+        Some("2026-12-15T10:20:30-05:00")
+    );
+    assert_eq!(facts(&failed).host_outcome.as_deref(), Some("failed"));
+    assert_eq!(facts(&failed).outcome.as_deref(), Some("partial"));
+    assert_eq!(facts(&failed).evidence, 1);
+
+    for target in [
+        AgentState::Claimed,
+        AgentState::Queued,
+        AgentState::Held,
+        AgentState::Running,
+        AgentState::NeedsYou,
+    ] {
+        let mut req = resume_request(target, "coder-2");
+        if target == AgentState::NeedsYou {
+            req.reason = Some("phase 5 asked".to_owned());
+            req.gate_id = Some("ntf-5".to_owned());
+        }
+        let first = apply_update(&failed, &req, &clock("2026-12-15 10:35"))
+            .expect("resume");
+        assert!(first.changed, "{target:?}");
+        assert!(!first.stale_run, "{target:?}");
+        assert_eq!(first.state_before, AgentState::Failed, "{target:?}");
+        assert_eq!(first.events_added, 1, "{target:?}");
+
+        let note = &first.note;
+        assert_eq!(note.facts.state, target);
+        assert_eq!(
+            note.facts.state_since.as_deref(),
+            Some("2026-12-15T10:35:00-05:00")
+        );
+        // Old failure end time, reason, and result are cleared.
+        assert_eq!(note.facts.ended_at, None);
+        assert_eq!(note.facts.outcome, None);
+        assert_eq!(note.facts.summary, None);
+        assert_eq!(note.facts.verify, None);
+        assert_eq!(note.facts.evidence, 0);
+        assert_eq!(note.evidence, Evidence::Unreported);
+        assert_eq!(note.facts.host_outcome, None);
+        assert_eq!(note.facts.host_commits, None);
+        assert_eq!(note.facts.host_artifacts, None);
+        if target == AgentState::NeedsYou {
+            assert_eq!(note.facts.reason.as_deref(), Some("phase 5 asked"));
+            assert_eq!(note.facts.gate_id.as_deref(), Some("ntf-5"));
+        } else {
+            assert_eq!(note.facts.reason, None);
+            assert_eq!(note.facts.gate_id, None);
+        }
+        // Unrelated metadata and user prose stay intact.
+        assert_eq!(
+            note.facts.launched_at.as_deref(),
+            Some("2026-12-15T10:03:00-05:00")
+        );
+        assert_eq!(note.facts.for_bead.as_deref(), Some("sase-7qd"));
+        assert_eq!(note.facts.task_changes_sent, Some(1));
+        assert_eq!(
+            note.facts.report_artifact.as_deref(),
+            Some("research:202612/report.md")
+        );
+        assert!(first.text.ends_with("## Notes\n\nKeep my notes.\n"));
+
+        let last = note.timeline.last().expect("timeline entry");
+        let expected_line = if target == AgentState::NeedsYou {
+            "needs_you (phase 5 asked) · resumed by coder-2".to_owned()
+        } else {
+            format!("{} · resumed by coder-2", target.as_str())
+        };
+        assert_eq!(last.text(), expected_line);
+        assert!(!last.is_pickup());
+
+        // Repeating the resume for the same agent changes nothing, even with
+        // a later clock or a different heartbeat instant.
+        let mut repeat = req.clone();
+        repeat.facts.observed_at = Some("2026-12-15T10:40:00-05:00".to_owned());
+        let again =
+            apply_update(&first.text, &repeat, &clock("2026-12-15 10:40"))
+                .expect("repeat");
+        assert!(!again.changed, "{target:?}");
+        assert_eq!(again.events_added, 0, "{target:?}");
+        assert_eq!(again.text, first.text, "{target:?}");
+
+        // A different agent naming --resume while already active is refused.
+        let other = resume_request(target, "coder-3");
+        assert_eq!(
+            apply_update(&first.text, &other, &clock("2026-12-15 10:41"))
+                .expect_err("different agent refused"),
+            UpdateError::ResumeRefused(ResumeRefusal::WrongState(target))
+        );
+    }
+}
+
+#[test]
+fn a_resumed_run_can_fail_again_resume_again_and_finish_with_a_new_end_time() {
+    let failed = failed_dispatch_note();
+    let resumed = apply(
+        &failed,
+        &UpdateRequest {
+            event: Some("taking over bead".to_owned()),
+            ..resume_request(AgentState::Running, "coder-2")
+        },
+        "2026-12-15 10:35",
+    );
+    assert!(
+        resumed.contains(
+            "- *2026-12-15 10:35* — running · resumed by coder-2 · taking over bead\n"
+        ),
+        "{resumed}"
+    );
+    let failed_again = apply(
+        &resumed,
+        &UpdateRequest {
+            state: Some(AgentState::Failed),
+            reason: Some("timed out".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:50",
+    );
+    assert_eq!(
+        facts(&failed_again).ended_at.as_deref(),
+        Some("2026-12-15T10:50:00-05:00")
+    );
+    let resumed_again = apply(
+        &failed_again,
+        &resume_request(AgentState::Running, "coder-2"),
+        "2026-12-15 11:00",
+    );
+    assert_eq!(facts(&resumed_again).ended_at, None);
+    assert_eq!(facts(&resumed_again).reason, None);
+    let review = apply(
+        &resumed_again,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            outcome: Some(AgentOutcome::Done),
+            summary: Some("Delivered by replacement".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 11:20",
+    );
+    assert_eq!(facts(&review).state, AgentState::Review);
+    assert_eq!(
+        facts(&review).ended_at.as_deref(),
+        Some("2026-12-15T11:20:00-05:00")
+    );
+    assert_eq!(
+        facts(&review).summary.as_deref(),
+        Some("Delivered by replacement")
+    );
+}
+
+#[test]
+fn resume_refuses_every_guarded_violation_and_leaves_plain_updates_unchanged() {
+    let failed = failed_dispatch_note();
+    let at = clock("2026-12-15 10:35");
+
+    // Without --resume, failed -> running is still refused as a regression.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                state: Some(AgentState::Running),
+                ..dispatch()
+            },
+            &at,
+        )
+        .expect_err("regression"),
+        UpdateError::Regression {
+            from: AgentState::Failed,
+            to: AgentState::Running,
+        }
+    );
+
+    // Without --origin dispatch.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                dispatch: false,
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("dispatch only"),
+        UpdateError::InvalidValue(RESUME_DISPATCH_ONLY)
+    );
+
+    // Empty resume text.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &resume_request(AgentState::Running, "   "),
+            &at,
+        )
+        .expect_err("empty"),
+        UpdateError::InvalidValue(RESUME_EMPTY)
+    );
+
+    // Missing target state.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                state: None,
+                resume: Some("coder-2".to_owned()),
+                ..dispatch()
+            },
+            &at,
+        )
+        .expect_err("missing state"),
+        UpdateError::InvalidValue(RESUME_ACTIVE_STATE)
+    );
+
+    // Terminal target states.
+    for terminal in [
+        AgentState::Review,
+        AgentState::ReviewThin,
+        AgentState::Declined,
+        AgentState::Failed,
+        AgentState::Unknown,
+        AgentState::Dropped,
+    ] {
+        assert_eq!(
+            apply_update(&failed, &resume_request(terminal, "coder-2"), &at,)
+                .expect_err("terminal target"),
+            UpdateError::ResumeRefused(ResumeRefusal::TerminalTarget(terminal)),
+            "{terminal:?}"
+        );
+    }
+    assert_eq!(
+        apply_update(
+            &failed,
+            &resume_request(AgentState::Accepted, "coder-2"),
+            &at,
+        )
+        .expect_err("accepted stays reserved"),
+        UpdateError::ReservedState(AgentState::Accepted)
+    );
+
+    // Conflicting options: --log-settled and --next.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                log_settled: true,
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("conflicts log-settled"),
+        UpdateError::InvalidValue(RESUME_CONFLICTS_LOG_SETTLED)
+    );
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                next: Some("sase-k3-2".to_owned()),
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("conflicts next"),
+        UpdateError::InvalidValue(RESUME_CONFLICTS_NEXT)
+    );
+
+    // Missing --request, manual note without a request, and another request.
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                request: None,
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("missing request"),
+        UpdateError::InvalidValue(RESUME_REQUEST_REQUIRED)
+    );
+    let manual_failed = apply(
+        &manual(),
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            state: Some(AgentState::Failed),
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:00",
+    );
+    assert_eq!(
+        apply_update(
+            &manual_failed,
+            &UpdateRequest {
+                run: "run-7f3a".to_owned(),
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("manual note has no request"),
+        UpdateError::ResumeRefused(ResumeRefusal::NoRequest)
+    );
+    assert_eq!(
+        apply_update(
+            &failed,
+            &UpdateRequest {
+                request: Some(OTHER_REQUEST.to_owned()),
+                ..resume_request(AgentState::Running, "coder-2")
+            },
+            &at,
+        )
+        .expect_err("other request"),
+        UpdateError::ResumeRefused(ResumeRefusal::OtherRequest {
+            stored: REQUEST.to_owned(),
+            given: OTHER_REQUEST.to_owned(),
+        })
+    );
+
+    // Logged, replaced (next), redo-pending (change_request), and dropped notes.
+    let logged_failed = failed.replacen(
+        "\n---\n<!--",
+        "\nlogged_at: \"2026-12-15T10:22:00-05:00\"\nlogged_state: failed\n---\n<!--",
+        1,
+    );
+    assert_eq!(
+        apply_update(
+            &logged_failed,
+            &resume_request(AgentState::Running, "coder-2"),
+            &at,
+        )
+        .expect_err("logged"),
+        UpdateError::ResumeRefused(ResumeRefusal::Logged {
+            logged_at: "2026-12-15T10:22:00-05:00".to_owned(),
+        })
+    );
+    let replaced_failed = apply(
+        &failed,
+        &UpdateRequest {
+            next: Some("sase-k3-2".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:22",
+    );
+    assert_eq!(
+        apply_update(
+            &replaced_failed,
+            &resume_request(AgentState::Running, "coder-2"),
+            &at,
+        )
+        .expect_err("replaced"),
+        UpdateError::ResumeRefused(ResumeRefusal::Replaced {
+            next: "sase-k3-2".to_owned(),
+        })
+    );
+    let redo_failed = failed.replacen(
+        "\n---\n<!--",
+        "\nchange_request: req-redo-1\n---\n<!--",
+        1,
+    );
+    assert_eq!(
+        apply_update(
+            &redo_failed,
+            &resume_request(AgentState::Running, "coder-2"),
+            &at,
+        )
+        .expect_err("redo pending"),
+        UpdateError::ResumeRefused(ResumeRefusal::RedoPending {
+            id: "req-redo-1".to_owned(),
+        })
+    );
+    let dropped = apply(
+        &failed,
+        &UpdateRequest {
+            state: Some(AgentState::Dropped),
+            ..dispatch()
+        },
+        "2026-12-15 10:22",
+    );
+    assert_eq!(
+        apply_update(
+            &dropped,
+            &resume_request(AgentState::Running, "coder-2"),
+            &at,
+        )
+        .expect_err("dropped"),
+        UpdateError::ResumeRefused(ResumeRefusal::Dropped)
+    );
+
+    // Every other state besides failed (including fresh active states and
+    // other terminal states) is refused.
+    for other_state in [
+        AgentState::Claimed,
+        AgentState::Queued,
+        AgentState::Held,
+        AgentState::Running,
+        AgentState::NeedsYou,
+        AgentState::Review,
+        AgentState::ReviewThin,
+        AgentState::Declined,
+        AgentState::Unknown,
+        AgentState::Accepted,
+    ] {
+        let mut note = parse_note(&claimed()).expect("parse").note;
+        note.facts.state = other_state;
+        let text = render_note(&note);
+        assert_eq!(
+            apply_update(
+                &text,
+                &resume_request(AgentState::Running, "coder-2"),
+                &at,
+            )
+            .expect_err("wrong state"),
+            UpdateError::ResumeRefused(ResumeRefusal::WrongState(other_state)),
+            "{other_state:?}"
+        );
+    }
+
+    // Once a resumed run moves to another state and back, the old resume is no
+    // longer the latest transition and cannot be replayed.
+    let resumed = apply(
+        &failed,
+        &resume_request(AgentState::Running, "coder-2"),
+        "2026-12-15 10:35",
+    );
+    let asked = apply(
+        &resumed,
+        &UpdateRequest {
+            state: Some(AgentState::NeedsYou),
+            reason: Some("question".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:40",
+    );
+    let running_again = apply(
+        &asked,
+        &UpdateRequest {
+            state: Some(AgentState::Running),
+            ..dispatch()
+        },
+        "2026-12-15 10:45",
+    );
+    assert_eq!(
+        apply_update(
+            &running_again,
+            &resume_request(AgentState::Running, "coder-2"),
+            &clock("2026-12-15 10:46"),
+        )
+        .expect_err("not the latest transition"),
+        UpdateError::ResumeRefused(ResumeRefusal::WrongState(
+            AgentState::Running
+        ))
+    );
+}
+
+#[test]
+fn resume_agent_name_is_rendered_inert_and_repeats_cleanly() {
+    let failed = failed_dispatch_note();
+    let hostile = "coder #task [[secret]] <% tp %> ^blk\nsecond";
+    let resumed = apply(
+        &failed,
+        &resume_request(AgentState::Running, hostile),
+        "2026-12-15 10:35",
+    );
+    let last = parse_note(&resumed)
+        .expect("parse")
+        .note
+        .timeline
+        .pop()
+        .expect("entry");
+    let text = last.text();
+    assert!(text.starts_with("running · resumed by "), "{text}");
+    assert!(!text.contains("[[secret]]"), "{text}");
+    assert!(!text.contains("<%"), "{text}");
+    assert!(!text.contains('\n'), "{text}");
+    assert!(text.contains(r"\#task"), "{text}");
 }

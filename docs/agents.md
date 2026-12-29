@@ -242,8 +242,9 @@ A dispatch state needs a [claim](#claim) or `bob agents update --origin
 dispatch` on the [writer](#writer-pin) host; any other update refuses it
 with `reserved_state`, as it refuses `accepted`. `accepted` is written only
 by [accept](#accept), never by `update`. Within one run a terminal state
-never returns to an active one (`state_regression`), though it may settle
-into another terminal state.
+never returns to an active one (`state_regression`), except when `-O dispatch`
+passes `--resume AGENT` to move `failed` back to an active state for the same
+request; a terminal state may still settle into another terminal state.
 
 ## Body {#body}
 
@@ -391,6 +392,7 @@ under the vault lock, with an atomic write, and never commits:
 | `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
 | `-F ID`, `--for-bead` | `for_bead`, the ID of [another bead](#for-bead) the run works on (1–128 of `A–Za-z0-9._:-`); empty clears it. A changed or cleared ID also clears `for_bead_state`, unless the update sets that too |
 | `-L`, `--log-settled` | `log_settled_at`, the time of this update. Only on a [logged](#logged) note, else `invalid_value`. The first time stands, so a repeat changes nothing. It works in every state, also `dropped`, and adds no timeline entry |
+| `-U AGENT`, `--resume` | Resumes a `failed` dispatch run back to an active state (`claimed`, `queued`, `held`, `running`, or `needs_you`) for the same `-q` request. Refuses without `-O dispatch`, on a non-owning machine, from any other state, for another request, or on a [logged](#logged), dropped, replaced (`next`), or redo-pending (`change_request`) note. Clears `ended_at`, `reason`, `outcome`, `summary`, `verify`, `evidence`, `host_outcome`, `host_commits`, and `host_artifacts`, and appends one `<state>[ (<reason>)] · resumed by <AGENT>` timeline entry. Repeating it for the same agent and state changes nothing |
 | `-B STATE`, `--for-bead-state` | Sets `for_bead_state` to `working`, `closed`, `closed_elsewhere`, or `open`. An empty value clears it. The note must have a `for_bead` after the update |
 
 The [task change](#task-changes) and [bead](#for-bead) options add no timeline
@@ -1674,24 +1676,24 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |
 | `agent_note_damaged` | 2 | Missing identity keys or damaged markers |
 | `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
-| `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, or `--expect-state` no longer matches |
+| `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, `--expect-state` no longer matches, or `update --resume` on a dropped, replaced (`next`), or non-`failed` note |
 | `run_log_off` | 2 | `drop --log` without [`agents.run_log`](reference/configuration.md#agents) |
 | `run_manual` | 2 | `drop --log` on a run that was bound by hand |
 | `run_not_started` | 2 | `drop --log` on a run that never started |
 | `agent_not_linked` | 2 | `drop --log` on a run that its task line does not link |
-| `state_regression` | 2 | A terminal state would return to an active one |
+| `state_regression` | 2 | A terminal state would return to an active one without `update --resume` |
 | `agent_refused` | 2 | An agent ran `accept`, `drop`, or `redo` |
-| `run_logged` | 2 | `accept` or `redo` on a run that is filed in its task's [Agent Log](#logged) |
-| `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace`, or `drop --log` while one is pending |
+| `run_logged` | 2 | `accept`, `redo`, or `update --resume` on a run that is filed in its task's [Agent Log](#logged) |
+| `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace`, or `drop --log` or `update --resume` while one is pending |
 | `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
 | `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
+| `invalid_value` | 2 | `-r`, `-q`, `-U`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `--resume` lacks an active `-s` or `-q`, targets a manual note without a request, or combines with `--next` or `--log-settled`, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or the digest for `requests -a` or `requests -i` no longer matches the task block |
 | `invalid_digest`, `attachment_*`, `image_*` | 2 | The [guarded file read](#guarded-task-image-reads) has an invalid index, format, or digest, or the file is unsupported, unsafe, missing, ambiguous, non-regular, too large, or changed |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task, or `drop --log` a run of one |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
-| `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead. Or another claim of the task is [still queued](#queued-waits), or this one was dismissed |
+| `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead, or `update --resume` names another request. Or another claim of the task is [still queued](#queued-waits), or this one was dismissed |
 | `note_queue_pending` | 1 | A [queued change](#queued-waits) to the task is still on its way or needs an answer first |
 | `stale_note` | 1 | The task note changed while `bind`, `anchor`, `refuse`, or `drop --log` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |

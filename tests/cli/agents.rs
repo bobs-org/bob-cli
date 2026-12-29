@@ -699,6 +699,7 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "reason",
         "report-artifact",
         "request",
+        "resume",
         "run",
         "size",
         "state",

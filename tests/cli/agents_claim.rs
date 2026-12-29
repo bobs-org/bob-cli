@@ -1300,3 +1300,213 @@ fn dispatch_records_the_other_bead_a_run_works_on() {
     assert_eq!(state_without_bead.status.code(), Some(2));
     assert_eq!(json(&state_without_bead)["error"]["code"], "invalid_value");
 }
+
+#[test]
+fn resume_is_visible_in_help_and_guarded_end_to_end() {
+    let vault = claimed_vault("resume");
+    let help = writer(vault.path(), &["update", "--help"]);
+    assert_success(&help);
+    let help_text = stdout(&help);
+    assert!(help_text.contains("-U, --resume <AGENT>"), "{help_text}");
+
+    let run_update = |args: &[&str]| {
+        let mut all = vec!["-O", "dispatch", "-q", REQUEST];
+        all.extend(args);
+        writer(vault.path(), &strs(&update(&all)))
+    };
+
+    // Move claimed -> running -> failed with end time, reason, and result.
+    assert_success(&run_update(&[
+        "-s",
+        "running",
+        "-H",
+        "athena",
+        "-M",
+        "opus",
+        "-l",
+        "2026-12-14T19:01:00+00:00",
+    ]));
+    assert_success(&run_update(&[
+        "-s",
+        "failed",
+        "-R",
+        "agent exited 1",
+        "-d",
+        "2026-12-14T19:04:00+00:00",
+        "-x",
+        "failed",
+        "-C",
+        "0",
+        "-A",
+        "2",
+    ]));
+    let failed_note = read(vault.path(), NOTE);
+
+    // Without --resume, moving failed -> running still refuses as a regression.
+    let regression = run_update(&["-s", "running"]);
+    assert_eq!(regression.status.code(), Some(2));
+    assert_eq!(json(&regression)["error"]["code"], "state_regression");
+
+    // Without --origin dispatch, Clap refuses --resume.
+    let no_origin = writer(
+        vault.path(),
+        &strs(&update(&["-s", "running", "-U", "coder-2"])),
+    );
+    assert_eq!(no_origin.status.code(), Some(2));
+    assert!(stderr(&no_origin).contains("--origin"));
+
+    // Empty --resume, missing --request, another request, and terminal target.
+    let empty = run_update(&["-s", "running", "--resume", ""]);
+    assert_eq!(empty.status.code(), Some(2));
+    assert_eq!(json(&empty)["error"]["code"], "invalid_value");
+
+    let no_request = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O", "dispatch", "-s", "running", "--resume", "coder-2",
+        ])),
+    );
+    assert_eq!(no_request.status.code(), Some(2));
+    assert_eq!(json(&no_request)["error"]["code"], "invalid_value");
+
+    let other_request = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            OTHER_REQUEST,
+            "-s",
+            "running",
+            "--resume",
+            "coder-2",
+        ])),
+    );
+    assert_eq!(other_request.status.code(), Some(2));
+    assert_eq!(json(&other_request)["error"]["code"], "request_conflict");
+
+    let terminal_target = run_update(&["-s", "review", "--resume", "coder-2"]);
+    assert_eq!(terminal_target.status.code(), Some(2));
+    assert_eq!(json(&terminal_target)["error"]["code"], "invalid_value");
+
+    // Non-owning machine and unconfigured machine both refuse without writing.
+    let resume_args = update(&[
+        "-O", "dispatch", "-q", REQUEST, "-s", "running", "--resume", "coder-2",
+    ]);
+    let resume_strs = strs(&resume_args);
+    let machines = "\
+agents:
+  writer: athena
+  machines:
+    - {name: athena, label: Athena, color: blue}
+    - {name: apollo, label: Apollo, color: orange}
+";
+    let wrong_machine =
+        agents_on(vault.path(), "apollo", machines, &[], &resume_strs);
+    assert_eq!(wrong_machine.status.code(), Some(2));
+    assert_eq!(json(&wrong_machine)["error"]["code"], "wrong_machine");
+    let outsider = agents_on(vault.path(), "zeus", machines, &[], &resume_strs);
+    assert_eq!(outsider.status.code(), Some(2));
+    assert_eq!(json(&outsider)["error"]["code"], "not_writer");
+    assert_eq!(read(vault.path(), NOTE), failed_note);
+
+    // Logged, replaced, redo-pending, and dropped notes all refuse with a clear
+    // error code and leave the note untouched.
+    for (patch, expected_code) in [
+        (
+            "\nlogged_at: \"2026-12-14T19:04:30+00:00\"\nlogged_state: failed\n---\n<!--",
+            "run_logged",
+        ),
+        ("\nnext: sase-k3-2\n---\n<!--", "state_conflict"),
+        ("\nchange_request: redo-1\n---\n<!--", "redo_pending"),
+    ] {
+        let patched = failed_note.replacen("\n---\n<!--", patch, 1);
+        write_note(vault.path(), NOTE, &patched);
+        let refused = writer(vault.path(), &resume_strs);
+        assert_eq!(refused.status.code(), Some(2), "{expected_code}");
+        assert_eq!(json(&refused)["error"]["code"], expected_code);
+        assert_eq!(read(vault.path(), NOTE), patched);
+    }
+    let dropped_note =
+        failed_note.replacen("state: failed\n", "state: dropped\n", 1);
+    write_note(vault.path(), NOTE, &dropped_note);
+    let dropped_refused = writer(vault.path(), &resume_strs);
+    assert_eq!(dropped_refused.status.code(), Some(2));
+    assert_eq!(json(&dropped_refused)["error"]["code"], "state_conflict");
+    assert!(json(&dropped_refused)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("dropped"));
+    write_note(vault.path(), NOTE, &failed_note);
+
+    // Owning machine resumes failed -> running via --resume.
+    let resumed = writer(vault.path(), &resume_strs);
+    assert_success(&resumed);
+    let payload = json(&resumed);
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["state_before"], "failed");
+    assert_eq!(payload["state"], "running");
+    assert_eq!(payload["events_added"], 1);
+    let note_after = read(vault.path(), NOTE);
+    let listed = json(&writer(vault.path(), &["list", "-f", "json"]));
+    for view in [&shown(vault.path()), &listed["agents"][0]] {
+        assert_eq!(view["state"], "running");
+        assert_eq!(view["reason"], Value::Null);
+        assert_eq!(view["host_outcome"], Value::Null);
+        assert_eq!(view["host_commits"], Value::Null);
+        assert_eq!(view["host_artifacts"], Value::Null);
+    }
+    assert_eq!(shown(vault.path())["ended_at"], Value::Null);
+    let timeline = shown(vault.path())["timeline"]
+        .as_array()
+        .expect("timeline")
+        .clone();
+    assert_eq!(
+        timeline.last().unwrap()["text"],
+        "running · resumed by coder-2"
+    );
+
+    // Repeating for the same agent at a later time changes nothing.
+    let later = [("BOB_NOW", "2026-12-14 21:00")];
+    let again = agents_on(vault.path(), "athena", PINNED, &later, &resume_strs);
+    assert_success(&again);
+    assert_eq!(json(&again)["changed"], false);
+    assert_eq!(read(vault.path(), NOTE), note_after);
+
+    // A different agent while running is refused.
+    let other_agent = run_update(&["-s", "running", "-U", "coder-3"]);
+    assert_eq!(other_agent.status.code(), Some(2));
+    assert_eq!(json(&other_agent)["error"]["code"], "state_conflict");
+    assert_eq!(read(vault.path(), NOTE), note_after);
+
+    // The resumed run can fail again and resume into needs_you (epic phase
+    // retry shape), then reach review with a fresh ended_at.
+    assert_success(&run_update(&["-s", "failed", "-R", "phase failed"]));
+    let needs_you = run_update(&[
+        "-s",
+        "needs_you",
+        "-R",
+        "phase 5 asked",
+        "-g",
+        "ntf-5",
+        "-U",
+        "dev-3m.1.5",
+    ]);
+    assert_success(&needs_you);
+    assert_eq!(json(&needs_you)["state"], "needs_you");
+    assert_eq!(shown(vault.path())["gate_id"], "ntf-5");
+    assert_eq!(shown(vault.path())["ended_at"], Value::Null);
+    let review = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &later,
+        &strs(&update(&[
+            "-O", "dispatch", "-q", REQUEST, "-s", "review", "-o", "done",
+            "-S", "Finished",
+        ])),
+    );
+    assert_success(&review);
+    assert_eq!(shown(vault.path())["state"], "review");
+    assert_eq!(shown(vault.path())["ended_at"], "2026-12-14T21:00:00+00:00");
+}

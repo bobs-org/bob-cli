@@ -28,8 +28,8 @@ use super::{
     },
     note::{
         apply_update, parse_note, relink_evidence, AgentNote, ChangeRequest,
-        Evidence, EvidenceInput, EvidenceLink, RelinkEntry, RunFacts,
-        TaskChanges, UpdateError, UpdateRequest,
+        Evidence, EvidenceInput, EvidenceLink, RelinkEntry, ResumeRefusal,
+        RunFacts, TaskChanges, UpdateError, UpdateRequest,
     },
     ownership::MachineRouting,
     store::{
@@ -140,16 +140,20 @@ pub(crate) fn update_command() -> ClapCommand {
              the timeline and the state is never regressed; a note with a \
              request orders generations by --request instead of the run \
              key. Within one run, a terminal state never returns to \
-             running. --host, --model, --project, --launched-at, and \
-             --ended-at correct the run facts toward what the host saw. \
-             --origin dispatch (checked against the claim note owner) also writes the \
-             dispatch states claimed, queued, held, needs_you, and \
-             dropped, a --reason, --observed-at, the host-attested \
-             --host-outcome, --host-commits, and --host-artifacts, and \
-             the sparse --size, --visibility, --next, --progress, \
-             --report-artifact, and --gate-id keys. The --task-changes-* \
-             options and --task-block-changed record what became of the \
-             changes made to the task during the run, and --for-bead and \
+             running, except when --origin dispatch passes --resume AGENT \
+             to move a failed run back to an active state for the same \
+             request (clearing ended_at, reason, and the old result and \
+             recording who resumed it). --host, --model, --project, \
+             --launched-at, and --ended-at correct the run facts toward \
+             what the host saw. --origin dispatch (checked against the \
+             claim note owner) also writes the dispatch states claimed, \
+             queued, held, needs_you, and dropped, a --reason, \
+             --observed-at, the host-attested --host-outcome, \
+             --host-commits, and --host-artifacts, and the sparse --size, \
+             --visibility, --next, --progress, --report-artifact, and \
+             --gate-id keys. The --task-changes-* options and \
+             --task-block-changed record what became of the changes made \
+             to the task during the run, and --for-bead and \
              --for-bead-state which other bead the run works on and what \
              became of it; they add no timeline entry. --log-settled \
              confirms that nothing is left of a run filed in its task's \
@@ -169,7 +173,9 @@ pub(crate) fn update_command() -> ClapCommand {
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -F sase-7qd \\\n    \
              -B working\n  \
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s dropped \\\n    \
-             --log-settled\n\n\
+             --log-settled\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \\\n    \
+             --resume coder-2\n\n\
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
@@ -366,6 +372,16 @@ pub(crate) fn update_command() -> ClapCommand {
                 .short('q')
                 .value_name("ID")
                 .help("Dispatch request this update reports for"),
+        )
+        .arg(
+            dispatch_arg("resume")
+                .short('U')
+                .value_name("AGENT")
+                .help(
+                    "Resume a failed run to an active state for the same \
+                     request; clears ended_at, reason, and result, and names \
+                     the resuming agent",
+                ),
         )
         .arg(
             Arg::new("run")
@@ -1580,6 +1596,15 @@ fn update_request_with_hosts(
         }
         request => request,
     };
+    let resume = match text("resume").map(|who| who.trim().to_owned()) {
+        Some(who) if who.is_empty() => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                "--resume must not be empty".to_owned(),
+            ));
+        }
+        resume => resume,
+    };
     let reason = text("reason");
     if let Some(reason) = &reason
         && reason.trim().chars().count() > REASON_MAX_CHARS
@@ -1650,6 +1675,7 @@ fn update_request_with_hosts(
         for_bead_state: text("for-bead-state")
             .map(|word| ForBeadState::parse(&word)),
         log_settled: matches.get_flag("log-settled"),
+        resume,
         facts: RunFacts {
             host: text("host"),
             model: text("model"),
@@ -1997,6 +2023,70 @@ fn update_error(located: &Located, error: UpdateError) -> AgentsError {
         UpdateError::InvalidValue(message) => {
             AgentsError::refused("invalid_value", message.to_owned())
         }
+        UpdateError::ResumeRefused(refusal) => {
+            resume_refusal_error(located, refusal)
+        }
+    }
+}
+
+fn resume_refusal_error(
+    located: &Located,
+    refusal: ResumeRefusal,
+) -> AgentsError {
+    let path = &located.relative;
+    match refusal {
+        ResumeRefusal::TerminalTarget(state) => AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--resume only moves a failed run to an active state, not `{}`",
+                state.as_str()
+            ),
+        ),
+        ResumeRefusal::NoRequest => AgentsError::refused(
+            "invalid_value",
+            format!("{path} has no dispatch request and cannot be resumed"),
+        ),
+        ResumeRefusal::OtherRequest { stored, given } => AgentsError::refused(
+            "request_conflict",
+            format!(
+                "{path} belongs to request `{stored}`, not `{given}`; \
+                 --resume only applies to the same request"
+            ),
+        ),
+        ResumeRefusal::Logged { logged_at } => AgentsError::refused(
+            "run_logged",
+            format!(
+                "{path} was filed in its task's Agent Log at {logged_at} and \
+                 cannot be resumed"
+            ),
+        ),
+        ResumeRefusal::Replaced { next } => AgentsError::refused(
+            "state_conflict",
+            format!(
+                "{path} was already replaced by `{next}` and cannot be resumed"
+            ),
+        ),
+        ResumeRefusal::RedoPending { id } => AgentsError::refused(
+            "redo_pending",
+            format!(
+                "{path} has pending change request `{id}` and cannot be \
+                 resumed"
+            ),
+        ),
+        ResumeRefusal::Dropped => AgentsError::refused(
+            "state_conflict",
+            format!(
+                "{path} is `dropped` and cannot be resumed; only `failed` \
+                 may be resumed"
+            ),
+        ),
+        ResumeRefusal::WrongState(state) => AgentsError::refused(
+            "state_conflict",
+            format!(
+                "{path} is `{}`; --resume only applies to a `failed` note",
+                state.as_str()
+            ),
+        ),
     }
 }
 

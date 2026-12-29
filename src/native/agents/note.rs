@@ -43,7 +43,9 @@ use super::model::{
     AgentOutcome, AgentSize, AgentState, AgentVisibility, FactValue,
     ForBeadState, HostOutcome, TaskChangesReason, TaskChangesState,
     DISPATCH_KEYS, FOR_BEAD_STATE_BEAD, FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
-    LOG_SETTLED_LOGGED, TASK_CHANGES_REASON_STATE,
+    LOG_SETTLED_LOGGED, RESUME_ACTIVE_STATE, RESUME_CONFLICTS_LOG_SETTLED,
+    RESUME_CONFLICTS_NEXT, RESUME_DISPATCH_ONLY, RESUME_EMPTY,
+    RESUME_REQUEST_REQUIRED, TASK_CHANGES_REASON_STATE,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
@@ -62,6 +64,10 @@ const ENTRY_SEPARATOR: &str = " · ";
 
 /// How the event starts that a bind or a claim puts first on a timeline.
 pub(crate) const PICKUP_EVENT: &str = "picked up";
+
+/// How a resume event starts on a timeline:
+/// `<state>[ (<reason>)] · resumed by <who>`.
+const RESUMED_BY_PREFIX: &str = "resumed by ";
 
 /// Longest `--feedback-file` body `bob agents redo` accepts, in characters.
 pub(crate) const FEEDBACK_MAX_CHARS: usize = 2000;
@@ -891,6 +897,9 @@ pub(crate) struct UpdateRequest {
     pub(crate) for_bead_state: Option<Option<ForBeadState>>,
     /// The owner confirms that nothing of a logged run is left.
     pub(crate) log_settled: bool,
+    /// Resume a `failed` dispatch run back to an active state for the same
+    /// request, naming the resuming agent (or retry label) in the timeline.
+    pub(crate) resume: Option<String>,
     pub(crate) task_changes: TaskChanges,
 }
 
@@ -971,6 +980,38 @@ pub(crate) enum UpdateError {
     /// A dispatch fact this writer may not write, such as a non-empty
     /// `gate_id` on a note that is not `needs_you`.
     InvalidValue(&'static str),
+    /// `--resume` was refused by its state, request, or lifecycle guards.
+    ResumeRefused(ResumeRefusal),
+}
+
+/// Why `--resume` was refused for one agent note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResumeRefusal {
+    /// Target `--state` is a terminal state, not an active one.
+    TerminalTarget(AgentState),
+    /// The note has no dispatch `request` (such as a manual bind).
+    NoRequest,
+    /// `--request` does not match the note's stored `request`.
+    OtherRequest { stored: String, given: String },
+    /// The note was filed in its task's Agent Log (`logged_at` is set).
+    Logged { logged_at: String },
+    /// The note was already superseded by another generation (`next` is set).
+    Replaced { next: String },
+    /// The note has a pending change request (`change_request` is set).
+    RedoPending { id: String },
+    /// The note is `dropped`, which never resumes.
+    Dropped,
+    /// The note is in a state other than `failed` (and is not a repeat of
+    /// the same resume).
+    WrongState(AgentState),
+}
+
+enum ResumeAction {
+    None,
+    /// Transitioning from `failed` to an active state under this inert name.
+    Resume(String),
+    /// Repeating the exact same resume while already in the target state.
+    Repeat,
 }
 
 impl From<NoteDamage> for UpdateError {
@@ -1025,6 +1066,7 @@ pub(crate) fn apply_update(
     let parsed = parse_note(text)?;
     let mut note = parsed.note.clone();
     let state_before = note.facts.state;
+    let resume = validate_resume(request, &note)?;
     let run = inert_single_line(&request.run);
     let event = request
         .event
@@ -1051,6 +1093,7 @@ pub(crate) fn apply_update(
         if let Some(next) = next
             && state_before.is_terminal()
             && !next.is_terminal()
+            && !matches!(resume, ResumeAction::Resume(_))
         {
             return Err(UpdateError::Regression {
                 from: state_before,
@@ -1068,6 +1111,19 @@ pub(crate) fn apply_update(
             && effective_state != AgentState::NeedsYou
         {
             return Err(UpdateError::InvalidValue(GATE_ID_NEEDS_YOU));
+        }
+        if matches!(resume, ResumeAction::Repeat) {
+            return Ok(UpdateOutcome {
+                text: text.to_owned(),
+                changed: false,
+                stale_run: false,
+                state_before,
+                events_added: 0,
+                note,
+            });
+        }
+        if matches!(resume, ResumeAction::Resume(_)) {
+            clear_failed_result(&mut note);
         }
         if let Some(next) = next {
             note.facts.state = next;
@@ -1141,21 +1197,32 @@ pub(crate) fn apply_update(
                 None => state.to_owned(),
             }
         });
-        match (head, &event) {
-            (Some(head), Some(event)) => {
-                entries.push(format!("{head}{ENTRY_SEPARATOR}{event}"));
-            }
-            (Some(head), None) => entries.push(head),
-            (None, Some(event)) => {
-                let suffix = format!("{ENTRY_SEPARATOR}{event}");
-                let seen = note.timeline.iter().any(|entry| {
-                    entry.text() == event || entry.text().ends_with(&suffix)
-                });
-                if !seen {
-                    entries.push(event.clone());
+        if let ResumeAction::Resume(who) = &resume {
+            let head = head.expect("resuming changes state from failed");
+            let entry = match &event {
+                Some(event) => format!(
+                    "{head}{ENTRY_SEPARATOR}{RESUMED_BY_PREFIX}{who}{ENTRY_SEPARATOR}{event}"
+                ),
+                None => format!("{head}{ENTRY_SEPARATOR}{RESUMED_BY_PREFIX}{who}"),
+            };
+            entries.push(entry);
+        } else {
+            match (head, &event) {
+                (Some(head), Some(event)) => {
+                    entries.push(format!("{head}{ENTRY_SEPARATOR}{event}"));
                 }
+                (Some(head), None) => entries.push(head),
+                (None, Some(event)) => {
+                    let suffix = format!("{ENTRY_SEPARATOR}{event}");
+                    let seen = note.timeline.iter().any(|entry| {
+                        entry.text() == event || entry.text().ends_with(&suffix)
+                    });
+                    if !seen {
+                        entries.push(event.clone());
+                    }
+                }
+                (None, None) => {}
             }
-            (None, None) => {}
         }
     }
     let events_added = entries.len();
@@ -1171,6 +1238,147 @@ pub(crate) fn apply_update(
         events_added,
         note,
     })
+}
+
+/// Enforce every guard on `--resume` before generation ordering or writes.
+fn validate_resume(
+    request: &UpdateRequest,
+    note: &AgentNote,
+) -> Result<ResumeAction, UpdateError> {
+    let Some(raw_who) = &request.resume else {
+        return Ok(ResumeAction::None);
+    };
+    if !request.dispatch {
+        return Err(UpdateError::InvalidValue(RESUME_DISPATCH_ONLY));
+    }
+    let who = inert_single_line(raw_who);
+    if who.is_empty() {
+        return Err(UpdateError::InvalidValue(RESUME_EMPTY));
+    }
+    let Some(target) = request.state else {
+        return Err(UpdateError::InvalidValue(RESUME_ACTIVE_STATE));
+    };
+    if target.is_terminal() {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::TerminalTarget(
+            target,
+        )));
+    }
+    if request.log_settled {
+        return Err(UpdateError::InvalidValue(RESUME_CONFLICTS_LOG_SETTLED));
+    }
+    if request
+        .next
+        .as_deref()
+        .map(inert_single_line)
+        .is_some_and(|next| !next.is_empty())
+    {
+        return Err(UpdateError::InvalidValue(RESUME_CONFLICTS_NEXT));
+    }
+    let Some(named_request) = request
+        .request
+        .as_deref()
+        .map(inert_single_line)
+        .filter(|id| !id.is_empty())
+    else {
+        return Err(UpdateError::InvalidValue(RESUME_REQUEST_REQUIRED));
+    };
+    let Some(stored_request) = &note.facts.request else {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::NoRequest));
+    };
+    if *stored_request != named_request {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::OtherRequest {
+            stored: stored_request.clone(),
+            given: named_request,
+        }));
+    }
+    if let Some(logged_at) = &note.facts.logged_at {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::Logged {
+            logged_at: logged_at.clone(),
+        }));
+    }
+    if let Some(next) = &note.facts.next {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::Replaced {
+            next: next.clone(),
+        }));
+    }
+    if let Some(id) = &note.facts.change_request {
+        return Err(UpdateError::ResumeRefused(ResumeRefusal::RedoPending {
+            id: id.clone(),
+        }));
+    }
+    match note.facts.state {
+        AgentState::Failed => Ok(ResumeAction::Resume(who)),
+        AgentState::Dropped => {
+            Err(UpdateError::ResumeRefused(ResumeRefusal::Dropped))
+        }
+        state
+            if state == target
+                && is_repeated_resume(&note.timeline, target, &who) =>
+        {
+            Ok(ResumeAction::Repeat)
+        }
+        other => {
+            Err(UpdateError::ResumeRefused(ResumeRefusal::WrongState(other)))
+        }
+    }
+}
+
+/// Clear the previous failure's end time, reason, and result before applying
+/// the resumed run's facts.
+fn clear_failed_result(note: &mut AgentNote) {
+    note.facts.ended_at = None;
+    note.facts.reason = None;
+    note.facts.outcome = None;
+    note.facts.summary = None;
+    note.facts.verify = None;
+    note.evidence = Evidence::Unreported;
+    note.facts.evidence = 0;
+    note.facts.host_outcome = None;
+    note.facts.host_commits = None;
+    note.facts.host_artifacts = None;
+}
+
+/// Parse the leading state word from a state-change timeline entry:
+/// `<state>`, `<state> (<reason>)`, or `<state>[ (<reason>)] · <rest>`.
+fn timeline_entry_state(text: &str) -> Option<(AgentState, Option<&str>)> {
+    let (head, rest) = match text.split_once(ENTRY_SEPARATOR) {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (text, None),
+    };
+    let word = match head.split_once(" (") {
+        Some((word, tail)) if tail.ends_with(')') => word,
+        Some(_) => return None,
+        None => head,
+    };
+    Some((AgentState::parse(word)?, rest))
+}
+
+/// Whether the note's latest state transition was already a resume into
+/// `target` naming `who`, so repeating the same resume changes nothing.
+fn is_repeated_resume(
+    timeline: &[TimelineEntry],
+    target: AgentState,
+    who: &str,
+) -> bool {
+    let Some((state, rest)) = timeline
+        .iter()
+        .rev()
+        .find_map(|entry| timeline_entry_state(entry.text()))
+    else {
+        return false;
+    };
+    if state != target {
+        return false;
+    }
+    let Some(after_prefix) =
+        rest.and_then(|r| r.strip_prefix(RESUMED_BY_PREFIX))
+    else {
+        return false;
+    };
+    after_prefix == who
+        || after_prefix
+            .strip_prefix(who)
+            .is_some_and(|tail| tail.starts_with(ENTRY_SEPARATOR))
 }
 
 /// The older-generation label for an update that does not report for the

@@ -124,6 +124,29 @@ pub(crate) const FOR_BEAD_STATE_BEAD: &str =
 pub(crate) const LOG_SETTLED_LOGGED: &str =
     "--log-settled is only valid when the note has a logged_at";
 
+/// Why `--resume` was refused without `--origin dispatch`.
+pub(crate) const RESUME_DISPATCH_ONLY: &str =
+    "--resume requires --origin dispatch";
+
+/// Why an empty `--resume` value was refused.
+pub(crate) const RESUME_EMPTY: &str = "--resume must not be empty";
+
+/// Why `--resume` was refused without an active `--state`.
+pub(crate) const RESUME_ACTIVE_STATE: &str =
+    "--resume requires an active --state (claimed, queued, held, running, or needs_you)";
+
+/// Why `--resume` was refused without `--request`.
+pub(crate) const RESUME_REQUEST_REQUIRED: &str =
+    "--resume requires --request naming the note's request";
+
+/// Why `--resume` was refused alongside `--next`.
+pub(crate) const RESUME_CONFLICTS_NEXT: &str =
+    "--resume cannot be combined with --next";
+
+/// Why `--resume` was refused alongside `--log-settled`.
+pub(crate) const RESUME_CONFLICTS_LOG_SETTLED: &str =
+    "--resume cannot be combined with --log-settled";
+
 /// Parse a `--gate-id` value: empty after trim clears (`None`).
 pub(crate) fn parse_gate_id(raw: &str) -> Result<Option<String>, &'static str> {
     parse_id(raw, GATE_ID_INVALID)
