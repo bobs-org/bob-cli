@@ -2,6 +2,7 @@
 
 mod agent_task_marker;
 mod agents;
+mod agents_capacity;
 mod agents_claim;
 mod agents_log;
 mod agents_queue;

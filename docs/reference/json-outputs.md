@@ -230,15 +230,16 @@ nothing else. Every successful answer has a top-level
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports a retired spelling even beside `#agent`. Each request has `machine`, `sase_block` state, [TODOs](../task-todos.md#json) as `todo_count` and `todos[]`, and `question`: a [question task's](../questions.md#requests) answer state, or null. `count` includes Blocked tasks; `eligible` only Ready, Next, and In Progress. |
-| `bob agents requests -t LOCATOR` or `-n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `-t` also reads a task in the `done/` archive, with `archived: true` and `eligible: false`. `PATH` is vault-relative and lines start at 1. |
-| `bob agents requests -t LOCATOR -f json -m` | One `request`, `warnings[]`, and the saved emails the task links in [`mail[]`](#agent-request-mail). |
-| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]`. Errors use the same schema. |
-| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]`. Errors use the same schema. |
+| `bob agents requests` | Open `#agent` (or retired `#agent_plan`/`#agent_research`) tasks in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports retired spellings even beside `#agent`. Rows carry `machine`, `sase_block`, [TODOs](../task-todos.md#json) (`todo_count`, `todos[]`), and `question` ([answer state](../questions.md#requests), or null). `count` includes Blocked; `eligible` excludes it. |
+| `bob agents requests -t LOCATOR` or `-n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) accept untagged or closed tasks (closed has `todo_count` 0). `-t` also reads `done/` (`archived: true`, `eligible: false`). `PATH` is vault-relative; lines are 1-based. |
+| `bob agents requests -t LOCATOR -f json -m` | One `request`, `warnings[]`, and linked emails in [`mail[]`](#agent-request-mail). |
+| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]` (same schema on errors). |
+| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]` (same schema on errors). |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
 | `bob agents list`, `show` | `agents[]` or one `agent_note` with evidence and timeline, including `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`; `show` has [`saved_recipe`](../agents.md#saved-block). |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
-| `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
+| `bob agents bind`, `update` | `changed` and `agent_note`. Bind reports task link and lane; update reports state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
+| `bob agents capacity` | `now` and ordered `machines[]` ([capacity JSON](../agents.md#capacity-json)). |
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, and `task_left_open: "gmail"` only when it leaves a [Gmail Task](../agents.md#accept-email) open. `redo` adds `change_request`. |
 

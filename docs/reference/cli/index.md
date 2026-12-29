@@ -54,6 +54,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob agents accept`](agents.md#bob-agents-accept) | Accept a returned agent run and complete its bound task |
 | [`bob agents anchor`](agents.md#bob-agents-anchor) | Anchor a requested task with a block ID for dispatch |
 | [`bob agents bind`](agents.md#bob-agents-bind) | Bind an agent run to its task: one guarded task-line write |
+| [`bob agents capacity`](agents.md#bob-agents-capacity) | Show free agent room on every configured machine |
 | [`bob agents drop`](agents.md#bob-agents-drop) | Drop an agent run, or file it in its task's Agent Log |
 | [`bob agents list`](agents.md#bob-agents-list) | List agent notes with state, task, project, and run (default) |
 | [`bob agents redo`](agents.md#bob-agents-redo) | Request changes on a returned agent run |

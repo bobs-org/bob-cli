@@ -198,6 +198,14 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "capacity",
+        about: "Show free agent room on every configured machine",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsCapacity,
+            script_command: None,
+        },
+    },
+    Member {
         name: "drop",
         about: "Drop an agent run, or file it in its task's Agent Log",
         leaf: Leaf {
@@ -279,6 +287,7 @@ Examples:
   bob agents accept -a bob-cli-k3  Settle a returned run and complete its task
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
+  bob agents capacity            Show free agent room on every configured machine
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
@@ -1721,7 +1730,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. capacity asks every configured machine's gateway how many more default agents it can start now. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",
@@ -3481,6 +3490,7 @@ mod tests {
             NativeCommand::AgentsAccept,
             NativeCommand::AgentsAnchor,
             NativeCommand::AgentsBind,
+            NativeCommand::AgentsCapacity,
             NativeCommand::AgentsDrop,
             NativeCommand::AgentsList,
             NativeCommand::AgentsRedo,

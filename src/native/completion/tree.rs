@@ -29,6 +29,9 @@ impl NativeCommand {
             NativeCommand::AgentsBind => {
                 crate::native::agents::bind_cli::bind_command()
             }
+            NativeCommand::AgentsCapacity => {
+                crate::native::agents::capacity::cli::capacity_command()
+            }
             NativeCommand::AgentsDrop => {
                 crate::native::agents::drop_cli::drop_command()
             }

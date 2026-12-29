@@ -20,6 +20,7 @@ pub(crate) mod anchor;
 pub(crate) mod anchor_cli;
 pub(crate) mod bind;
 pub(crate) mod bind_cli;
+pub(crate) mod capacity;
 pub(crate) mod cli;
 pub(crate) mod drop_cli;
 pub(crate) mod links;

@@ -1118,6 +1118,26 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        network: true,
+        ..reads(
+            "agents-capacity",
+            &["agents", "capacity"],
+            "Machine agent capacity",
+            &[
+                "agents",
+                "capacity",
+                "machines",
+                "room",
+                "slots",
+                "free",
+                "sase",
+            ],
+            Presentation::Report,
+            10,
+        )
+    },
+    Row {
+        fixed: JSON,
         ..reads(
             "agents-list",
             &["agents", "list"],

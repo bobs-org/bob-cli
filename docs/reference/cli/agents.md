@@ -11,7 +11,7 @@ Bind agents; list requests; list, show, and update agent notes
 ```text title="bob agents --help"
 Bind agents; list requests; list, show, and update agent notes
 
-Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
+Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. capacity asks every configured machine's gateway how many more default agents it can start now. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
 
 Usage: bob agents [COMMAND]
 
@@ -19,6 +19,7 @@ Commands:
   accept    Accept a returned agent run and complete its bound task
   anchor    Anchor a requested task with a block ID for dispatch
   bind      Bind an agent run to its task: one guarded task-line write
+  capacity  Show free agent room on every configured machine
   drop      Drop an agent run, or file it in its task's Agent Log
   list      List agent notes with state, task, project, and run (default)
   redo      Request changes on a returned agent run
@@ -39,6 +40,7 @@ Examples:
   bob agents accept -a bob-cli-k3  Settle a returned run and complete its task
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
+  bob agents capacity            Show free agent room on every configured machine
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
@@ -259,6 +261,47 @@ Exit codes:
   3  --expect does not match the task block's digest
 
 See docs/agents.md.
+```
+
+## bob agents capacity
+
+Show free agent room on every configured machine
+
+```text title="bob agents capacity --help"
+Ask every configured machine in agents.machines how many more default-weight agents it can start now, querying each machine's gateway_url (GET /api/v1/capacity) in parallel. Needs no vault. A host-local cache younger than 20 seconds is served without contacting any gateway; --refresh ignores the 20 seconds while still sharing an in-flight fetch. A machine that does not answer is reported as a row, never as an error; a cached reading stays live for three minutes before turning stale. See docs/agents.md#capacity.
+
+Usage: bob agents capacity [OPTIONS]
+
+Options:
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -r, --refresh
+          Ignore the 20-second cache and fetch live readings
+
+Examples:
+  bob agents capacity
+  bob agents capacity -r
+  bob agents capacity -f json
+
+Environment:
+  BOB_AGENTS_CURL  Replace curl for gateway requests (default: curl on PATH)
+  BOB_CONFIG_FILE  Config file; agents.machines lists machines and gateway URLs
+  BOB_NOW          UTC or local datetime override for cache and staleness checks
+  NO_COLOR         Disable colored output
+  XDG_STATE_HOME   Cache directory base (default ~/.local/state)
+
+Exit codes:
+  0  reported (including no configured machines, or machines that did not answer)
+  2  usage error, or a malformed agents.machines configuration
+
+See docs/agents.md#capacity.
 ```
 
 ## bob agents drop
@@ -897,3 +940,4 @@ See docs/agents.md.
 ## Related
 
 - [Agent notes](../../agents.md)
+- [Agent notes](../../agents.md#capacity)

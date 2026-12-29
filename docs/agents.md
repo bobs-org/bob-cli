@@ -5,11 +5,13 @@ description: Agent note files, task requests, dispatch, review actions, and JSON
 
 # Agent notes
 
-This page is the storage and command contract for agent notes. An agent note
-names one agent run that Bryan delegated a Bob task to. bob-cli owns the
-species (`src/native/agents/`): it parses, renders, and writes every byte Bob
-manages, and it knows nothing about the tool that launched the agent. Other
-tools reach agent notes only through `bob agents`.
+This page is the storage and command contract for agent notes and machine
+capacity. An agent note names one agent run that Bryan delegated a Bob task to.
+bob-cli owns the species (`src/native/agents/`): it parses, renders, and writes
+every byte Bob manages, while `bob agents capacity` queries each configured
+machine's SASE gateway capacity route so Bob and its clients can show free agent
+room without duplicating SASE's slot accounting. Other tools reach agent notes
+only through `bob agents`.
 
 ## Species
 
@@ -307,13 +309,15 @@ character that would open a list, heading, or quote is escaped.
 ## Commands {#commands}
 
 `bob agents` with no subcommand runs `bob agents list`. Every subcommand takes
-`-b DIR` (else `BOB_DIR`) and `-f text|json`.
+`-f text|json`, and every vault subcommand takes `-b DIR` (else `BOB_DIR`);
+`capacity` needs no vault and takes no `-b`.
 
 | Command | Effect |
 | --- | --- |
 | `bob agents accept -a STEM` | Accepts a returned run: completes the bound task, unless it is an open Gmail Task, and sets `accepted` ([accept](#accept)). Agents are refused |
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [owner-checked](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
+| `bob agents capacity [-r]` | Read-only. Queries every configured machine's gateway in parallel and reports free agent room ([capacity](#capacity)) |
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
 | `bob agents drop -a STEM --log [--keep-recipe]` | Files a run that is over in its task's Agent Log ([log a run](#drop-log)). Agents are refused |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
@@ -1292,6 +1296,115 @@ from a configured host that does not own the request exits 2 with
 with `config_invalid`. Manual binds (`origin: bind`), `list`, and `show` do not
 need to own a machine.
 
+## Capacity {#capacity}
+
+`bob agents capacity` asks every machine listed in `agents.machines` (even when
+only one machine is configured) how many more default-weight agents it can start
+now. It needs no vault, so it takes no `-b`. With no configured machines it
+prints an empty list and exits 0; a malformed `agents.machines` list exits 2
+with `config_invalid`. A machine that does not answer is reported as a row, not
+an error.
+
+A task you just sent is not counted until a dispatcher claims it, usually within
+a minute.
+
+### Fetching and cache {#capacity-cache}
+
+Bob queries every configured machine's `gateway_url` at `GET /api/v1/capacity`
+in parallel (one `curl` child per machine, two-second timeout, no redirects, and
+a 64 KiB body cap). Only `https://` URLs and loopback `http://` URLs
+(`localhost`, `127.0.0.0/8`, `::1`) are accepted. Set `BOB_AGENTS_CURL` to
+override the `curl` executable.
+
+The last good reading per machine lives in
+`$XDG_STATE_HOME/bob-cli/agents/capacity.json` (default `~/.local/state`, mode
+`0600`, replaced atomically):
+
+- A cache younger than 20 seconds that covers every configured machine's name
+  and `gateway_url` is served without contacting any gateway.
+- A fetch lock (`capacity.lock`) lets concurrent callers share one fetch: a
+  second caller waits at most three seconds and reads the result. `-r`
+  (`--refresh`) ignores the 20-second window while still sharing a fetch that is
+  already under way.
+- Rows whose name or `gateway_url` no longer matches `agents.machines` are
+  dropped. A damaged cache file is ignored and replaced on the next fetch.
+- `as_of` is Bob's clock at the fetch minus the gateway's `age_seconds`, and
+  `stale_at` is three minutes later. One failed fetch changes nothing while the
+  last good reading is younger than three minutes. Once `now >= stale_at` (or if
+  the host clock moved backward past `as_of`), the row switches to its `stale`
+  form so an untrusted number never looks like room or like zero.
+
+### Capacity states {#capacity-states}
+
+Bob owns every displayed word, tone, glance glyph, gauge fill, and stale
+fallback:
+
+| State | `tone` | `glance` | `fill` | Words |
+| --- | --- | --- | --- | --- |
+| Room for one or more | `room` | Whole `room` count | `free / limit` (clamped `0..1`) | `"1 free"`, detail `"6.25 of 8 in use · 2 queued"` |
+| Full, or less than one unit free | `none` | `0` | `free / limit` (`0` when full) | `"0 free"`, note `"0.75 unit free, so a default agent would queue"` when `0 < free < 1` |
+| Over the limit | `none` | `0` | `0` | `"0 free"`, note `"Over by 1.5"` |
+| SASE's count is invalid | `blocked` | `!` | `null` | `"blocked"`, note `"New agents are blocked"` |
+| No answer, or three minutes old | `unknown` | `–` | `null` | `"no answer"`, detail `"Last seen …"` when a prior reading exists |
+
+For an `unknown` machine, `note` says what to do when the reason is known:
+
+| Cause | `note` |
+| --- | --- |
+| HTTP 404 | `Update SASE on <name>` |
+| HTTP 503 | `SASE's scheduler on <name> is not reporting` |
+| HTTP 401 | `<name> does not accept this login` |
+| Missing `gateway_url` | `No gateway_url for <name> in agents.machines` |
+| Invalid `gateway_url` | `Invalid gateway_url for <name> in agents.machines` |
+| Unreachable, timeout, or other failure | `null` |
+
+### Capacity JSON {#capacity-json}
+
+`bob agents capacity -f json` uses `schema_version: 1` and lists `machines[]` in
+`agents.machines` order. `name` is always the configured row's name, never the
+hostname SASE uses for itself.
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "now": "2026-12-28T20:40:06Z",
+  "machines": [
+    {
+      "name": "athena",
+      "label": "home server",
+      "hue": "blue",
+      "status": "live",
+      "tone": "room",
+      "glance": "1",
+      "fill": 0.22,
+      "headline": "1 free",
+      "detail": "6.25 of 8 in use · 2 queued",
+      "note": null,
+      "used": 6.25,
+      "limit": 8,
+      "free": 1.75,
+      "room": 1,
+      "queued": 2,
+      "warnings": [],
+      "as_of": "2026-12-28T20:40:00Z",
+      "stale_at": "2026-12-28T20:43:00Z",
+      "stale": {
+        "tone": "unknown",
+        "glance": "–",
+        "fill": null,
+        "headline": "no answer",
+        "detail": "Last seen 6.25 of 8 in use"
+      }
+    }
+  ]
+}
+```
+
+`status` is `live`, `stale` (a prior reading reached `stale_at` or a gateway's
+own file is already three minutes old), or `unavailable` (no reading yet). From
+`stale_at` on, clients draw the `stale` object and compute the age from `as_of`.
+
 ## Anchor {#anchor}
 
 `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` gives
@@ -1458,6 +1571,7 @@ have no such key otherwise.
 | `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open. When [waiting tasks](#accept) finish or are held, `close_after` contains `closed[]`, `held[]`, and the human `message`. |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
+| `bob agents capacity` | `now`, `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
@@ -1529,7 +1643,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 
 | Code | Exit | Cause |
 | --- | --- | --- |
-| `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` / `agents.machines` on a dispatch write |
+| `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` / `agents.machines` on a dispatch write or `capacity` |
 | `agent_wait_labels_invalid` | 2 | `requests` found `relations.agent_wait_labels` malformed, or an entry that is invalid or [shared with another list](task-relations.md#244-config) ([waiting requests](#waiting-requests)). Always version 3 |
 | `not_writer` | 2 | The host is no configured machine's `name` or in its `hosts`, or `agents.writer` is unset |
 | `wrong_machine` | 2 | Another configured machine owns the request |

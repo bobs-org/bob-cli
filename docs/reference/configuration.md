@@ -549,7 +549,8 @@ See [capture command reference](cli/capture.md) and
 | `BOB_HIGHLIGHTS_XLIB_DIR` | `xlib` under vault | Intake dir for unscanned PDFs; relative to vault, `~` expands. |
 | `BOB_HIGHLIGHTS_AUDIO_LIBRARY` | `highlights.audio_library`, XDG data, or `~/.local/share/sase-listen/library` | Companion-audio root; `~` expands. |
 | `BOB_HIGHLIGHTS_AUDIO_LINK_TEMPLATE` | `highlights.audio_link_template`, then the default URI template | Overrides the PDF audio-button URI; empty disables the button. |
-| `BOB_HIGHLIGHTS_CURL` | `curl` resolved through `PATH` | Executable used for Highlights downloads (PDF, arXiv, Spotify, Audible, YouTube). |
+| `BOB_AGENTS_CURL` | `curl` on `PATH` | `curl` executable for `bob agents capacity`. |
+| `BOB_HIGHLIGHTS_CURL` | `curl` on `PATH` | Executable for Highlights downloads (PDF, arXiv, Spotify, Audible, YouTube). |
 | `BOB_YOUTUBE_API_KEY` | `highlights.youtube.api_key` | Optional YouTube Data API v3 key; non-empty overrides config. Zero-config works without it. |
 | `BOB_HIGHLIGHTS_DIAGRAMS` | Render Mermaid diagrams and local SVGs when adapter is available | `off`, `0`, `false`, or `no` skips vector rendering; SVGs still check siblings/placeholders. |
 | `BOB_HIGHLIGHTS_INGEST_ON_CREATE` | `highlights.ingest_on_create`, default `true` | `0/false/no/off` disables inline intake; `1/true/yes/on` enables; blank inherits config. |
@@ -571,14 +572,14 @@ See [capture command reference](cli/capture.md) and
 | `BOB_REF_READING_PROBE` | Unset | Internal override: `reading` or `away` forces the Highlights reading-activity probe. |
 | `BOB_REF_READING_WINDOW_SECONDS` | `30` | Internal override for how recently HID input must be for an `editor_active` hold. |
 | `BOB_GKEEP_ADAPTER` | `uv` runs Bob's pinned Keep adapter | Replaces the whole Keep adapter invocation. |
-| `BOB_GCAL_ASSUME_TTY` | Unset (real TTY detection) | Test hook: `1` or `true` treats stdin as a TTY for login prompts and logout confirm. |
-| `BOB_GCAL_BROWSER` | `open` on macOS, `xdg-open` elsewhere | Non-empty value selects browser sign-in and names the browser opener executable. |
-| `BOB_GCAL_CONSENT_SECS` | 600 seconds | Positive integer override for the interactive Google consent window. |
-| `BOB_GCAL_GOG` | `gcal.gog`, then `gog` on `PATH`, then `~/.local/bin/gog`, `/opt/homebrew/bin/gog`, `/usr/local/bin/gog` | Highest-priority executable override for `bob gcal`; tests point this at a fake. Must be gog ≥ v0.44.0. |
-| `BOB_GMAIL_ASSUME_TTY` | Unset (real TTY detection) | Test hook: `1` or `true` treats stdin as a TTY for login prompts and logout confirm. |
-| `BOB_GMAIL_BROWSER` | `open` on macOS, `xdg-open` elsewhere | Non-empty value selects browser sign-in and names the browser opener executable. |
-| `BOB_GMAIL_CONSENT_SECS` | 600 seconds | Positive integer override for the interactive Google consent window. |
-| `BOB_GMAIL_GOG` | `gmail.gog`, then `gog` on `PATH`, then `~/.local/bin/gog`, `/opt/homebrew/bin/gog`, `/usr/local/bin/gog` | Highest-priority executable override for `bob gmail`; tests point this at a fake. Must be gog ≥ v0.44.0. |
+| `BOB_GCAL_ASSUME_TTY` | Real TTY detection | `1` or `true` treats stdin as a TTY for login/logout prompts. |
+| `BOB_GCAL_BROWSER` | `open` (macOS), `xdg-open` (Linux) | Non-empty selects browser sign-in and names the opener executable. |
+| `BOB_GCAL_CONSENT_SECS` | 600s | Positive integer override for the interactive Google consent window. |
+| `BOB_GCAL_GOG` | `gcal.gog`, `gog` on `PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` | Highest-priority `gog` override for `bob gcal` (≥ v0.44.0). |
+| `BOB_GMAIL_ASSUME_TTY` | Real TTY detection | `1` or `true` treats stdin as a TTY for login/logout prompts. |
+| `BOB_GMAIL_BROWSER` | `open` (macOS), `xdg-open` (Linux) | Non-empty selects browser sign-in and names the opener executable. |
+| `BOB_GMAIL_CONSENT_SECS` | 600s | Positive integer override for the interactive Google consent window. |
+| `BOB_GMAIL_GOG` | `gmail.gog`, `gog` on `PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` | Highest-priority `gog` override for `bob gmail` (≥ v0.44.0). |
 | `BOB_GMAIL_KICK` | Eligible capture starts the background linker | Exact values `off`, `0`, or `false` suppress both enqueue and worker launch. URLs remain available to explicit `bob gmail link` runs. |
 | `BOB_GMAIL_LINK_WORKER` | Unset | Internal launch marker: `1` makes `bob gmail link` drain the host-local capture queue under its single-worker lock. Set by capture. |
 
