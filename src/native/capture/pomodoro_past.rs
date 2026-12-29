@@ -883,7 +883,12 @@ fn format_clock_pin_error(
     }
 }
 
-fn overlaps(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
+pub(super) fn overlaps(
+    a_start: i64,
+    a_end: i64,
+    b_start: i64,
+    b_end: i64,
+) -> bool {
     // Half-open: touching endpoints never conflict.
     if a_start.max(b_start) < a_end.min(b_end) {
         return true;

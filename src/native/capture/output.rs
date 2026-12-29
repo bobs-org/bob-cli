@@ -1,4 +1,5 @@
 //! Capture result/error types and human/JSON output.
+use super::took::timer::display_window;
 use super::{agent_links::AgentHandoffJson, agent_waits::AgentStartJson, *};
 use crate::native::{
     agents::{requests::AgentWaitJson, waits::Reason},
@@ -1672,8 +1673,18 @@ pub(super) struct TookJson {
     pub(super) row: Option<TookRowJson>,
     pub(super) source: TookSourceJson,
     pub(super) disposition: &'static str,
+    /// The running Pomodoro that `0` moved the link into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) joined: Option<TookJoinedJson>,
     #[serde(skip)]
     pub(super) tail_recorded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TookJoinedJson {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) name: Option<String>,
+    pub(super) window: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -8133,9 +8144,9 @@ pub(super) fn print_human_task_complete_success(
 }
 
 fn print_human_took_receipt(took: &TookJson, prefix: &str, styler: &Styler) {
-    let detail = match took.row.as_ref() {
-        Some(row) => {
-            let window = format_took_clock(&row.window);
+    let detail = match (took.row.as_ref(), took.joined.as_ref()) {
+        (Some(row), _) => {
+            let window = display_window(&row.window);
             let name = if row.name.is_empty() {
                 String::new()
             } else {
@@ -8143,26 +8154,17 @@ fn print_human_took_receipt(took: &TookJson, prefix: &str, styler: &Styler) {
             };
             format!("{name}{window} · {}m", row.minutes)
         }
-        None => "no session".to_string(),
+        (None, Some(joined)) => {
+            let name = joined
+                .name
+                .as_deref()
+                .map(|name| format!("{} ", styler.cyan(name)))
+                .unwrap_or_default();
+            format!("joined {name}{}", display_window(&joined.window))
+        }
+        (None, None) => "no session".to_string(),
     };
     println!("{prefix} Done · {detail}");
-}
-
-fn format_took_clock(window: &str) -> String {
-    let Some((start, end)) = window.split_once('-') else {
-        return window.to_string();
-    };
-    if start.len() == 4 && end.len() == 4 {
-        format!(
-            "{}:{}–{}:{}",
-            &start[..2],
-            &start[2..],
-            &end[..2],
-            &end[2..]
-        )
-    } else {
-        window.to_string()
-    }
 }
 
 /// Relation rows, groups, and held metadata for one human successor

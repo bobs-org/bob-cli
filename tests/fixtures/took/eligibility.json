@@ -711,7 +711,7 @@
       }
     },
     {
-      "name": "elapsed-open-timer-with-no-children-blocks",
+      "name": "elapsed-open-timer-with-no-children-stays-eligible",
       "today": "2026-12-16",
       "now": "2026-12-16T14:53",
       "task_path": "tasks.md",
@@ -726,11 +726,25 @@
         "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1410) — DEV\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
       },
       "expected": {
-        "reason": "running_session"
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 0,
+        "bullet_range": [
+          3,
+          4
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 3,
+        "placeholder_ordinal": 1
       }
     },
     {
-      "name": "multiple-open-timers-block",
+      "name": "multiple-open-timers-stay-eligible",
       "today": "2026-12-16",
       "now": "2026-12-16T14:53",
       "task_path": "tasks.md",
@@ -745,7 +759,201 @@
         "2026/20261216.md": "## Pomodoros\n- [ ] (1300-1325) — DEV\n- [ ] (1330-1355) — READ\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
       },
       "expected": {
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 0,
+        "bullet_range": [
+          4,
+          5
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 4,
+        "placeholder_ordinal": 2
+      }
+    },
+    {
+      "name": "link-under-the-running-timer-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1440-1505) — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
         "reason": "running_session"
+      }
+    },
+    {
+      "name": "link-under-an-elapsed-timer-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1410) — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "link-under-two-timers-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1425) — DEV\n\t- [[tasks#^target]]\n- [ ] (1440-1505) — READ\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "link-under-a-timer-and-a-placeholder-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1440-1505) — DEV\n\t- [[tasks#^target]]\n- [ ] () — READ\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "link-under-a-placeholder-before-a-timer-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — READ\n\t- [[tasks#^target]]\n- [ ] (1440-1505) — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "link-under-a-future-timer-refuses",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1600-1625) — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "future-timer-beside-a-placeholder-stays-eligible",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1600-1625) — READ\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 0,
+        "bullet_range": [
+          3,
+          4
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 3,
+        "placeholder_ordinal": 1
+      }
+    },
+    {
+      "name": "struck-link-under-the-timer-is-not-live",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1440-1505) — READ\n\t- ~~[[tasks#^target]]~~\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 0,
+        "bullet_range": [
+          4,
+          5
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 4,
+        "placeholder_ordinal": 1
       }
     },
     {
@@ -1075,7 +1283,7 @@
       }
     },
     {
-      "name": "running-session-precedes-no-link",
+      "name": "running-session-without-the-link-is-no-placeholder-link",
       "today": "2026-12-16",
       "now": "2026-12-16T14:53",
       "task_path": "tasks.md",
@@ -1090,7 +1298,7 @@
         "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1425) — DEV\n"
       },
       "expected": {
-        "reason": "running_session"
+        "reason": "no_placeholder_link"
       }
     }
   ]

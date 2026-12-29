@@ -12,7 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDate;
 
 use super::{
     capture_pomodoro_close::{self, CloseVault},
@@ -57,7 +57,6 @@ pub(crate) struct TookEligibilityInput<'a> {
     pub(crate) plan: &'a PlanConfig,
     pub(crate) catalog: &'a Catalog,
     pub(crate) today: NaiveDate,
-    pub(crate) now: NaiveDateTime,
     pub(crate) mode: TookMode,
 }
 
@@ -121,9 +120,12 @@ struct MatchedLink<'a> {
 }
 
 /// Recognize one task with exactly one live link under today's planned
-/// Pomodoros. All paths are compared vault-relative after resolution so a
-/// local link, staged note, unique basename, or aliased link names the same
-/// `(path, block_id)` identity. Ambiguous targets never count as a match.
+/// Pomodoros. A running or future timer elsewhere does not matter, but a link
+/// under an open timed row refuses `running_session`, even beside a
+/// placeholder match: that session already holds the work. All paths are
+/// compared vault-relative after resolution so a local link, staged note,
+/// unique basename, or aliased link names the same `(path, block_id)`
+/// identity. Ambiguous targets never count as a match.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
     vault: &V,
@@ -204,16 +206,7 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
         }
     }
 
-    // `now` is pinned at the caller boundary alongside today. The rule is
-    // intentionally independent of elapsed time: every open timed row blocks.
-    let _pinned_now = input.now;
     let ledger = capture_pomodoros::scan(day.contents);
-    if ledger.entries.iter().any(|entry| {
-        entry.state == PomodoroState::Open && entry.time_range.is_some()
-    }) {
-        return Err(TookRefusal::RunningSession);
-    }
-
     let prepared = capture_pomodoro_start::prepare_session_scan(day.contents);
     let day_absolute = if day.path.is_absolute() {
         day.path.to_path_buf()
@@ -223,8 +216,7 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
     let mut matches = Vec::new();
     for entry in ledger.entries.iter().filter(|entry| {
         entry.state == PomodoroState::Open
-            && entry.placeholder
-            && entry.time_range.is_none()
+            && (entry.placeholder || entry.time_range.is_some())
     }) {
         let links = capture_pomodoro_start::list_queued_links_from_scan(
             &prepared,
@@ -238,6 +230,9 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
                 vault.resolve_target(&day_absolute, &link.path_part)
                 && vault_relative(vault.bob_dir(), &path) == identity_path
             {
+                if entry.time_range.is_some() {
+                    return Err(TookRefusal::RunningSession);
+                }
                 matches.push(MatchedLink { entry, link });
             }
         }
@@ -346,6 +341,7 @@ pub(crate) use assemble::{
     TookSettlement,
 };
 pub(crate) mod offer;
+pub(crate) mod timer;
 
 #[cfg(test)]
 mod tests;

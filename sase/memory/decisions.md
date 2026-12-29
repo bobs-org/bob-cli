@@ -285,7 +285,8 @@ place.
     finishes every open task whose `closed after` links are now all met, unless closing
     it needs Bryan; agent reports for non-question tasks get that label by default.
 57. **Closing A Planned Task Asks How Long It Took**
-    (`closing-a-planned-task-asks-how-long-it-took`) - Closing a non-exempt task linked
+    (`closing-a-planned-task-asks-how-long-it-took`) - _[partly superseded by
+    `decisions:took-card-opens-while-a-timer-runs`]_ Closing a non-exempt task linked
     under today's untimed Pomodoro placeholder with no running timer asks how long it
     took before writing; Enter records 5m, clean digits commit at once, 0 consumes
     without a session, Esc cancels, and Obsidian supports same-day take-back.
@@ -781,36 +782,40 @@ place.
 175. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
      - The `t` mark is lit exactly while the TODAY badge is red; its count is the
        counted links over the cap, and Mac Capture reads it from the saved agenda.
-176. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+176. **Took Card Opens While A Timer Runs** (`took-card-opens-while-a-timer-runs`)
+     - An open timed Pomodoro no longer suppresses the Took card: a task planned under a
+       `()` placeholder still asks, offering time before the timer when ending now
+       overlaps it, and `0` joins the running Pomodoro.
+177. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-177. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+178. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
      - A configured type accelerator claims its one-letter capture query for that type
        and reports the letter to clients for display.
-178. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+179. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-179. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+180. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-180. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+181. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-181. **Vault Root File Is Configured** (`vault-root-file-is-configured`)
+182. **Vault Root File Is Configured** (`vault-root-file-is-configured`)
      - The vault root is the exact top-level `<root_file>.md` named by `vault.root_file`
        (default `root`; Bryan's is `life`), while role words in JSON, codes, and config
        stay `root`.
-182. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+183. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - _[partly superseded by `decisions:vault-root-file-is-configured`]_ The untyped,
        parentless, taskless root.md hub is identified by its exact path, with one Root
        Card owner, and @root refuses tasks.
-183. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
+184. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
      - After a review answer, the next note shows within 0.5 s (median) and 1 s (worst)
        of the answer's notice, with five tabs open; background refreshes wait for the
        landing, and a miss gets a follow-up bead.

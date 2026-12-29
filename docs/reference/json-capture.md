@@ -656,14 +656,13 @@ Per-item session payloads are unversioned:
 
 #### Took receipts {#took-receipts}
 
-`bob capture -T/--took` adds `took` on the one `!note:id` item. The field
-is omitted when the flag is absent. Shape:
+Only `bob capture -T/--took` adds `took`, on the one `!note:id` item:
 
-`{answer, outcome: "recorded"|"skipped", row?: {line, name, window, minutes, clock}, source: {line, name?, removed}, disposition: "moved"|"consumed"}`
+`{answer, outcome: "recorded"|"skipped", row?: {line, name, window, minutes, clock: "on"|"off"}, source: {line, name?, removed}, disposition: "moved"|"consumed"|"joined", joined?: {name?, window}}`
 
-`answer` is the flag value as typed. `row` is present when a session was
-filed (`outcome: "recorded"`); `clock` is `"on"` or `"off"`. `row` is
-omitted for answer `0` (`outcome: "skipped"`, `disposition: "consumed"`).
+`answer` is the flag value as typed. Only a recorded session has a `row`.
+Answer `0` is `"skipped"`, and its `disposition` is `"joined"` when the link
+moved into the running Pomodoro `joined` names.
 `source.removed` is true when that close emptied its placeholder.
 
 Refusals:
@@ -674,56 +673,53 @@ Refusals:
 | `took_ambiguous` | 1 | none |
 | `took_not_applicable` | 1 | `reason` from eligibility (`running_session`, `no_placeholder_link`, `duplicate_link`, `event_task`, `recurring`, `checklist`, `not_today`, `canceled`, `not_task`) |
 | `pomodoro_past_windows_changed` | 1 | none; `--expect-past-windows` mismatch for the Took window |
+| `took_zero_changed` | 1 | none; `--expect-took-zero` mismatch for answer `0` |
 
 See [Recording a past Pomodoro with -T/--took](../capture.md#recording-a-past-pomodoro-with-took).
 
 #### `past_record` offer {#past-record-offer}
 
 Every whole-item `!note:id` dry run carries a per-item `past_record`
-offer. The field is omitted on commit, so commit JSON stays
-byte-identical. When the close is ineligible the offer is
+offer; commits omit it. When the close is ineligible the offer is
 `{supported: true, eligible: false, reason}` with `reason` from the same
-eligibility list as `took_not_applicable` (`running_session`,
-`no_placeholder_link`, `duplicate_link`, `event_task`, `recurring`,
-`checklist`, `not_today`, `canceled`, `not_task`). When eligible it is
-the full slot table:
+list as `took_not_applicable`. When eligible it is the full slot table:
 
-`{supported, eligible: true, task: {path, block_id, title}, source: {line, name?, siblings}, name, clock: "on"|"off", hue, as_of: "HHMM", default: {slot: 0, n: 1, answer: "1"}, slots[], ribbon: {before?, after?}}`
+`{supported, eligible: true, task: {path, block_id, title}, source: {line, name?, siblings}, name, clock: "on"|"off", hue, as_of: "HHMM", default: {slot: 0, n: 1, answer}, slots[], zero: {disposition, label, guard?}, ribbon: {before?, after?}}`
 
-`task.title` is the closed task's display text. `source` names the
-placeholder headline (`line`, its `name`, and the count of `siblings`
-beside the closed link). `name` is the row the record would file (the
-task's effective type, else the placeholder name). `clock` is `"on"` or
-`"off"`. `hue` is the same theme object theme pills carry. `as_of` is
-the current `HHMM`. `default` is always the 5-minute ending-now answer.
-`ribbon.before`/`after` are the Gap Note offer's neighbour beads around
-the default window.
+`task.title` is the closed task's display text. `source` is the placeholder
+headline, with the count of `siblings` beside the closed link. `name` is the
+row the record would file (the task's effective type, else the placeholder
+name). `hue` is the object theme pills carry. `as_of` is the current time.
+`default` is the 5-minute choice of the first slot. A refused choice still
+fills `answer`, so check its `verdict`. `ribbon` holds the Gap Note offer's
+neighbour beads around the default window.
 
-Slots run `ending now`, then `after the last session` (only when the tail
-differs), then open middle gaps newest first; at most 6 slots in total,
-each with `n = 1…9`. A slot is
-`{key, kind: "now"|"after_last"|"gap", label, edge: "HHMM", rounded,
-gap?: {start, end, minutes, note?}, options[]}`. `rounded` is the minutes
-from now to the slot edge. Gap slots answer with clock pins and carry the
-Gap Note excerpt in `gap.note` when the gap is annotated.
+`zero` says what answer `0` does, with the `label` to show. Pass its opaque
+`guard` to `--expect-took-zero` to refuse if that has changed. Older
+versions send no `zero`; `0` then consumes the link.
+
+Slots run `ending now`,
+[before a running timer](../capture.md#took-slots-around-a-running-timer),
+`after the last session` (only when the tail differs), then open middle gaps
+newest first; at most 6, each with `n = 1…9`. A slot is
+`{key, kind: "now"|"before_running"|"after_last"|"gap", label, edge: "HHMM",
+rounded, gap?: {start, end, minutes, note?}, options[]}`. `rounded` is the
+minutes from now to the slot edge. Gap slots answer with clock pins, and
+`gap.note` is any Gap Note's excerpt.
 
 An option is
 `{n, minutes, verdict: "ok"|"trim"|"refuse", answer?, window?, manual?,
 trim?: {name, minutes}, code?, message?}`. `minutes` is the window's true
 length, which can be shorter than `5N` when the tail cuts the run. `ok`
-commits at once; `trim` takes time from the named session and commits
-only on a second press of the same digit
-(`message` teaches the copy, `trim` names the session and minutes);
-`refuse` carries no `answer`, `window`, or `manual`, only `code` (the
-planner's own code when it has one) and `message`. `manual` is a
-bob-authored `x=` draft that records the same window without the link,
-used by the failure chip. Clients treat any option that is not `ok`,
-and any annotated slot, as dirty.
+commits at once; `trim` takes time from the session it names and commits
+only on a second press of the same digit (`message` has the copy);
+`refuse` carries only `message` and the planner's `code`, if any. `manual`
+is an `x=` draft that records the same window without the link, for the
+failure chip; it is absent when that `x=` would refuse. Clients treat any
+option that is not `ok`, and any annotated slot, as dirty.
 
-Golden rule: every `ok`/`trim` answer replays exactly through
-`bob capture --dry-run -T <answer>` (same `took.row.window`), every
-manual draft dry-runs to the same window, and every `refuse` slot's
-rebuilt raw answer refuses.
+Every `ok`/`trim` answer and `manual` draft dry-runs to the same window
+(`took.row.window` with `-T`). Every `refuse` option's raw answer refuses.
 
 Managed Done results include `keep_moving` beside `unblocked`.
 See [keep-moving offers](../task-dependencies.md#1215-keep-moving-offers-leaf-projects).

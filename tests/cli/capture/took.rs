@@ -451,8 +451,6 @@ fn not_applicable_carries_reason() {
         concat!(
             "## Pomodoros\n",
             "- [ ] (**1400-1430**) — CAPTURE\n",
-            "  - [[sase#^other]]\n",
-            "- [ ] () — READ\n",
             "  - [[sase#^fix-flaky]]\n",
         ),
     );

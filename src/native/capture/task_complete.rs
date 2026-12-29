@@ -2636,6 +2636,14 @@ fn took_settle_error(error: super::took::TookSettleError) -> CaptureError {
         | super::took::TookSettleError::SourceRefused { .. } => {
             took_not_applicable(&reason)
         }
+        super::took::TookSettleError::ZeroChanged { label } => {
+            CaptureError::io_code(
+                format!(
+                    "your timeline changed since the preview: 0 now means {label}"
+                ),
+                reason,
+            )
+        }
         super::took::TookSettleError::NameRejected { message } => {
             CaptureError::usage(message)
         }
@@ -2666,43 +2674,14 @@ fn dry_run_past_record(
     recorded_past_windows: &[(i64, i64)],
 ) -> super::took::offer::PastRecordJson {
     let Some(day_contents) = day_contents else {
-        return super::took::offer::PastRecordJson {
-            supported: true,
-            eligible: false,
-            reason: Some("not_today".to_string()),
-            task: None,
-            source: None,
-            name: None,
-            clock: None,
-            hue: None,
-            as_of: None,
-            default: None,
-            slots: None,
-            ribbon: None,
-        };
+        return super::took::offer::ineligible("not_today");
     };
-    let catalog = match crate::native::pomodoro_themes::Catalog::load(
+    let Ok(catalog) = crate::native::pomodoro_themes::Catalog::load(
         &request.bob_dir,
         today,
         false,
-    ) {
-        Ok(catalog) => catalog,
-        Err(_) => {
-            return super::took::offer::PastRecordJson {
-                supported: true,
-                eligible: false,
-                reason: Some("not_today".to_string()),
-                task: None,
-                source: None,
-                name: None,
-                clock: None,
-                hue: None,
-                as_of: None,
-                default: None,
-                slots: None,
-                ribbon: None,
-            };
-        }
+    ) else {
+        return super::took::offer::ineligible("not_today");
     };
     let plan = crate::native::config::load_plan_config(
         &crate::native::config::config_path(),
@@ -2736,6 +2715,7 @@ fn took_json_from(
     let disposition = match settlement.disposition {
         super::took::TookDisposition::Moved => "moved",
         super::took::TookDisposition::Consumed => "consumed",
+        super::took::TookDisposition::Joined => "joined",
     };
     let (outcome, row) = match &settlement.filed_row {
         Some(filed) => (
@@ -2765,6 +2745,10 @@ fn took_json_from(
             removed: !settlement.retirement.removed_placeholders.is_empty(),
         },
         disposition,
+        joined: settlement.joined.as_ref().map(|target| TookJoinedJson {
+            name: target.name.clone(),
+            window: target.window.clone(),
+        }),
         tail_recorded,
     }
 }
@@ -2832,6 +2816,7 @@ fn apply_took_settlement(
         mode,
         capture: &capture,
         answer,
+        expect_zero: request.expect_took_zero.as_deref(),
         recorded_windows: recorded_past_windows,
     })
     .map_err(took_settle_error)?;

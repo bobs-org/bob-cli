@@ -742,6 +742,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .arg(dry_run_arg())
         .arg(expand_arg())
         .arg(expect_past_windows_arg())
+        .arg(expect_took_zero_arg())
         .arg(expect_clip_sha256_arg())
         .arg(format_arg())
         .arg(gap_note_arg())
@@ -940,6 +941,14 @@ pub(super) fn expect_past_windows_arg() -> Arg {
         .value_name("LIST")
         .hide(true)
         .help("Internal stale-preview guard: expected past windows")
+}
+
+pub(super) fn expect_took_zero_arg() -> Arg {
+    Arg::new("expect-took-zero")
+        .long("expect-took-zero")
+        .value_name("GUARD")
+        .hide(true)
+        .help("Internal stale-preview guard: expected effect of --took 0")
 }
 
 pub(super) fn expect_clip_sha256_arg() -> Arg {
@@ -1153,6 +1162,8 @@ pub(super) struct CaptureRequest {
     pub(super) req_selection:
         Option<crate::native::task_complete::req_verdicts::ReqVerdictSelection>,
     pub(super) expect_past_windows: Option<String>,
+    /// The offer's `zero.guard`, checked only when `-T` is `0`.
+    pub(super) expect_took_zero: Option<String>,
     /// Parsed `-T/--took` answer. `None` when the flag was omitted.
     pub(super) took: Option<super::took::TookAnswer>,
     /// Flag value exactly as typed, for receipts and the stale-window guard.
@@ -1266,6 +1277,9 @@ impl CaptureRequest {
             req_selection: None,
             expect_past_windows: matches
                 .get_one::<String>("expect-past-windows")
+                .cloned(),
+            expect_took_zero: matches
+                .get_one::<String>("expect-took-zero")
                 .cloned(),
             took: {
                 matches

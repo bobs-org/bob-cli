@@ -602,6 +602,51 @@ fn took_consume_deletes_bare_bullet_and_emptied_placeholder() {
 }
 
 #[test]
+fn took_join_moves_only_into_the_named_target() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] (0900-0930) CAPTURE\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] () SASE\n",
+        "  - [[sase#^done]]\n",
+        "    - authored child\n",
+    );
+    let join = |entry_line| {
+        retire_completed_links_with_override(
+            day,
+            &completed(&[("sase.md", "done")]),
+            &statuses(&[("sase", "done", done("sase.md"))]),
+            &test_settings(),
+            Some(&TookRetirementOverride {
+                identity: (PathBuf::from("sase.md"), "done".to_string()),
+                source_range: took_source_range(day, 6),
+                destination: TookRetirementDestination::Join { entry_line },
+            }),
+        )
+    };
+    let joined = join(2);
+    assert_eq!(joined.took_error, None);
+    assert_eq!(joined.moved.len(), 1);
+    assert_eq!(
+        joined.text,
+        concat!(
+            "## Pomodoros\n",
+            "\n",
+            "- [ ] (0900-0930) CAPTURE\n",
+            "  - [[sase#^other]]\n",
+            "  - ~~[[sase#^done]]~~\n",
+            "    - authored child\n",
+        )
+    );
+    // Any other entry fails closed, and the link does not move.
+    let changed = join(4);
+    assert_eq!(changed.took_error.as_deref(), Some("join_target_changed"));
+    assert!(changed.moved.is_empty());
+    assert!(changed.text.contains("- [ ] () SASE\n"));
+}
+
+#[test]
 fn took_override_fails_closed_without_silent_fallback() {
     let day = concat!(
         "## Pomodoros\n",

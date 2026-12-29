@@ -10,7 +10,8 @@ summary: >-
   clean digits commit at once, 0 consumes without a session, Esc cancels, and
   Obsidian supports same-day take-back.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:took-card-opens-while-a-timer-runs
   decided: 2026-12-18
 ---
 
@@ -105,3 +106,6 @@ and epic `bob-cli-109` accepted reviewer decisions (`enter_default = record_5m`,
 `digit_commit = instant`, `zero_disposition = consume`, `running_session = no_card`,
 `memory_took_decisions = yes`). See also
 [[decisions:took-record-carries-only-closed-task-links]].
+
+The rule that any open timed row suppresses the card is retired; see
+[[decisions:took-card-opens-while-a-timer-runs]].

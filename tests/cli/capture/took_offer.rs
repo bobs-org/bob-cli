@@ -29,6 +29,7 @@ fn offer_vault(
 }
 
 fn run_capture(
+    now: &str,
     vault: &Path,
     day: &Path,
     extra: &[&str],
@@ -36,7 +37,7 @@ fn run_capture(
 ) -> std::process::Output {
     let mut command = bob_command();
     command
-        .env("BOB_NOW", NOW)
+        .env("BOB_NOW", now)
         .env("BOB_DAY_FILE", day)
         .env("NO_COLOR", "1")
         .arg("capture")
@@ -58,14 +59,25 @@ fn run_json(
     extra: &[&str],
     text: &[&str],
 ) -> serde_json::Value {
+    run_json_at(NOW, vault, day, extra, text)
+}
+
+fn run_json_at(
+    now: &str,
+    vault: &Path,
+    day: &Path,
+    extra: &[&str],
+    text: &[&str],
+) -> serde_json::Value {
     let mut flags = vec!["-f", "json"];
     flags.extend(extra.iter().copied());
-    let output = run_capture(vault, day, &flags, text);
+    let output = run_capture(now, vault, day, &flags, text);
     assert_success(&output);
     serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
 }
 
 fn run_raw(
+    now: &str,
     vault: &Path,
     day: &Path,
     extra: &[&str],
@@ -73,104 +85,124 @@ fn run_raw(
 ) -> (std::process::ExitStatus, serde_json::Value) {
     let mut flags = vec!["-f", "json"];
     flags.extend(extra.iter().copied());
-    let output = run_capture(vault, day, &flags, text);
+    let output = run_capture(now, vault, day, &flags, text);
     let value = serde_json::from_str(stdout(&output).trim())
         .expect("capture JSON envelope");
     (output.status, value)
 }
 
-/// Build one vault per fixture day, run the dry-run offer, and check every
-/// option against `-T` and its manual draft.
-fn check_offer_day(
-    name: &str,
-    task: &str,
-    day_body: &str,
-    expect_slots: usize,
-) {
-    let (_t, vault, day) = offer_vault(name, task, day_body);
-    let value = run_json(&vault, &day, &["--dry-run"], &["!dev:task"]);
+/// One fixture day and the offer it must produce.
+struct OfferDay<'a> {
+    name: &'a str,
+    now: &'a str,
+    body: &'a str,
+    /// Every slot key, in order.
+    slots: &'a [&'a str],
+    /// The default answer. It is always slot 0 and one block.
+    default: &'a str,
+    /// What follows the count in the slot before a running timer.
+    before: &'a str,
+}
+
+impl OfferDay<'_> {
+    fn vault(&self, suffix: &str) -> (TempDir, PathBuf, PathBuf) {
+        offer_vault(&format!("{}-{suffix}", self.name), TASK, self.body)
+    }
+}
+
+/// Run the dry-run offer, and check every option against `-T` and its manual
+/// draft in a fresh vault. Returns the offer for exact window assertions.
+fn check_offer_day(fixture: &OfferDay<'_>) -> serde_json::Value {
+    let OfferDay { name, now, .. } = *fixture;
+    let (_t, vault, day) = fixture.vault("offer");
+    let value = run_json_at(now, &vault, &day, &["--dry-run"], &["!dev:task"]);
     let offer = &value["past_record"];
     assert_eq!(offer["supported"], true, "{name}");
     assert_eq!(offer["eligible"], true, "{name}: {offer}");
     assert_eq!(
         offer["default"],
-        serde_json::json!({"slot": 0, "n": 1, "answer": "1"}),
+        serde_json::json!({"slot": 0, "n": 1, "answer": fixture.default}),
         "{name}"
     );
     let slots = offer["slots"].as_array().expect("slots array");
-    assert_eq!(slots.len(), expect_slots, "{name}: {offer}");
-    assert_eq!(slots[0]["kind"], "now", "{name}");
+    let keys: Vec<&str> = slots
+        .iter()
+        .map(|slot| slot["key"].as_str().expect("slot key"))
+        .collect();
+    assert_eq!(keys, fixture.slots, "{name}: {offer}");
     for (index, slot) in slots.iter().enumerate() {
-        let key = slot["key"].as_str().unwrap_or("slot");
+        let key = keys[index];
         let options = slot["options"].as_array().expect("options array");
         assert_eq!(options.len(), 9, "{name} slot {index}");
         for option in options {
             let n = option["n"].as_u64().expect("n");
             let verdict = option["verdict"].as_str().expect("verdict");
+            let (_o, vault, day) = fixture.vault(&format!("{key}-{n}"));
             match verdict {
                 "ok" | "trim" => {
                     let answer = option["answer"].as_str().expect("answer");
                     let window = option["window"].as_str().expect("window");
-                    let manual = option["manual"].as_str().expect("manual");
                     assert!(
                         option["minutes"].as_u64().expect("minutes") > 0,
                         "{name} {answer}: minutes must be positive"
                     );
+                    assert_eq!(answer.ends_with('!'), verdict == "trim");
                     // `-T <answer>` dry-run writes exactly the window.
-                    let (fresh_t, fresh_vault, fresh_day) = offer_vault(
-                        &format!("{name}-t-{key}-{n}"),
-                        task,
-                        day_body,
-                    );
-                    let took_value = run_json(
-                        &fresh_vault,
-                        &fresh_day,
+                    let took = run_json_at(
+                        now,
+                        &vault,
+                        &day,
                         &["--dry-run", "-T", answer],
                         &["!dev:task"],
                     );
                     assert_eq!(
-                        took_value["took"]["row"]["window"], window,
+                        took["took"]["row"]["window"], window,
                         "{name} -T {answer}"
                     );
-                    // The manual draft records the same window.
-                    let (_m, manual_vault, manual_day) = offer_vault(
-                        &format!("{name}-m-{key}-{n}"),
-                        task,
-                        day_body,
-                    );
-                    let manual_value = run_json(
-                        &manual_vault,
-                        &manual_day,
+                    // The manual draft records the same window. It is absent
+                    // only when `x=` refuses it.
+                    let row = offer["name"].as_str().unwrap_or_default();
+                    let draft = format!("x={}{answer}", row.to_lowercase());
+                    let (status, manual) = run_raw(
+                        now,
+                        &vault,
+                        &day,
                         &["--dry-run"],
-                        &[manual],
+                        &[option["manual"].as_str().unwrap_or(&draft)],
                     );
-                    let past = &manual_value["pomodoro_past"];
-                    let manual_window = format!(
-                        "{}-{}",
-                        past["window"]["start"].as_str().unwrap_or("?"),
-                        past["window"]["end"].as_str().unwrap_or("?")
+                    assert_eq!(
+                        status.success(),
+                        option["manual"].is_string(),
+                        "{name} manual {option}: {manual}"
                     );
-                    assert_eq!(manual_window, window, "{name} manual {manual}");
-                    let _ = fresh_t;
+                    if status.success() {
+                        let past = &manual["pomodoro_past"]["window"];
+                        let manual_window = format!(
+                            "{}-{}",
+                            past["start"].as_str().unwrap_or("?"),
+                            past["end"].as_str().unwrap_or("?")
+                        );
+                        assert_eq!(manual_window, window, "{name} {option}");
+                    }
                 }
                 "refuse" => {
+                    for field in ["answer", "window", "manual"] {
+                        assert!(option.get(field).is_none(), "{name} {option}");
+                    }
                     // Rebuild the raw answer the slot would have offered.
-                    let edge = slot["edge"].as_str().unwrap_or("");
-                    let raw = if key == "now" {
-                        format!("{n}")
-                    } else if key == "after_last" {
-                        format!("{n}~")
-                    } else {
-                        format!("{n}~{edge}")
+                    let raw = match key {
+                        "now" => format!("{n}"),
+                        "after_last" => format!("{n}~"),
+                        "before_running" => format!("{n}{}", fixture.before),
+                        _ => format!(
+                            "{n}~{}",
+                            slot["edge"].as_str().unwrap_or_default()
+                        ),
                     };
-                    let (_r, refused_vault, refused_day) = offer_vault(
-                        &format!("{name}-r-{key}-{n}"),
-                        task,
-                        day_body,
-                    );
                     let (status, refused) = run_raw(
-                        &refused_vault,
-                        &refused_day,
+                        now,
+                        &vault,
+                        &day,
                         &["--dry-run", "-T", &raw],
                         &["!dev:task"],
                     );
@@ -191,6 +223,22 @@ fn check_offer_day(
             }
         }
     }
+    offer.clone()
+}
+
+/// The windows of one slot by count, with `-` for a refusal.
+fn windows(offer: &serde_json::Value, slot: usize, counts: usize) -> String {
+    let options = offer["slots"][slot]["options"].as_array().expect("options");
+    options[..counts]
+        .iter()
+        .map(|option| option["window"].as_str().unwrap_or("-"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A day that ends with the planned task under `() — QUESTION`.
+fn timer_day(rows: &str) -> String {
+    format!("## Pomodoros\n\n{rows}- [ ] () — QUESTION\n  - [[dev#^task]]\n")
 }
 
 const TASK: &str = "- [ ] Read Claude reset support request #task ^task\n";
@@ -235,7 +283,16 @@ const ERASE_DAY: &str = concat!(
 #[test]
 fn simple_day_slots_match_took_and_manual() {
     // Ending now plus the tail after the last session; no middle gaps.
-    check_offer_day("bob-cli-took-offer-simple", TASK, SIMPLE_DAY, 2);
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-simple",
+        now: NOW,
+        body: SIMPLE_DAY,
+        slots: &["now", "after_last"],
+        default: "1",
+        before: "",
+    });
+    assert_eq!(offer["zero"]["disposition"], "consumed");
+    assert_eq!(offer["zero"]["label"], "no session");
 }
 
 #[test]
@@ -243,13 +300,31 @@ fn erase_day_refuse_matches_took() {
     // The session ends exactly at the ceiling, so a full-length answer
     // would erase it and refuses even with `!`; the tail is empty, so no
     // `after_last` slot appears.
-    check_offer_day("bob-cli-took-offer-erase", TASK, ERASE_DAY, 2);
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-erase",
+        now: NOW,
+        body: ERASE_DAY,
+        slots: &["now", "gap-1230"],
+        default: "1",
+        before: "",
+    });
+    assert_eq!(offer["zero"]["disposition"], "consumed");
+    assert_eq!(offer["zero"]["label"], "no session");
 }
 
 #[test]
 fn rich_day_slots_match_took_and_manual() {
     // Ending now, tail, one plain gap, and one annotated gap.
-    check_offer_day("bob-cli-took-offer-rich", TASK, RICH_DAY, 4);
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-rich",
+        now: NOW,
+        body: RICH_DAY,
+        slots: &["now", "after_last", "gap-1355", "gap-1230"],
+        default: "1",
+        before: "",
+    });
+    assert_eq!(offer["zero"]["disposition"], "consumed");
+    assert_eq!(offer["zero"]["label"], "no session");
 }
 
 #[test]
@@ -268,27 +343,266 @@ fn annotated_gap_marks_the_slot_but_stays_selectable() {
     assert_eq!(annotated["label"], "gap 1230 ◦ lunch");
 }
 
+const PLAN: &str = "- [ ] (**1025-1050**) — PLAN\n  - [[sase#^plan]]\n";
+const AT_1030: &str = "2026-12-16 10:30:00";
+
 #[test]
-fn running_session_is_ineligible() {
+fn a_running_timer_moves_the_first_slot_before_it() {
+    let body = timer_day(&format!(
+        "- [x] (**0930-1010** [t:: 40m]) — BUILD\n  - ~~[[sase#^a]]~~\n{PLAN}"
+    )) + "\n## Gaps\n\n- **1010** ◦ Late swings\n";
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-timer",
+        now: AT_1030,
+        body: &body,
+        slots: &["before_running", "gap-1010"],
+        default: "1~1025+",
+        before: "~1025+",
+    });
+    let first = &offer["slots"][0];
+    assert_eq!(first["kind"], "before_running");
+    assert_eq!(first["label"], "before PLAN 1025");
+    assert_eq!(first["edge"], "1025");
+    assert_eq!(first["rounded"], 0);
+    assert_eq!(
+        first["gap"],
+        serde_json::json!({
+            "start": "1010", "end": "1025", "minutes": 15,
+            "note": "◦ Late swings",
+        })
+    );
+    assert_eq!(
+        windows(&offer, 0, 4),
+        "1020-1025 1015-1025 1010-1025 1005-1025"
+    );
+    assert_eq!(first["options"][3]["verdict"], "trim");
+    assert_eq!(offer["zero"]["disposition"], "joined");
+    assert_eq!(offer["zero"]["label"], "no new session · joins PLAN");
+}
+
+#[test]
+fn only_an_exact_five_minute_gap_hides_behind_the_slot_before_it() {
+    let day = |end: &str| {
+        timer_day(&format!(
+            "- [x] (**0930-{end}** [t:: 50m]) — BUILD\n  - ~~[[sase#^a]]~~\n{PLAN}"
+        ))
+    };
+    let exact = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-five",
+        now: AT_1030,
+        body: &day("1020"),
+        slots: &["before_running"],
+        default: "1~1025+",
+        before: "~1025+",
+    });
+    assert_eq!(windows(&exact, 0, 2), "1020-1025 1015-1025");
+    // A cut to three minutes and a trim to five are different answers.
+    let short = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-three",
+        now: AT_1030,
+        body: &day("1022"),
+        slots: &["before_running", "gap-1022"],
+        default: "1~1025+!",
+        before: "~1025+",
+    });
+    assert_eq!(windows(&short, 0, 1), "1020-1025");
+    assert_eq!(windows(&short, 1, 1), "1022-1025");
+    assert_eq!(short["slots"][1]["options"][0]["minutes"], 3);
+}
+
+#[test]
+fn a_back_to_back_timer_trims_or_refuses() {
+    let day = |start: &str| {
+        timer_day(&format!(
+            "- [x] (**{start}-1025** [t:: 25m]) — BUILD\n  - ~~[[sase#^a]]~~\n{PLAN}"
+        ))
+    };
+    let trims = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-trim",
+        now: AT_1030,
+        body: &day("1000"),
+        slots: &["before_running"],
+        default: "1~1+!",
+        before: "~1+",
+    });
+    assert!(trims["slots"][0].get("gap").is_none());
+    assert_eq!(
+        windows(&trims, 0, 5),
+        "1020-1025 1015-1025 1010-1025 1005-1025 -"
+    );
+    assert_eq!(
+        trims["slots"][0]["options"][0]["trim"],
+        serde_json::json!({"name": "BUILD", "minutes": 5})
+    );
+    // Taking all of a five-minute session would erase it.
+    let refuses = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-no-room",
+        now: AT_1030,
+        body: &day("1020"),
+        slots: &["before_running"],
+        default: "1~1+",
+        before: "~1+",
+    });
+    assert_eq!(windows(&refuses, 0, 9), "- - - - - - - - -");
+}
+
+#[test]
+fn a_timer_can_be_the_first_row_of_the_day() {
+    let first = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-first",
+        now: AT_1030,
+        body: &timer_day(PLAN),
+        slots: &["before_running"],
+        default: "1~1025+",
+        before: "~1025+",
+    });
+    assert_eq!(first["slots"][0]["gap"]["start"], "0000");
+    assert_eq!(windows(&first, 0, 1), "1020-1025");
+    // Nothing comes before midnight, but `0` still works.
+    let midnight = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-midnight",
+        now: "2026-12-16 00:10:00",
+        body: &timer_day("- [ ] (**0000-0025**)\n  - [[sase#^plan]]\n"),
+        slots: &["before_running"],
+        default: "1~0000+",
+        before: "~0000+",
+    });
+    assert_eq!(midnight["slots"][0]["label"], "before 0000");
+    assert_eq!(windows(&midnight, 0, 9), "- - - - - - - - -");
+    assert_eq!(
+        midnight["zero"]["label"],
+        "no new session · joins 00:00–00:25"
+    );
+}
+
+#[test]
+fn ending_now_returns_once_the_timer_ran_out() {
+    let body = timer_day(PLAN);
+    let day = |name, now, slots, default| {
+        check_offer_day(&OfferDay {
+            name,
+            now,
+            body: &body,
+            slots,
+            default,
+            before: "~1025+",
+        })
+    };
+    let at_end = day(
+        "bob-cli-took-offer-at-end",
+        "2026-12-16 10:50:00",
+        &["before_running"],
+        "1~1025+",
+    );
+    assert_eq!(windows(&at_end, 0, 1), "1020-1025");
+    let after = day(
+        "bob-cli-took-offer-after-end",
+        "2026-12-16 10:51:00",
+        &["now", "before_running"],
+        "1",
+    );
+    assert_eq!(windows(&after, 0, 2), "1050-1055 -");
+    let later = day(
+        "bob-cli-took-offer-overdue",
+        "2026-12-16 11:10:00",
+        &["now", "before_running"],
+        "1",
+    );
+    assert_eq!(windows(&later, 0, 1), "1105-1110");
+    assert_eq!(windows(&later, 1, 1), "1020-1025");
+    assert_eq!(later["zero"]["label"], "no new session · joins PLAN");
+}
+
+#[test]
+fn the_earliest_timer_sets_the_slot_and_the_first_one_takes_the_link() {
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-reversed",
+        now: "2026-12-16 10:45:00",
+        body: &timer_day(&format!(
+            "- [ ] (**1040-1105**) — FIX\n  - [[sase#^a]]\n{PLAN}"
+        )),
+        slots: &["before_running"],
+        default: "1~1025+",
+        before: "~1025+",
+    });
+    assert_eq!(offer["slots"][0]["label"], "before PLAN 1025");
+    assert_eq!(offer["zero"]["label"], "no new session · joins FIX");
+}
+
+#[test]
+fn a_childless_timer_moves_the_slot_but_takes_no_link() {
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-childless",
+        now: AT_1030,
+        body: &timer_day("- [ ] (**1025-1050**) — PLAN\n"),
+        slots: &["before_running"],
+        default: "1~1025+",
+        before: "~1025+",
+    });
+    assert_eq!(offer["zero"]["disposition"], "consumed");
+    assert_eq!(offer["zero"]["label"], "no session");
+}
+
+#[test]
+fn a_future_timer_only_limits_the_windows_it_overlaps() {
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-future",
+        now: "2026-12-16 10:31:00",
+        body: &timer_day(concat!(
+            "- [x] (**0930-1000** [t:: 30m]) — BUILD\n",
+            "  - ~~[[sase#^a]]~~\n",
+            "- [ ] (**1033-1058**) — PLAN\n",
+            "  - [[sase#^plan]]\n",
+        )),
+        slots: &["now", "after_last"],
+        default: "1",
+        before: "",
+    });
+    assert_eq!(offer["slots"][0]["options"][0]["verdict"], "refuse");
+    assert_eq!(windows(&offer, 1, 1), "1000-1005");
+    assert_eq!(offer["zero"]["disposition"], "consumed");
+}
+
+#[test]
+fn a_running_namesake_drops_only_the_manual_drafts_that_refuse() {
+    let body =
+        format!("## Pomodoros\n\n{PLAN}- [ ] () — PLAN\n  - [[dev#^task]]\n");
+    let offer = check_offer_day(&OfferDay {
+        name: "bob-cli-took-offer-namesake",
+        now: "2026-12-16 11:10:00",
+        body: &body,
+        slots: &["now", "before_running"],
+        default: "1",
+        before: "~1025+",
+    });
+    let slots = &offer["slots"];
+    assert!(slots[0]["options"][0].get("manual").is_none(), "{offer}");
+    assert_eq!(slots[1]["options"][0]["manual"], "x=plan1~1025+");
+    assert_eq!(
+        offer["zero"]["label"],
+        "no new session · joins PLAN 10:25–10:50"
+    );
+}
+
+#[test]
+fn a_link_under_the_timer_is_ineligible() {
     let (_t, vault, day) = offer_vault(
         "bob-cli-took-offer-running",
-        "- [*] #task Fix flaky gkeep test ^fix-flaky\n",
+        TASK,
         concat!(
             "## Pomodoros\n",
-            "- [ ] (**1400-1430**) — CAPTURE\n",
-            "  - [[sase#^other]]\n",
-            "- [ ] () — READ\n",
+            "- [ ] (**1440-1505**) — READ\n",
             "  - [[dev#^task]]\n",
         ),
     );
-    write_file(&vault.join("sase.md"), "- [*] #task Other live ^other\n");
-    write_file(&vault.join("dev.md"), TASK);
     let value = run_json(&vault, &day, &["--dry-run"], &["!dev:task"]);
     let offer = &value["past_record"];
-    assert_eq!(offer["supported"], true);
-    assert_eq!(offer["eligible"], false);
-    assert_eq!(offer["reason"], "running_session");
-    assert!(offer.get("slots").is_none(), "{offer}");
+    assert_eq!(
+        offer,
+        &serde_json::json!({
+            "supported": true, "eligible": false, "reason": "running_session",
+        })
+    );
 }
 
 #[test]

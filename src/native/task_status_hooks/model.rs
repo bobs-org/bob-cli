@@ -707,7 +707,14 @@ pub(super) enum ResolvePathError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TookRetirementDestination {
     FreshRow,
-    Consume { clean_text: String },
+    Consume {
+        clean_text: String,
+    },
+    /// Move the source under the open timed entry whose zero-based headline
+    /// line this is. It must be the entry that ordinary retirement targets.
+    Join {
+        entry_line: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

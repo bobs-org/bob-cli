@@ -60,6 +60,7 @@ pub(super) fn confirmation_command(
         "--expect-past-windows",
         request.expect_past_windows.as_deref(),
     );
+    rerun.option("--expect-took-zero", request.expect_took_zero.as_deref());
     rerun.switch("--refuse-override", request.refuse_override);
     rerun.switch("--req-choice", request.req_choice);
     rerun.switch(
@@ -179,6 +180,8 @@ mod tests {
             "00ff",
             "--expect-past-windows",
             "0900-0930",
+            "--expect-took-zero",
+            "00ff",
             "--refuse-override",
             "--req-choice",
             "--require-inbox-route-choice",

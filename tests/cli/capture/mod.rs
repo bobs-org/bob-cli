@@ -184,6 +184,7 @@ mod theme_warnings;
 mod today_links;
 mod took;
 mod took_offer;
+mod took_timer;
 mod transfer;
 mod transfer_notes;
 mod type_marker_existing;

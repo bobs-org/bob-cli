@@ -5231,11 +5231,12 @@ placeholder, and `[completion::]` must be today.
 Bob re-checks eligibility at commit. A close that is not eligible refuses
 `took_not_applicable` (exit 1, nothing written) with `reason`:
 `running_session`, `no_placeholder_link`, `duplicate_link`, `event_task`,
-`recurring`, `checklist`, `not_today`, `canceled`, or `not_task`. A
-running timed row refuses in this version. `--expect-past-windows` is
-honored for the Took window; a mismatch refuses
-`pomodoro_past_windows_changed`. `--dry-run -T <answer>` previews exactly
-the write.
+`recurring`, `checklist`, `not_today`, `canceled`, or `not_task`.
+`running_session` means that the task's link is already under an open timed
+Pomodoro, even a future one. A timer that does not hold the link never
+refuses. `--expect-past-windows` is honored for the Took window; a mismatch
+refuses `pomodoro_past_windows_changed`. `--dry-run -T <answer>` previews
+exactly the write.
 
 Human output adds one receipt line, then the existing `!` tail:
 
@@ -5248,8 +5249,16 @@ bob capture -T 1 -- '!sase:fix'
 ✓ completed [*] → [x] Fix flaky gkeep test  sase.md ^fix-flaky
 ```
 
-Answer `0` prints `✓ Done · no session`. JSON adds a per-item `took`
-object; see [Took receipts](reference/json-capture.md#took-receipts).
+Answer `0` files no session, and what happens to the link depends on the
+ledger:
+
+| Today's ledger | Answer `0` | Receipt |
+| --- | --- | --- |
+| The first open timed Pomodoro with a child bullet is running | Moves the struck link and its notes there | `✓ Done · joined PLAN 10:25–10:50` |
+| Anything else, such as no timer or a timer that has not started | Consumes the link | `✓ Done · no session` |
+
+A timer is running from the minute after its start until it is closed, even
+past its planned end. JSON adds a per-item `took` object; see [Took receipts](reference/json-capture.md#took-receipts).
 
 Gap Note offers follow `x=` parity: an unplaced `-T/--took` record (such
 as `-T 1`) offers exactly like an unplaced `x=` tail record, while placed
@@ -5259,11 +5268,27 @@ see [Gap Notes](gap-notes.md#capture).
 
 A dry run of a whole-item `!note:id` close also carries a per-item
 `past_record` offer with the Took card's slot table: one entry per
-duration for `ending now`, `after the last session`, and each open gap,
-with per-digit verdicts, answers, teaching copy, and a manual `x=` draft.
+duration for `ending now`, the time before a running timer, `after the last
+session`, and each open gap, with per-digit verdicts, answers, teaching copy, and a manual `x=` draft.
 The offer is dry-run only and never changes commit output; clients render
 and select while `bob -T <answer>` stays authoritative. See
 [`past_record` offer](reference/json-capture.md#past-record-offer).
+
+##### Took slots around a running timer {#took-slots-around-a-running-timer}
+
+A running timer changes the offered slots in two ways:
+
+- `now` is left out while the timer's planned time overlaps the five minutes
+  that end at the rounded clock. It is back, and first, once that time is
+  clear.
+- `before_running` ends where the earliest running timer starts, with a label
+  such as `before PLAN 1025`. It answers with an end pin (`N~1025+`), and its
+  `gap` is the free stretch before the timer, with any Gap Note. When a closed
+  Pomodoro ends at that minute there is no `gap`, and the answers trim that
+  Pomodoro (`N~1+!`) or refuse when nothing would be left of it.
+
+The middle `gap` slot for that same stretch is dropped only when the stretch
+is exactly five minutes.
 
 ### Confirming email-task closes
 

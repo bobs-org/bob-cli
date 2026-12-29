@@ -1503,6 +1503,12 @@ const TABLE: &[Entry] = &[
         arg: "expect-past-windows",
         kind: Kind::FreeText,
     },
+    // Internal stale-preview guard digest; hex text, never completed.
+    Entry {
+        path: &["capture"],
+        arg: "expect-took-zero",
+        kind: Kind::FreeText,
+    },
     // Took answer: `0` or an `x=` duration token (`1`, `3!`, `2~1245`,
     // `fix2`); free text, never completed from the vault.
     Entry {

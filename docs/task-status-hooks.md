@@ -1161,8 +1161,9 @@ The containing bullet is relocated according to this order:
 
 A `-T/--took` close hands Bob the identity to record. That identity
 bypasses relocation rules 1–3: its dedicated link moves into the new
-past row (or is consumed when the answer is `0`), and sibling links,
-sibling notes, and the placeholder stay. Every other completed identity
+past row, and sibling links, sibling notes, and the placeholder stay. When
+the answer is `0`, the link moves into the current Pomodoro by rule 1 if that
+Pomodoro is running, and is consumed if not. Every other completed identity
 in the same capture still follows rules 1–3.
 
 Relocation happens at bullet granularity. Nested descendants move with their

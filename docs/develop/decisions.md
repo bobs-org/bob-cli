@@ -2338,7 +2338,7 @@ bob-mac-capture `16060aa9`; `docs/task-relations.md` §25, `docs/highlights-crea
 
 ## Closing A Planned Task Asks How Long It Took {#closing-a-planned-task-asks-how-long-it-took}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Took Card Opens While A Timer Runs](#took-card-opens-while-a-timer-runs)
 
 Closing a non-exempt task linked under today's untimed Pomodoro placeholder with no running timer asks how long it took before writing; Enter records 5m, clean digits commit at once, 0 consumes without a session, Esc cancels, and Obsidian supports same-day take-back.
 
@@ -2433,6 +2433,9 @@ and epic `bob-cli-109` accepted reviewer decisions (`enter_default = record_5m`,
 `digit_commit = instant`, `zero_disposition = consume`, `running_session = no_card`,
 `memory_took_decisions = yes`). See also
 [A Took Record Carries Only The Closed Task's Links](#took-record-carries-only-closed-task-links).
+
+The rule that any open timed row suppresses the card is retired; see
+[Took Card Opens While A Timer Runs](#took-card-opens-while-a-timer-runs).
 
 ## Code Copy Reads bob's Render-Time Catalog {#code-copy-reads-render-time-catalog}
 
@@ -9544,6 +9547,69 @@ a limit other than links, or the agenda stops carrying `plan_budget`.
 Partly supersedes [Idle Capture Mirrors Walk Attention](#idle-capture-mirrors-walk-attention): it retires only the
 three-family restriction in claim 2. Membership still follows
 [Today Is Read From The Ledger, Never Written To Tasks](#today-is-read-from-the-ledger).
+
+## Took Card Opens While A Timer Runs {#took-card-opens-while-a-timer-runs}
+
+**Status:** Accepted
+
+An open timed Pomodoro no longer suppresses the Took card: a task planned under a `()` placeholder still asks, offering time before the timer when ending now overlaps it, and `0` joins the running Pomodoro.
+
+**Applies to.** `bob-cli` (`past_record`, `capture -T`), `bob-plugins`
+(`task-status-cycler`, `bob-ledger-tools`), Bob Mac Capture (renders Bob's slots
+unchanged under [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client)), and vault daily notes.
+
+**Claim.** An open timed Pomodoro does not by itself refuse the Took card. The other
+rules of [Closing A Planned Task Asks How Long It Took](#closing-a-planned-task-asks-how-long-it-took) still hold.
+
+- **Source.** The task needs one live dedicated link under an open `()` placeholder
+  today. If any live link to it is already under an open timed Pomodoro, even a future
+  one or beside a placeholder match, the close refuses `running_session`, opens no card,
+  and retires the link as before.
+- **Slots.** A row is running when it is open and timed and starts strictly before the
+  current minute, even if overdue. `now` is left out only when a running row overlaps
+  the rounded five-minute window. `before_running` (`before PLAN 1025`) is always
+  offered while a row is running, right after `now` when both exist. It ends where the
+  earliest running row starts. If a closed Pomodoro ends exactly there, the answer trims
+  that Pomodoro after a confirmation, or refuses when nothing would be left of it. On
+  timer days the default is one block in the first slot.
+- **`0` joins the timer.** The struck link and its children move into the first open
+  timed Pomodoro that has a child, in document order, if that row is running. Otherwise
+  Bob consumes the link as on an idle day. No minutes are added either way. Bob's
+  `zero.label` tells the client which will happen, and `zero.guard` makes a changed
+  destination refuse with `took_zero_changed` before anything is written.
+
+**Why.** The no-card rule rested on zero relocations into a running row since
+2026-11-16. From 2026-12-17 to 2026-12-29 the vault's Git history shows at least four
+planned closes whose link silently joined a running PLAN Pomodoro, one struck under its
+placeholder with no time, and four typed past records (13 tasks) placed before the
+running row. The work usually belongs just before the timer, and only a typed `x=` could
+put it there.
+
+Rejected alternatives:
+
+- **Open the card for a link already under a timed Pomodoro (`running_links = yes`).**
+  That link already sits with the time it belongs to, so its close stays as it was.
+- **`0` always consumes the link (`running_zero = consume`).** The closed task would
+  leave today's plan even though a running Pomodoro can hold it, which is where such
+  links went before.
+- **Always offer ending now.** Its window would overlap the timer.
+
+**Cost.** Obsidian must wait for Bob's answer before opening the card on a timer day
+until that `bob` executable has proved it knows the rule, because an older `bob` still
+refuses. The eligibility rule stays mirrored in both repositories through shared
+vectors.
+
+**Reopens when.** Closes of links already under a timer often need their own past
+record, or `0` often joins a Pomodoro the task did not belong to.
+
+**Evidence.** `plan:202612/took_card_running_timer.md` (bead `bob-cli-1a4`, reviewer
+decisions `running_links = no`, `running_zero = join`), including its vault census and
+the reported 2026-12-29 10:30 close. Related:
+[Gap Fill Tokens Pin The Clock](#gap-fill-tokens-pin-the-clock),
+[Consumption Keeps Notes And Recorded Time](#consumption-keeps-notes-and-recorded-time), and
+[A Took Record Carries Only The Closed Task's Links](#took-record-carries-only-closed-task-links).
+
+Supersedes in part [Closing A Planned Task Asks How Long It Took](#closing-a-planned-task-asks-how-long-it-took).
 
 ## A Took Record Carries Only The Closed Task's Links {#took-record-carries-only-closed-task-links}
 

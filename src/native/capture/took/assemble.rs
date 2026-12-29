@@ -20,7 +20,8 @@
 //!   derives the row name with `agree::settle_closed` over just the
 //!   selected task's worked type, applies trims to the same snapshot,
 //!   retires with `FreshRow`, then files the new block chronologically with
-//!   `set_ledger_clock`. Zero skips time planning and retires `Consume`.
+//!   `set_ledger_clock`. Zero skips time planning. It retires `Join` into
+//!   the running timer that ordinary retirement would pick, else `Consume`.
 //! - Capture's touched-entry agreement is preserved for surviving open
 //!   entries. Every failure leaves the input unchanged: all work happens on
 //!   local postimages. Task close dates and minutes stay with their owner;
@@ -41,8 +42,10 @@ use super::super::{
     set_ledger_clock, CaptureError, ClockKind,
 };
 use super::{
-    check_eligibility, TookDay, TookEligibilityInput, TookEligible,
-    TookIdentity, TookMode, TookRefusal,
+    check_eligibility,
+    timer::{zero_plan, JoinTarget},
+    TookDay, TookEligibilityInput, TookEligible, TookIdentity, TookMode,
+    TookRefusal,
 };
 use crate::native::{
     capture_language::PomodoroPastSpec,
@@ -95,7 +98,7 @@ pub(crate) fn took_capture_state(
     }
 }
 
-/// A parsed Took answer: `0` consumes the link, otherwise the duration part
+/// A parsed Took answer: `0` records no new session, otherwise the duration part
 /// of the `x=` grammar with an optional configured-type name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TookAnswer {
@@ -128,6 +131,8 @@ pub(crate) struct TookSettleInput<'a> {
     /// selected identity in `completed`.
     pub(crate) capture: &'a TookCaptureState,
     pub(crate) answer: TookAnswer,
+    /// `--expect-took-zero`: the previewed guard that `0` must still match.
+    pub(crate) expect_zero: Option<&'a str>,
     /// Windows already recorded in this batch for same-batch guards.
     pub(crate) recorded_windows: &'a [(i64, i64)],
 }
@@ -137,6 +142,8 @@ pub(crate) struct TookSettleInput<'a> {
 pub(crate) enum TookDisposition {
     Moved,
     Consumed,
+    /// `0` moved the link under the running timer.
+    Joined,
 }
 
 /// The filed past row.
@@ -180,6 +187,8 @@ pub(crate) struct TookSettlement {
     pub(crate) source_placeholder_line: usize,
     pub(crate) source_placeholder_ordinal: usize,
     pub(crate) filed_row: Option<TookFiledRow>,
+    /// The running Pomodoro that took the link, as named before the join.
+    pub(crate) joined: Option<JoinTarget>,
     pub(crate) trims: Vec<TookTrimInfo>,
 }
 
@@ -195,6 +204,8 @@ pub(crate) enum TookSettleError {
         message: String,
         code: Option<String>,
     },
+    /// `0` no longer does what the preview said.
+    ZeroChanged { label: String },
     /// Scoped retirement failed closed (changed, struck, or non-dedicated
     /// source, or an identity outside the retirement set).
     SourceRefused { reason: String },
@@ -210,6 +221,7 @@ impl TookSettleError {
                 code: Some(code), ..
             } => code.as_str(),
             Self::WindowRefused { code: None, .. } => "window_refused",
+            Self::ZeroChanged { .. } => "took_zero_changed",
             Self::SourceRefused { reason } => reason.as_str(),
         }
     }
@@ -258,7 +270,6 @@ pub(crate) fn settle_took(
             plan: input.plan,
             catalog: input.catalog,
             today: input.today,
-            now: input.now,
             mode: input.mode,
         },
     )
@@ -344,7 +355,6 @@ fn eligibility_on(
             plan: input.plan,
             catalog: input.catalog,
             today: input.today,
-            now: input.now,
             mode: input.mode,
         },
     )
@@ -521,6 +531,7 @@ fn settle_record(
             minutes: placement.window.minutes,
             window: placement.window.range_text.clone(),
         }),
+        joined: None,
         trims,
     })
 }
@@ -558,7 +569,19 @@ fn settle_zero(
     completed: &BTreeSet<(PathBuf, String)>,
     link_statuses: &BTreeMap<RawReference, LinkStatus>,
 ) -> Result<TookSettlement, TookSettleError> {
-    // Zero skips time planning entirely and consumes the link.
+    // Zero skips time planning entirely. The plan reads the same staged day
+    // as the offer, so an unchanged ledger gives the previewed guard.
+    let zero = zero_plan(
+        &super::vault_relative(input.bob_dir, input.day_path),
+        input.day_contents,
+        input.now,
+    );
+    if input
+        .expect_zero
+        .is_some_and(|expected| expected != zero.guard)
+    {
+        return Err(TookSettleError::ZeroChanged { label: zero.label });
+    }
     let task_line = input
         .task_contents
         .lines()
@@ -575,7 +598,12 @@ fn settle_zero(
             eligible.identity.block_id.clone(),
         ),
         source_range: eligible.bullet_range.clone(),
-        destination: TookRetirementDestination::Consume { clean_text },
+        destination: match &zero.join {
+            Some(target) => TookRetirementDestination::Join {
+                entry_line: target.entry_line,
+            },
+            None => TookRetirementDestination::Consume { clean_text },
+        },
     };
     let retirement = retire_completed_links_with_override(
         input.day_contents,
@@ -591,12 +619,17 @@ fn settle_zero(
     Ok(TookSettlement {
         day_text: agreed,
         retirement,
-        disposition: TookDisposition::Consumed,
+        disposition: if zero.join.is_some() {
+            TookDisposition::Joined
+        } else {
+            TookDisposition::Consumed
+        },
         source_line: eligible.bullet_range.start + 1,
         source_name: eligible.name.clone(),
         source_placeholder_line: eligible.ledger_line,
         source_placeholder_ordinal: eligible.placeholder_ordinal,
         filed_row: None,
+        joined: zero.join,
         trims: Vec::new(),
     })
 }
@@ -839,6 +872,7 @@ mod tests {
             mode,
             capture: &capture,
             answer,
+            expect_zero: None,
             recorded_windows: &[],
         })
     }
@@ -970,6 +1004,7 @@ mod tests {
             mode: TookMode::OpenClose,
             capture: &capture,
             answer: answer("x=1"),
+            expect_zero: None,
             recorded_windows: &[],
         })
         .expect("absolute capture identities settle through the Took adapter");
@@ -1195,6 +1230,7 @@ mod tests {
             mode: TookMode::AlreadyDoneToday,
             capture: &capture,
             answer: TookAnswer::Zero,
+            expect_zero: None,
             recorded_windows: &[],
         };
         let settlement =
@@ -1354,6 +1390,7 @@ mod tests {
             mode: TookMode::OpenClose,
             capture: &capture,
             answer: answer("x=1"),
+            expect_zero: None,
             recorded_windows: &[],
         })
         .expect("same-note task settles against post-close staged ledger");
@@ -2416,7 +2453,6 @@ mod tests {
                 plan: &plan,
                 catalog: &catalog,
                 today: today(),
-                now: at(14, 53),
                 mode: TookMode::OpenClose,
             },
         )

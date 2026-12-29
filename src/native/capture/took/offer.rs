@@ -14,14 +14,22 @@ use std::{
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use serde::Serialize;
 
-use super::super::pomodoro_close::SnapshotCloseVault;
+use super::super::{
+    pomodoro_close::SnapshotCloseVault,
+    pomodoro_past::{
+        overlaps, resolve_clock_member_target, resolve_member_target,
+    },
+    pomodoro_timeline::{SegmentKind, Timeline},
+};
 use super::{
-    check_eligibility, TookDay, TookEligibilityInput, TookIdentity, TookMode,
+    check_eligibility,
+    timer::{is_running, minute_of_day, zero_plan},
+    TookDay, TookEligibilityInput, TookIdentity, TookMode,
 };
 use crate::native::{
     config::PlanConfig,
-    day_span::adapter::{adapt_contents, RowClock},
-    day_span::stretch::uncovered_stretches,
+    day_span::adapter::{adapt_contents, RowClock, SpanRow},
+    day_span::stretch::{uncovered_stretches, UncoveredStretch},
     gap_notes::offer::OfferBead,
     gap_notes::parse::parse_all_sections,
     note_tasks::{self, BlockIdLookup},
@@ -52,6 +60,8 @@ pub(crate) struct PastRecordJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) slots: Option<Vec<PastRecordSlotJson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) zero: Option<PastRecordZeroJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) ribbon: Option<PastRecordRibbonJson>,
 }
 
@@ -75,6 +85,15 @@ pub(crate) struct PastRecordDefaultJson {
     pub(crate) slot: usize,
     pub(crate) n: u32,
     pub(crate) answer: String,
+}
+
+/// What answer `0` does, in the words a client shows beside the key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PastRecordZeroJson {
+    pub(crate) disposition: &'static str,
+    pub(crate) label: String,
+    /// Opaque; pass it back with `--expect-took-zero`.
+    pub(crate) guard: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -148,7 +167,7 @@ pub(crate) struct OfferInput<'a> {
     pub(crate) recorded_windows: &'a [(i64, i64)],
 }
 
-fn ineligible(reason: &str) -> PastRecordJson {
+pub(crate) fn ineligible(reason: &str) -> PastRecordJson {
     PastRecordJson {
         supported: true,
         eligible: false,
@@ -161,6 +180,7 @@ fn ineligible(reason: &str) -> PastRecordJson {
         as_of: None,
         default: None,
         slots: None,
+        zero: None,
         ribbon: None,
     }
 }
@@ -216,7 +236,6 @@ pub(crate) fn past_record_for_dry_run(input: OfferInput<'_>) -> PastRecordJson {
             plan: input.plan,
             catalog: input.catalog,
             today: input.today,
-            now: input.now,
             mode,
         },
     ) {
@@ -257,8 +276,7 @@ pub(crate) fn past_record_for_dry_run(input: OfferInput<'_>) -> PastRecordJson {
         eligible.name.as_deref(),
     );
     let as_of = format!("{:02}{:02}", input.now.hour(), input.now.minute());
-    let slots = build_slots(
-        &eligible,
+    let (slots, default_answer) = build_slots(
         input.day_contents,
         input.today,
         input.now,
@@ -266,6 +284,11 @@ pub(crate) fn past_record_for_dry_run(input: OfferInput<'_>) -> PastRecordJson {
         &row_name,
     );
     let ribbon = build_ribbon(input.day_contents, &slots);
+    let zero = zero_plan(
+        &super::vault_relative(input.bob_dir, input.day_file),
+        input.day_contents,
+        input.now,
+    );
     PastRecordJson {
         supported: true,
         eligible: true,
@@ -287,9 +310,14 @@ pub(crate) fn past_record_for_dry_run(input: OfferInput<'_>) -> PastRecordJson {
         default: Some(PastRecordDefaultJson {
             slot: 0,
             n: 1,
-            answer: "1".to_string(),
+            answer: default_answer,
         }),
         slots: Some(slots),
+        zero: Some(PastRecordZeroJson {
+            disposition: zero.disposition(),
+            label: zero.label,
+            guard: zero.guard,
+        }),
         ribbon: Some(ribbon),
     }
 }
@@ -322,15 +350,15 @@ struct SlotSeed {
     raw_for: Box<dyn Fn(u32) -> String>,
 }
 
+/// Build the slot table and the default answer for its first slot.
 fn build_slots(
-    eligible: &super::TookEligible,
     day_contents: &str,
     today: NaiveDate,
     now: NaiveDateTime,
     recorded: &[(i64, i64)],
     row_name: &str,
-) -> Vec<PastRecordSlotJson> {
-    let now_min = i64::from(now.hour()) * 60 + i64::from(now.minute());
+) -> (Vec<PastRecordSlotJson>, String) {
+    let now_min = minute_of_day(now);
     let ceil_now = ceil5(now_min);
     let edge_now = if ceil_now == 1440 {
         "0000".to_string()
@@ -339,16 +367,43 @@ fn build_slots(
     };
     let rows = adapt_contents(day_contents);
     let map = uncovered_stretches(&rows, now_min);
+    let notes = gap_notes_for_day(day_contents);
+    let running: Vec<&SpanRow> =
+        rows.iter().filter(|row| is_running(row, now_min)).collect();
     let mut seeds: Vec<SlotSeed> = Vec::new();
-    seeds.push(SlotSeed {
-        key: "now".to_string(),
-        kind: "now",
-        label: "ending now".to_string(),
-        edge: edge_now,
-        rounded: (ceil_now - now_min).max(0),
-        gap: None,
-        raw_for: Box::new(|n| n.to_string()),
-    });
+    // Time that a running timer already claims is never offered as "now".
+    let now_is_claimed = running
+        .iter()
+        .any(|row| overlaps(ceil_now - 5, ceil_now, row.start, row.end));
+    if !now_is_claimed {
+        seeds.push(SlotSeed {
+            key: "now".to_string(),
+            kind: "now",
+            label: "ending now".to_string(),
+            edge: edge_now,
+            rounded: (ceil_now - now_min).max(0),
+            gap: None,
+            raw_for: Box::new(|n| n.to_string()),
+        });
+    }
+    // The gap that the slot before the timer already covers in full.
+    let mut covered_gap: Option<(i64, i64)> = None;
+    if let Some(first) = running.iter().min_by_key(|row| (row.start, row.line))
+    {
+        let seed = before_running_seed(
+            first,
+            &map.stretches,
+            &notes,
+            day_contents,
+            now_min,
+        );
+        covered_gap = map
+            .stretches
+            .iter()
+            .find(|s| s.end == first.start && s.end - s.start == 5)
+            .map(|s| (s.start, s.end));
+        seeds.push(seed);
+    }
     // Tail gap after the last session, when it differs from ending now.
     if map.has_timed
         && let Some(tail) = map
@@ -377,19 +432,16 @@ fn build_slots(
         .iter()
         .filter(|s| s.start > 0 && s.end < now_clamped)
         .map(|s| (s.start, s.end))
+        .filter(|span| covered_gap != Some(*span))
         .collect();
     middles.sort_by(|a, b| b.0.cmp(&a.0));
-    let notes = gap_notes_for_day(day_contents);
     for (start, end) in middles {
         if seeds.len() >= 6 {
             break;
         }
         let hhmm = format_hhmm(start);
-        let note = notes
-            .iter()
-            .find(|(pin, _)| *pin >= start && *pin < end)
-            .map(|(_, text)| text.clone());
-        let label = match &note {
+        let gap = gap_json(start, end, &notes);
+        let label = match &gap.note {
             Some(text) => {
                 let excerpt = excerpt_text(text, 24);
                 format!("gap {hhmm} {excerpt}")
@@ -402,18 +454,17 @@ fn build_slots(
             label,
             edge: hhmm.clone(),
             rounded: 0,
-            gap: Some(PastRecordGapJson {
-                start: hhmm.clone(),
-                end: format_hhmm(end),
-                minutes: (end - start).max(0),
-                note,
-            }),
+            gap: Some(gap),
             raw_for: Box::new(move |n| format!("{n}~{hhmm}")),
         });
     }
     seeds.truncate(6);
-    let _ = eligible;
-    seeds
+    let first_plain = seeds
+        .first()
+        .map(|seed| (seed.raw_for)(1))
+        .unwrap_or_else(|| "1".to_string());
+    let has_open_timer = rows.iter().any(|row| row.open && !row.malformed);
+    let slots: Vec<PastRecordSlotJson> = seeds
         .into_iter()
         .map(|seed| {
             let options = (1_u32..=9_u32)
@@ -426,6 +477,7 @@ fn build_slots(
                         now,
                         recorded,
                         row_name,
+                        has_open_timer,
                     )
                 })
                 .collect();
@@ -439,7 +491,77 @@ fn build_slots(
                 options,
             }
         })
-        .collect()
+        .collect();
+    // A refused default still names the attempt: clients need a nonempty
+    // answer to call the offer usable, and Enter follows the verdict.
+    let default_answer = slots
+        .first()
+        .filter(|_| !running.is_empty())
+        .and_then(|slot| slot.options.first())
+        .and_then(|option| option.answer.clone())
+        .unwrap_or(first_plain);
+    (slots, default_answer)
+}
+
+/// The slot that ends where the earliest running timer starts.
+///
+/// A clock pin fills free time that touches the start. With none, the end of
+/// the newest closed Pomodoro is the same minute, and `!` can trim it. When
+/// neither fits, the clock pin stays so the planner explains its refusal.
+fn before_running_seed(
+    first: &SpanRow,
+    stretches: &[UncoveredStretch],
+    notes: &[(i64, String)],
+    day_contents: &str,
+    now_min: i64,
+) -> SlotSeed {
+    let hhmm = format_hhmm(first.start);
+    let label = match first.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        Some(name) => format!("before {name} {hhmm}"),
+        None => format!("before {hhmm}"),
+    };
+    let gap = stretches
+        .iter()
+        .find(|s| s.end == first.start)
+        .map(|s| gap_json(s.start, s.end, notes));
+    let back_to_back = gap.is_none()
+        && Timeline::build(day_contents, now_min, ceil5(now_min))
+            .numbered
+            .first()
+            .is_some_and(|segment| {
+                segment.kind == SegmentKind::Pomodoro
+                    && segment.end == first.start
+            });
+    let edge = hhmm.clone();
+    SlotSeed {
+        key: "before_running".to_string(),
+        kind: "before_running",
+        label,
+        edge,
+        rounded: 0,
+        gap,
+        raw_for: if back_to_back {
+            Box::new(|n| format!("{n}~1+"))
+        } else {
+            Box::new(move |n| format!("{n}~{hhmm}+"))
+        },
+    }
+}
+
+fn gap_json(
+    start: i64,
+    end: i64,
+    notes: &[(i64, String)],
+) -> PastRecordGapJson {
+    PastRecordGapJson {
+        start: format_hhmm(start),
+        end: format_hhmm(end),
+        minutes: (end - start).max(0),
+        note: notes
+            .iter()
+            .find(|(pin, _)| *pin >= start && *pin < end)
+            .map(|(_, text)| text.clone()),
+    }
 }
 
 fn last_session_label(
@@ -501,7 +623,13 @@ fn build_option(
     now: NaiveDateTime,
     recorded: &[(i64, i64)],
     row_name: &str,
+    has_open_timer: bool,
 ) -> PastRecordOptionJson {
+    let manual = |raw: &str| {
+        let draft = manual_for(row_name, raw);
+        (!has_open_timer || manual_resolves(&draft, day_contents))
+            .then_some(draft)
+    };
     // Each candidate is parsed and planned exactly once; the two errors
     // are kept so the refuse path teaches with the trim attempt first.
     let plain_raw = (seed.raw_for)(n);
@@ -510,7 +638,7 @@ fn build_option(
     if let Some(Ok(placed)) = plain.as_ref()
         && placed.trims.is_empty()
     {
-        return ok_option(n, &plain_raw, placed, row_name);
+        return ok_option(n, &plain_raw, placed, manual(&plain_raw));
     }
     let trim_raw = format!("{plain_raw}!");
     let trim = parse_spec(&trim_raw)
@@ -526,7 +654,7 @@ fn build_option(
             verdict: "trim",
             answer: Some(answer.clone()),
             window: Some(placed.window.range_text.clone()),
-            manual: Some(manual_for(row_name, &answer)),
+            manual: manual(&answer),
             trim: Some(PastRecordTrimJson {
                 name: first.name.clone(),
                 minutes: first.taken,
@@ -566,7 +694,7 @@ fn ok_option(
     n: u32,
     raw: &str,
     placed: &super::super::pomodoro_past::MemberPlacement,
-    row_name: &str,
+    manual: Option<String>,
 ) -> PastRecordOptionJson {
     PastRecordOptionJson {
         n,
@@ -574,7 +702,7 @@ fn ok_option(
         verdict: "ok",
         answer: Some(raw.to_string()),
         window: Some(placed.window.range_text.clone()),
-        manual: Some(manual_for(row_name, raw)),
+        manual,
         trim: None,
         code: None,
         message: None,
@@ -591,6 +719,24 @@ fn manual_for(row_name: &str, answer: &str) -> String {
         format!("x={answer}")
     } else {
         format!("x={slug}{answer}")
+    }
+}
+
+/// True when `x=` accepts the draft's target. An open timed namesake refuses
+/// an unplaced or numbered `x=NAME`, though `-T` records the same time.
+fn manual_resolves(draft: &str, day_contents: &str) -> bool {
+    let answer = draft.strip_prefix("x=").unwrap_or(draft);
+    let Some(spec) = parse_spec(answer) else {
+        return false;
+    };
+    let clock_pinned = spec
+        .segment
+        .as_ref()
+        .is_some_and(|segment| segment.is_clock());
+    if clock_pinned {
+        resolve_clock_member_target(day_contents, &spec).is_ok()
+    } else {
+        resolve_member_target(day_contents, &spec, "").is_ok()
     }
 }
 

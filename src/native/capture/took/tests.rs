@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDate;
 use serde::Deserialize;
 
 use super::*;
@@ -22,7 +22,6 @@ struct Vectors {
 struct Vector {
     name: String,
     today: String,
-    now: String,
     task_path: String,
     identity: IdentityVector,
     day_path: Option<String>,
@@ -165,8 +164,6 @@ fn run_vector(vector: Vector) {
     };
     let today = NaiveDate::parse_from_str(&vector.today, "%Y-%m-%d")
         .expect("parse pinned date");
-    let now = NaiveDateTime::parse_from_str(&vector.now, "%Y-%m-%dT%H:%M")
-        .expect("parse pinned time");
     let result = check_eligibility(
         &vault,
         Path::new(&vector.task_path),
@@ -181,7 +178,6 @@ fn run_vector(vector: Vector) {
             plan: &plan,
             catalog: &catalog,
             today,
-            now,
             mode,
         },
     );

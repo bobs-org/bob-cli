@@ -339,7 +339,7 @@ pub(crate) use settings::{
 pub(crate) fn tasks_settings_relative_path() -> &'static Path {
     Path::new(TASKS_SETTINGS)
 }
-pub(crate) use structure::fenced_lines;
+pub(crate) use structure::{fenced_lines, joinable_entry};
 pub(crate) use sync::{canonical_daily_date, daily_anchor_date};
 // Shared completion-engine surface: the scoped ledger retirement and
 // dependent recovery in `task_complete` build on these.

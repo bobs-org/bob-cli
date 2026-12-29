@@ -180,6 +180,15 @@ struct CanceledBullet {
     only_links: bool,
 }
 
+/// The entry that completed links move to while a timer is open: the first
+/// open timed one with a child, in document order.
+pub(crate) fn joinable_entry(model: &PomodoroModel) -> Option<usize> {
+    model
+        .entries
+        .iter()
+        .position(|entry| entry.open && entry.timed && entry.has_child)
+}
+
 /// Plan one pass over the ledger: cut links to canceled tasks, then strike,
 /// move, dedupe, and mark what is left.
 ///
@@ -220,6 +229,12 @@ pub(crate) fn plan_structural_changes_with_override(
     display_texts: &BTreeMap<(PathBuf, String), String>,
     took_override: Option<&TookRetirementOverride>,
 ) -> StructuralPlan {
+    let current = joinable_entry(model);
+    let fallback = model
+        .entries
+        .iter()
+        .rposition(|entry| entry.completed && entry.has_child);
+    let target_entry = current.or(fallback);
     // Took scoped override: validate one dedicated source range and reserve
     // it before ordinary move selection. Fail closed: an invalid source
     // leaves the selected identity out of ordinary retirement instead of
@@ -234,6 +249,8 @@ pub(crate) fn plan_structural_changes_with_override(
     // after the canceled-link cut so the ordinary loop can skip the source.
     let mut took_token_edits: BTreeMap<usize, Vec<TokenEdit>> = BTreeMap::new();
     let mut took_deleted: BTreeSet<usize> = BTreeSet::new();
+    // The validated Join source, which moves by the ordinary rules.
+    let mut took_joined: Option<usize> = None;
 
     if let Some(override_spec) = took_override {
         took_identity = Some(override_spec.identity.clone());
@@ -336,6 +353,20 @@ pub(crate) fn plan_structural_changes_with_override(
                     took_source_lines =
                         reserved_vec.iter().map(|i| i + 1).collect();
                 }
+                TookRetirementDestination::Join { entry_line } => {
+                    // The ordinary pass strikes, moves, and deduplicates
+                    // this one bullet, so nothing is reserved.
+                    took_reserved.clear();
+                    let joins = current.is_some_and(|target| {
+                        target != bullet.entry_index
+                            && model.entries[target].line_index == *entry_line
+                    });
+                    if joins {
+                        took_joined = Some(bullet.line_index);
+                    } else {
+                        took_error = Some("join_target_changed".to_string());
+                    }
+                }
                 TookRetirementDestination::Consume { clean_text } => {
                     let line =
                         lines.get(bullet.line_index).copied().unwrap_or("");
@@ -399,15 +430,6 @@ pub(crate) fn plan_structural_changes_with_override(
         // selected identity is still excluded from ordinary fallback below.
     }
 
-    let current = model
-        .entries
-        .iter()
-        .position(|entry| entry.open && entry.timed && entry.has_child);
-    let fallback = model
-        .entries
-        .iter()
-        .rposition(|entry| entry.completed && entry.has_child);
-    let target_entry = current.or(fallback);
     // With the opt-in dedupe flag, a bullet that would move is deleted
     // instead when the destination entry already links the same task
     // (struck or not). Both reconcile and capture-side retirement pass
@@ -532,11 +554,13 @@ pub(crate) fn plan_structural_changes_with_override(
         } else {
             None
         };
-        // Took override: the selected identity never falls back to the
-        // ordinary destination, on success or on fail-closed refusal
-        // (including validation failure) alike. Other occurrences strike
+        // Took override: outside a validated join, the selected identity
+        // never falls back to the ordinary destination, on success or on
+        // fail-closed refusal (including validation failure) alike. Other occurrences strike
         // in place when dedicated, or stay via the prose rule below.
-        if let Some(selected) = &took_identity {
+        if let Some(selected) = &took_identity
+            && took_joined != Some(bullet.line_index)
+        {
             let holds_selected = bullet.links.iter().any(|link| {
                 resolved.get(&link.reference).is_some_and(|reference| {
                     reference.path.clone() == selected.0

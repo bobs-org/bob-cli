@@ -719,6 +719,7 @@ mod tests {
                     require_inbox_route_choice: false,
                     require_pull_in_choice: false,
                     expect_past_windows: None,
+                    expect_took_zero: None,
                     took: None,
                     took_raw: None,
                     argv: false,
