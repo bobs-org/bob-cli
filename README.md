@@ -74,7 +74,7 @@ Keep the checkouts together, for example:
 The site is <https://bobs-org.github.io/>.
 `bob --help` is the command index.
 
-- Public background: [host-resolved evidence links](https://github.com/bbugyi200/dev--research/blob/main/202612/public_repositories.md#bobs-orgbob-cli).
+- Public background: [host-resolved evidence links](https://github.com/bugyi-life/dev--research/blob/main/202612/public_repositories.md#bobs-orgbob-cli).
 
 ## License
 

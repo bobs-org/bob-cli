@@ -46,7 +46,7 @@ To turn the feature off again, set `agents.run_log: false` (or remove the key) i
 when `agents.run_log` is off; `d` simply acts as **Drop** again.
 
 For design background, see the
-[study on running several agents on one task](https://github.com/bbugyi200/dev--research/blob/main/202612/obsidian_agent_log/obsidian_agent_log.md).
+[study on running several agents on one task](https://github.com/bugyi-life/dev--research/blob/main/202612/obsidian_agent_log/obsidian_agent_log.md).
 
 ## 1. File the run in the Agent Log
 
