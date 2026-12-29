@@ -301,6 +301,9 @@ Only the default machine gets `default`.
   {"name":"apollo","label":"rendezvous server","detail":"rendezvous server","hue":"orange","accelerator":"p","replacement":"apollo ","cursor_after":22}]}
 ```
 
+Live [capacity cache](../agents.md#capacity-cache) readings append
+` · <headline>` to `detail` (read-only, never fetching).
+
 With an existing space, `replacement` is the bare name.
 `cursor_after` always follows the space.
 `initial_selection: "none"` means Return submits instead of accepting a row.

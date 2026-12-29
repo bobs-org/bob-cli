@@ -8,8 +8,20 @@ use super::{
     },
     result, result_with_config, write_file, TempDir, TestEnvGuard,
 };
-use crate::native::{capture_language::CompletionContext, pomodoro_homes::Hue};
-use std::path::{Path, PathBuf};
+use crate::native::{
+    agents::capacity::{
+        cache::{write_doc, CachedMachine, CapacityCacheDoc, CACHE_VERSION},
+        model::{FailureReason, GoodReading, GoodState},
+    },
+    capture_language::CompletionContext,
+    pomodoro_homes::Hue,
+};
+use fs2::FileExt;
+use std::{
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+};
 
 const HOSTS: &str = concat!(
     "agents:\n",
@@ -41,6 +53,9 @@ fn config(temp: &TempDir, text: &str) -> PathBuf {
 /// Complete `marked`, whose `|` is the caret.
 fn with_config(text: &str, marked: &str) -> (String, CaptureCompleteResult) {
     let temp = TempDir::new("bob-cli-capture-complete-machines");
+    let state = temp.path().join("state");
+    let _state_guard =
+        TestEnvGuard::set(&[("XDG_STATE_HOME", Some(state.as_os_str()))]);
     let cursor = marked.find('|').expect("caret");
     let raw = marked.replacen('|', "", 1);
     let value =
@@ -538,8 +553,11 @@ fn shells_complete_the_whole_marker_word() {
     let shell = |raw: &str| -> Option<ShellCompletion> {
         let temp = TempDir::new("bob-cli-capture-complete-machines-shell");
         let config = config(&temp, HOSTS);
-        let _guard =
-            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let state = temp.path().join("state");
+        let _guard = TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("XDG_STATE_HOME", Some(state.as_os_str())),
+        ]);
         shell_completion(no_vault(), raw, raw.len()).expect("shell result")
     };
     let value = shell("Fix %sase:").expect("machine rows");
@@ -562,4 +580,402 @@ fn shells_complete_the_whole_marker_word() {
     );
     let value = shell("Fix %sase:ap").expect("machine rows");
     assert_eq!(value.rows.len(), 1);
+}
+
+const GATEWAY_HOSTS: &str = concat!(
+    "agents:\n",
+    "  writer: athena\n",
+    "  machines:\n",
+    "    - {name: athena, label: home server, color: blue, gateway_url: https://athena.example:8443}\n",
+    "    - {name: apollo, label: rendezvous server, color: orange, gateway_url: https://apollo.example:8443}\n",
+    "    - {name: juno, label: backup server, color: green, gateway_url: https://juno.example:8443}\n",
+    "    - {name: vesta, label: spare server, color: red, gateway_url: https://vesta.example:8443}\n",
+);
+
+fn good_reading(
+    as_of: &str,
+    state: GoodState,
+    used: Option<f64>,
+    limit: Option<f64>,
+    free: Option<f64>,
+    room: Option<u64>,
+) -> GoodReading {
+    GoodReading {
+        as_of: as_of.into(),
+        state,
+        used,
+        limit,
+        free,
+        room,
+        queued: Some(0),
+        warnings: Vec::new(),
+    }
+}
+
+fn with_capacity_state(
+    config_text: &str,
+    state: &Path,
+    now: &str,
+    marked: &str,
+) -> (String, CaptureCompleteResult) {
+    let temp = TempDir::new("bob-cli-capture-complete-machines-cap");
+    let config_path = config(&temp, config_text);
+    let _guard = TestEnvGuard::set(&[
+        ("XDG_STATE_HOME", Some(state.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new(now))),
+    ]);
+    let cursor = marked.find('|').expect("caret");
+    let raw = marked.replacen('|', "", 1);
+    let value = result_with_config(no_vault(), &config_path, &raw, cursor);
+    (raw, value)
+}
+
+#[test]
+fn cached_capacity_appends_live_headlines_and_skips_stale_or_unknown() {
+    let temp = TempDir::new("bob-cli-capture-complete-machines-live");
+    let state = temp.path().join("state");
+    let cache_dir = state.join("bob-cli/agents");
+    let doc = CapacityCacheDoc {
+        cache_version: CACHE_VERSION,
+        generation: 1,
+        fetched_at: Some("2026-12-28T20:41:30.000Z".into()),
+        machines: vec![
+            CachedMachine {
+                name: "athena".into(),
+                gateway_url: Some("https://athena.example:8443".into()),
+                // Transient failure inside the 3-minute window keeps the last
+                // good reading live.
+                last_good: Some(good_reading(
+                    "2026-12-28T20:40:00Z",
+                    GoodState::Ok,
+                    Some(6.25),
+                    Some(8.0),
+                    Some(1.75),
+                    Some(1),
+                )),
+                last_error: Some(FailureReason::Http503),
+            },
+            CachedMachine {
+                name: "apollo".into(),
+                gateway_url: Some("https://apollo.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:41:00Z",
+                    GoodState::Tight,
+                    Some(4.25),
+                    Some(5.0),
+                    Some(0.75),
+                    Some(0),
+                )),
+                last_error: None,
+            },
+            CachedMachine {
+                name: "juno".into(),
+                gateway_url: Some("https://juno.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:41:30Z",
+                    GoodState::Blocked,
+                    Some(2.0),
+                    Some(4.0),
+                    None,
+                    None,
+                )),
+                last_error: None,
+            },
+            CachedMachine {
+                name: "vesta".into(),
+                gateway_url: Some("https://vesta.example:8443".into()),
+                last_good: None,
+                last_error: Some(FailureReason::Unreachable),
+            },
+        ],
+    };
+    write_doc(&cache_dir, &doc).expect("write capacity cache");
+
+    // 179s after athena's reading: all three live readings appear, unknown adds nothing.
+    let (_, value) = with_capacity_state(
+        GATEWAY_HOSTS,
+        &state,
+        "2026-12-28T20:42:59Z",
+        "Fix sink %sase:|",
+    );
+    let details: Vec<(&str, &str, &str)> = rows_of(&value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.label.as_str(), row.detail.as_str()))
+        .collect();
+    assert_eq!(
+        details,
+        [
+            ("athena", "home server", "default · home server · 1 free"),
+            ("apollo", "rendezvous server", "rendezvous server · 0 free"),
+            ("juno", "backup server", "backup server · blocked"),
+            ("vesta", "spare server", "spare server"),
+        ]
+    );
+
+    // Exactly 180s after athena's reading: athena is stale (adds nothing),
+    // while apollo and juno stay live.
+    let (_, value) = with_capacity_state(
+        GATEWAY_HOSTS,
+        &state,
+        "2026-12-28T20:43:00Z",
+        "Fix sink %sase:|",
+    );
+    let details: Vec<(&str, &str)> = rows_of(&value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.detail.as_str()))
+        .collect();
+    assert_eq!(
+        details,
+        [
+            ("athena", "default · home server"),
+            ("apollo", "rendezvous server · 0 free"),
+            ("juno", "backup server · blocked"),
+            ("vesta", "spare server"),
+        ]
+    );
+
+    // Backward host clock before every reading's `as_of`: nothing is trusted.
+    let (_, value) = with_capacity_state(
+        GATEWAY_HOSTS,
+        &state,
+        "2026-12-28T20:39:59Z",
+        "Fix sink %sase:|",
+    );
+    let details: Vec<&str> = rows_of(&value)
+        .iter()
+        .map(|row| row.detail.as_str())
+        .collect();
+    assert_eq!(
+        details,
+        [
+            "default · home server",
+            "rendezvous server",
+            "backup server",
+            "spare server",
+        ]
+    );
+
+    // Full and over-limit readings both render as `0 free`.
+    let full_and_over = CapacityCacheDoc {
+        cache_version: CACHE_VERSION,
+        generation: 2,
+        fetched_at: Some("2026-12-28T20:42:00.000Z".into()),
+        machines: vec![
+            CachedMachine {
+                name: "athena".into(),
+                gateway_url: Some("https://athena.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:42:00Z",
+                    GoodState::Full,
+                    Some(8.0),
+                    Some(8.0),
+                    Some(0.0),
+                    Some(0),
+                )),
+                last_error: None,
+            },
+            CachedMachine {
+                name: "apollo".into(),
+                gateway_url: Some("https://apollo.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:42:00Z",
+                    GoodState::Over,
+                    Some(6.5),
+                    Some(5.0),
+                    Some(-1.5),
+                    Some(0),
+                )),
+                last_error: None,
+            },
+        ],
+    };
+    write_doc(&cache_dir, &full_and_over).expect("write full/over cache");
+    let (_, value) = with_capacity_state(
+        GATEWAY_HOSTS,
+        &state,
+        "2026-12-28T20:42:10Z",
+        "Fix sink %sase:|",
+    );
+    assert_eq!(rows_of(&value)[0].detail, "default · home server · 0 free");
+    assert_eq!(rows_of(&value)[1].detail, "rendezvous server · 0 free");
+}
+
+#[test]
+fn cached_capacity_preserves_order_default_letters_and_return() {
+    let temp = TempDir::new("bob-cli-capture-complete-machines-order");
+    let state = temp.path().join("state");
+    let cache_dir = state.join("bob-cli/agents");
+    // Default machine is blocked while the other machine has 3 free.
+    let doc = CapacityCacheDoc {
+        cache_version: CACHE_VERSION,
+        generation: 1,
+        fetched_at: Some("2026-12-28T20:40:00.000Z".into()),
+        machines: vec![
+            CachedMachine {
+                name: "athena".into(),
+                gateway_url: None,
+                last_good: Some(good_reading(
+                    "2026-12-28T20:40:00Z",
+                    GoodState::Blocked,
+                    Some(8.0),
+                    Some(8.0),
+                    None,
+                    None,
+                )),
+                last_error: None,
+            },
+            CachedMachine {
+                name: "apollo".into(),
+                gateway_url: None,
+                last_good: Some(good_reading(
+                    "2026-12-28T20:40:00Z",
+                    GoodState::Ok,
+                    Some(2.0),
+                    Some(5.0),
+                    Some(3.0),
+                    Some(3),
+                )),
+                last_error: None,
+            },
+        ],
+    };
+    write_doc(&cache_dir, &doc).expect("write capacity cache");
+
+    let (raw, value) = with_capacity_state(
+        HOSTS,
+        &state,
+        "2026-12-28T20:40:30Z",
+        "Fix sink %sase:|",
+    );
+    let rows = rows_of(&value);
+    assert_eq!(names(&value), ["athena", "apollo"]);
+    assert!(rows[0].default);
+    assert!(!rows[1].default);
+    assert_eq!(rows[0].accelerator.as_deref(), Some("t"));
+    assert_eq!(rows[1].accelerator.as_deref(), Some("p"));
+    assert_eq!(rows[0].detail, "default · home server · blocked");
+    assert_eq!(rows[1].detail, "rendezvous server · 3 free");
+    assert_eq!(value.initial_selection, None);
+    assert_eq!(accept(&raw, &value, 0), "Fix sink %sase:athena |");
+    assert_eq!(accept(&raw, &value, 1), "Fix sink %sase:apollo |");
+
+    // Shell completion carries the same cached headlines without changing tokens.
+    let config_path = config(&temp, HOSTS);
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config_path.as_os_str())),
+        ("XDG_STATE_HOME", Some(state.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-12-28T20:40:30Z"))),
+    ]);
+    let shell = shell_completion(no_vault(), "Fix %sase:", 10)
+        .expect("shell result")
+        .expect("machine rows");
+    assert_eq!(
+        shell
+            .rows
+            .iter()
+            .map(|row| (row.full.as_str(), row.description.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("%sase:athena", "default · home server · blocked"),
+            ("%sase:apollo", "rendezvous server · 3 free"),
+        ]
+    );
+}
+
+#[test]
+fn cached_capacity_ignores_url_drift_corrupt_files_and_never_locks_or_creates_state(
+) {
+    // 1. Missing cache: never creates state dir or lock file.
+    let missing = TempDir::new("bob-cli-capture-complete-machines-missing");
+    let empty_state = missing.path().join("state");
+    let (_, value) = with_capacity_state(
+        HOSTS,
+        &empty_state,
+        "2026-12-28T20:40:30Z",
+        "Fix sink %sase:|",
+    );
+    assert_eq!(rows_of(&value)[0].detail, "default · home server");
+    assert!(!empty_state.exists(), "must not create state dir");
+
+    // 2. Corrupt JSON and wrong cache_version add nothing.
+    let corrupt = TempDir::new("bob-cli-capture-complete-machines-corrupt");
+    let corrupt_state = corrupt.path().join("state");
+    let cache_file = corrupt_state.join("bob-cli/agents/capacity.json");
+    write_file(&cache_file, "{not json");
+    let (_, value) = with_capacity_state(
+        HOSTS,
+        &corrupt_state,
+        "2026-12-28T20:40:30Z",
+        "Fix sink %sase:|",
+    );
+    assert_eq!(rows_of(&value)[0].detail, "default · home server");
+    write_file(
+        &cache_file,
+        r#"{"cache_version":99,"generation":1,"fetched_at":"2026-12-28T20:40:00Z","machines":[]}"#,
+    );
+    let (_, value) = with_capacity_state(
+        HOSTS,
+        &corrupt_state,
+        "2026-12-28T20:40:30Z",
+        "Fix sink %sase:|",
+    );
+    assert_eq!(rows_of(&value)[0].detail, "default · home server");
+
+    // 3. Mismatched gateway_url is ignored while matching rows work even when
+    // another process holds an exclusive lock on capacity.lock.
+    let locked = TempDir::new("bob-cli-capture-complete-machines-locked");
+    let locked_state = locked.path().join("state");
+    let locked_dir = locked_state.join("bob-cli/agents");
+    let doc = CapacityCacheDoc {
+        cache_version: CACHE_VERSION,
+        generation: 1,
+        fetched_at: Some("2026-12-28T20:40:00.000Z".into()),
+        machines: vec![
+            CachedMachine {
+                name: "athena".into(),
+                gateway_url: Some("https://old-athena.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:40:00Z",
+                    GoodState::Ok,
+                    Some(2.0),
+                    Some(8.0),
+                    Some(6.0),
+                    Some(6),
+                )),
+                last_error: None,
+            },
+            CachedMachine {
+                name: "apollo".into(),
+                gateway_url: Some("https://apollo.example:8443".into()),
+                last_good: Some(good_reading(
+                    "2026-12-28T20:40:00Z",
+                    GoodState::Ok,
+                    Some(4.0),
+                    Some(5.0),
+                    Some(1.0),
+                    Some(1),
+                )),
+                last_error: None,
+            },
+        ],
+    };
+    write_doc(&locked_dir, &doc).expect("write cache");
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(locked_dir.join("capacity.lock"))
+        .expect("open lock file");
+    lock_file.try_lock_exclusive().expect("hold exclusive lock");
+
+    let (_, value) = with_capacity_state(
+        GATEWAY_HOSTS,
+        &locked_state,
+        "2026-12-28T20:40:30Z",
+        "Fix sink %sase:|",
+    );
+    assert_eq!(rows_of(&value)[0].detail, "default · home server");
+    assert_eq!(rows_of(&value)[1].detail, "rendezvous server · 1 free");
+    drop(lock_file);
 }

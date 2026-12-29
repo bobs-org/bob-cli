@@ -390,7 +390,9 @@ machines, default first, each with the `accelerator` letter that picks it. A \
 unique prefix or that letter adds `auto_apply` with the name and one space. \
 Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, a \
 ` %sase:` that opens the menu; `lead.requires` names the preview fact an \
-existing task must hold first. The rows come from config alone. \
+existing task must hold first. The rows come from config, appending a live \
+capacity headline from the local cache when available (never fetching or \
+locking). \
 A same-line \
 note for an existing task opens that menu with `initial_selection: \"none\"` \
 and gets no lead. `@route+id %o:<tag>` is an existing-task tag edit, alone or \

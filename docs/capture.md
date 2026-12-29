@@ -1395,10 +1395,17 @@ MACHINE menu. Its rows are the configured machines. The default one
 
 ```text
 MACHINE
-▸ athena  default · home server  t
-  apollo  rendezvous server      p
+▸ athena  default · home server · 1 free  t
+  apollo  rendezvous server · 0 free      p
 Where should this run? · ⏎ default · ⌫ keep %o:agent
 ```
+
+When Bob's [capacity cache](agents.md#capacity-cache) holds a live reading for
+a machine, its row appends the capacity headline to `detail` (`1 free`,
+`0 free`, or `blocked`). An unknown, missing, or stale reading (three minutes
+or older) adds nothing. Opening the menu reads only that cache file — it never
+fetches from a gateway, takes the fetch lock, or starts a process — and row
+order, the default machine, the letters, and what Return does stay the same.
 
 - **Return** on the untouched menu writes the default machine and a space. A
   second Return submits. Beside a same-line note

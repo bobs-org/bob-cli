@@ -583,3 +583,143 @@ fn a_machine_name_after_the_separator_space_is_recipe_text() {
         "apollo disk is full"
     );
 }
+
+#[test]
+fn machine_menu_appends_cached_capacity_without_fetching_or_locking() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config.yaml");
+    fs::write(
+        &config,
+        concat!(
+            "agents:\n",
+            "  writer: athena\n",
+            "  machines:\n",
+            "    - {name: athena, label: home server, color: blue, gateway_url: https://athena.example:8443}\n",
+            "    - {name: apollo, label: rendezvous server, color: orange, gateway_url: https://apollo.example:8443}\n",
+            "    - {name: mac, label: laptop, color: green, gateway_url: https://mac.example:8443}\n",
+        ),
+    )
+    .expect("write config");
+    let state = temp.path().join("state");
+    let curl_marker = temp.path().join("curl-ran");
+    let fake_curl = temp.path().join("fake-curl.sh");
+    write_executable(
+        &fake_curl,
+        &format!(
+            "#!/bin/sh\necho ran > '{}'\nexit 99\n",
+            curl_marker.display()
+        ),
+    );
+
+    let run = |now: &str| -> Value {
+        let raw = "@work Fix sink %o:agent %sase:";
+        let output = bob_command()
+            .arg("capture-complete")
+            .arg("-c")
+            .arg(raw.len().to_string())
+            .args(["-f", "json", "--", raw])
+            .env("BOB_CONFIG_FILE", &config)
+            .env("XDG_STATE_HOME", &state)
+            .env("BOB_AGENTS_CURL", &fake_curl)
+            .env("BOB_NOW", now)
+            .output()
+            .expect("run capture-complete");
+        assert_success(&output);
+        serde_json::from_str(stdout(&output).trim()).expect("JSON")
+    };
+
+    // Missing cache adds nothing and never touches state or spawns curl.
+    let empty = run("2026-12-28T20:41:00Z");
+    assert_eq!(empty["candidates"][0]["detail"], "default · home server");
+    assert_eq!(empty["candidates"][1]["detail"], "rendezvous server");
+    assert_eq!(empty["candidates"][2]["detail"], "laptop");
+    assert!(!curl_marker.exists(), "must never invoke curl");
+    assert!(!state.exists(), "must never create state dir or lock");
+
+    // Live readings append headlines; stale reading adds nothing.
+    let agents_dir = state.join("bob-cli/agents");
+    fs::create_dir_all(&agents_dir).expect("create agents dir");
+    let cache_path = agents_dir.join("capacity.json");
+    let cache_json = serde_json::json!({
+        "cache_version": 1,
+        "generation": 1,
+        "fetched_at": "2026-12-28T20:40:30.000Z",
+        "machines": [
+            {
+                "name": "athena",
+                "gateway_url": "https://athena.example:8443",
+                "last_good": {
+                    "as_of": "2026-12-28T20:40:00Z",
+                    "state": "ok",
+                    "used": 6.25,
+                    "limit": 8.0,
+                    "free": 1.75,
+                    "room": 1,
+                    "queued": 2,
+                    "warnings": []
+                },
+                "last_error": null
+            },
+            {
+                "name": "apollo",
+                "gateway_url": "https://apollo.example:8443",
+                "last_good": {
+                    "as_of": "2026-12-28T20:40:30Z",
+                    "state": "blocked",
+                    "used": null,
+                    "limit": null,
+                    "free": null,
+                    "room": null,
+                    "queued": 1,
+                    "warnings": []
+                },
+                "last_error": null
+            },
+            {
+                "name": "mac",
+                "gateway_url": "https://mac.example:8443",
+                "last_good": {
+                    "as_of": "2026-12-28T20:37:00Z",
+                    "state": "ok",
+                    "used": 0.0,
+                    "limit": 2.0,
+                    "free": 2.0,
+                    "room": 2,
+                    "queued": 0,
+                    "warnings": []
+                },
+                "last_error": null
+            }
+        ]
+    })
+    .to_string();
+    fs::write(&cache_path, &cache_json).expect("write cache");
+
+    let live = run("2026-12-28T20:41:00Z");
+    assert_eq!(live["context"], "sase_machine");
+    assert!(live["initial_selection"].is_null());
+    assert_eq!(live["candidates"][0]["name"], "athena");
+    assert_eq!(live["candidates"][0]["default"], true);
+    assert_eq!(live["candidates"][0]["accelerator"], "t");
+    assert_eq!(
+        live["candidates"][0]["detail"],
+        "default · home server · 1 free"
+    );
+    assert_eq!(live["candidates"][1]["name"], "apollo");
+    assert_eq!(live["candidates"][1]["accelerator"], "p");
+    assert_eq!(
+        live["candidates"][1]["detail"],
+        "rendezvous server · blocked"
+    );
+    assert_eq!(live["candidates"][2]["name"], "mac");
+    assert_eq!(live["candidates"][2]["detail"], "laptop");
+    assert!(!curl_marker.exists(), "must never invoke curl");
+    assert!(
+        !agents_dir.join("capacity.lock").exists(),
+        "must never touch capacity.lock"
+    );
+    assert_eq!(
+        fs::read_to_string(&cache_path).expect("read cache"),
+        cache_json
+    );
+}

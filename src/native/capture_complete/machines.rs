@@ -2,15 +2,20 @@
 //! menu, open while the caret sits in the word glued to a `%sase:` colon.
 //!
 //! Rows are the `agents.machines` list from the config file, so the menu
-//! costs `O(|machines|)` plus one parse of the draft: no vault read, no
-//! subprocess, no network. It needs at least two machines, because one is no
-//! choice. The default machine (`agents.writer`) comes first and is the row
-//! Return writes on an untouched menu; the rest keep config order. Names
-//! match, prove, and underline by the TAGS menu's rules
-//! ([`crate::native::task_tags::proved_target`]).
+//! costs `O(|machines|)` plus one parse of the draft and a lock-free read of
+//! Bob's local capacity cache (`agents/capacity.json`): no vault read, no
+//! lock, no subprocess, no network. When the cache holds a live reading for a
+//! machine, its capacity headline (`1 free`, `0 free`, or `blocked`) is
+//! appended to `detail`; unknown or stale readings add nothing. It needs at
+//! least two machines, because one is no choice. The default machine
+//! (`agents.writer`) comes first and is the row Return writes on an untouched
+//! menu; the rest keep config order. Names match, prove, and underline by the
+//! TAGS menu's rules ([`crate::native::task_tags::proved_target`]).
 //!
 //! The same module proposes the `%o:a` chain: a ` %sase:` lead that opens
 //! this menu right after `%o:agent`.
+
+use chrono::{DateTime, Utc};
 
 use super::{
     auto_apply::splice,
@@ -23,6 +28,11 @@ use super::{
     shell::ShellRow,
 };
 use crate::native::{
+    agents::capacity::{
+        self,
+        cache::{cache_dir, find_matching, load_doc, CapacityCacheDoc},
+        model::{project_machine, MachineStatus, Tone},
+    },
     capture_language::{
         self,
         sase_block::{
@@ -104,19 +114,27 @@ impl<'a> MachineMenu<'a> {
             })
             .collect::<Vec<_>>();
         ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
+        let capacity = if ranked.is_empty() {
+            None
+        } else {
+            CachedCapacity::load()
+        };
         ranked
             .into_iter()
             .map(|(_, index, name)| {
                 let machine = name.machine;
                 let default = self.has_default && index == 0;
+                let headline = capacity
+                    .as_ref()
+                    .and_then(|cached| cached.live_headline(machine));
                 MachineCandidate {
                     name: machine.name.clone(),
                     label: machine.label.clone(),
-                    detail: if default {
-                        format!("default · {}", machine.label)
-                    } else {
-                        machine.label.clone()
-                    },
+                    detail: format_detail(
+                        &machine.label,
+                        default,
+                        headline.as_deref(),
+                    ),
                     default,
                     hue: machine.color,
                     accelerator: proving_query(&self.names, name),
@@ -128,6 +146,51 @@ impl<'a> MachineMenu<'a> {
             })
             .collect()
     }
+}
+
+/// Lock-free snapshot of Bob's local capacity cache for one menu request.
+/// Reads only `agents/capacity.json`: never fetches, takes the fetch lock,
+/// or spawns a subprocess.
+struct CachedCapacity {
+    doc: CapacityCacheDoc,
+    now: DateTime<Utc>,
+}
+
+impl CachedCapacity {
+    fn load() -> Option<Self> {
+        let doc = load_doc(&cache_dir())?;
+        Some(Self {
+            doc,
+            now: capacity::now_utc(),
+        })
+    }
+
+    /// Live capacity headline (`1 free`, `0 free`, or `blocked`) for
+    /// `machine`, or `None` when the cache has no matching live reading.
+    fn live_headline(&self, machine: &AgentMachine) -> Option<String> {
+        let entry = find_matching(&self.doc, machine)?;
+        let row = project_machine(
+            machine,
+            entry.last_good.as_ref(),
+            entry.last_error,
+            self.now,
+        );
+        (row.status == MachineStatus::Live && row.tone != Tone::Unknown)
+            .then_some(row.headline)
+    }
+}
+
+fn format_detail(label: &str, default: bool, headline: Option<&str>) -> String {
+    let mut detail = if default {
+        format!("default · {label}")
+    } else {
+        label.to_owned()
+    };
+    if let Some(headline) = headline {
+        detail.push_str(" · ");
+        detail.push_str(headline);
+    }
+    detail
 }
 
 /// The first letter of `machine`'s name that no other configured name

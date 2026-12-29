@@ -1272,7 +1272,8 @@ pub(super) struct MachineCandidate {
     /// The configured one-line label (`rendezvous server`).
     pub(super) label: String,
     /// Row text after the name: the label, led by `default · ` on the
-    /// default machine.
+    /// default machine and followed by ` · <headline>` when Bob's capacity
+    /// cache holds a live reading for the machine.
     pub(super) detail: String,
     /// The machine that runs a task naming none; at most one row.
     #[serde(skip_serializing_if = "is_false")]
