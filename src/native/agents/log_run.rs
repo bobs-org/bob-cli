@@ -474,6 +474,13 @@ struct Recipe {
 
 impl Recipe {
     fn of(note: &AgentNote, block: &SaseBlock) -> Self {
+        if note.had_no_recipe() {
+            return Self {
+                entry: LogRecipe::None,
+                logged: RecipeLogged::None,
+                is_on_task: false,
+            };
+        }
         let own = SavedRecipe::of(block);
         let entry = |recipe: SavedRecipe| LogRecipe::Block {
             machine: recipe.machine,

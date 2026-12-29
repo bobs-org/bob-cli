@@ -7,7 +7,7 @@ use super::{
     note::{
         apply_drop, apply_redo, apply_update, new_note, parse_note,
         render_note, AgentNote, Clock, Evidence, EvidenceInput, NewAgentNote,
-        UpdateError, UpdateRequest, REGION_BEGIN, REGION_END,
+        UpdateError, UpdateRequest, RECIPE_NONE, REGION_BEGIN, REGION_END,
     },
 };
 use crate::native::note_tasks::sase_blocks::{payload_revision, SaseBlock};
@@ -81,22 +81,37 @@ fn saved(text: &str) -> (String, Option<String>) {
 }
 
 #[test]
-fn a_note_without_a_block_has_no_trace_of_one() {
-    let plain = render_note(&claimed());
-    for block in [
-        SaseBlock::Absent,
-        SaseBlock::Invalid {
-            line: 8,
-            diagnostics: Vec::new(),
-        },
-    ] {
-        let mut note = claimed();
-        note.save_recipe(&block);
-        assert_eq!(render_note(&note), plain);
-    }
+fn a_note_without_a_block_records_none_and_invalid_stays_unset() {
+    let base = claimed();
+    assert!(!base.had_no_recipe());
+    let plain = render_note(&base);
     for word in ["recipe", "logged_", "log_settled", "SASE block"] {
         assert!(!plain.contains(word), "{word}: {plain}");
     }
+
+    let mut absent = claimed();
+    absent.save_recipe(&SaseBlock::Absent);
+    assert!(absent.had_no_recipe());
+    assert_eq!(absent.saved_recipe(), None);
+    assert_eq!(absent.facts.recipe.as_deref(), Some(RECIPE_NONE));
+    let rendered = render_note(&absent);
+    assert_eq!(
+        rendered,
+        plain.replacen("\n---\n", "\nrecipe: none\n---\n", 1)
+    );
+    assert!(!rendered.contains("SASE block"), "{rendered}");
+    let parsed = parse_note(&rendered).expect("parse").note;
+    assert!(parsed.had_no_recipe());
+    assert_eq!(parsed.saved_recipe(), None);
+
+    let mut invalid = claimed();
+    invalid.save_recipe(&SaseBlock::Invalid {
+        line: 8,
+        diagnostics: Vec::new(),
+    });
+    assert!(!invalid.had_no_recipe());
+    assert_eq!(invalid.saved_recipe(), None);
+    assert_eq!(render_note(&invalid), plain);
 }
 
 #[test]

@@ -138,7 +138,7 @@ missing or unreadable dispatch key is unknown, never damage.
 | `task_block_changed` | `true` when the task's [`sase` block](#agent-instructions) is not the one the run started with |
 | `for_bead` | Another bead this run works on, besides its own `bead` (1–128 of `A–Za-z0-9._:-`) |
 | `for_bead_state` | [What became of that bead](#for-bead) |
-| `recipe` | `sha256:` revision of the [`sase` block](#saved-block) that the claim saved in the body |
+| `recipe` | `sha256:` revision of the [`sase` block](#saved-block) that the claim saved in the body, or `none` when the claimed task had no block |
 | `logged_at` | RFC 3339 instant the run was [logged](#logged). It asks the owner to finish the run |
 | `logged_state` | The state the run had then, such as `review` or `failed` |
 | `log_settled_at` | RFC 3339 instant the owner confirmed that nothing of the run is left |
@@ -287,10 +287,13 @@ indentation. It is longer than any run of backticks in the payload, so nothing i
 there can close it. `recipe` has the payload's revision, the same as
 [`sase_block.revision`](#requests) had.
 
-A block counts as saved only while its bytes match `recipe`. After an edit by hand,
-`saved_recipe` is null and Bob leaves the text alone. There is also none for a task
-without a block, a manual bind, or a run that was claimed before Bob saved blocks. No
-later write adds one, because the task's block may be a newer draft by then.
+When the claimed task has no `sase` block, the claim writes `recipe: none` and no body
+section, so [logging](#drop-log) knows the run had no block even if you write a draft
+before logging it. A block counts as saved only while its bytes match `recipe`. After
+an edit by hand, `saved_recipe` is null and Bob leaves the text alone. `saved_recipe`
+is also null for `recipe: none`, a manual bind, an invalid block, or a run that was
+claimed before Bob saved blocks (which leaves `recipe` unset). No later write adds one,
+because the task's block may be a newer draft by then.
 
 This is Bryan's text and not the agent's, so it is not made [inert](#inert-text). As
 fenced text it still yields no task, link, tag, or marker.
@@ -608,8 +611,9 @@ Under one vault lock, Bob makes two writes:
 | --- | --- | --- |
 | The same as the task's, with the same machine | The saved block | Removed, or kept with `--keep-recipe` (`-k`) |
 | Another one | The saved block | Kept: it is your next draft |
-| None, and `task_block_changed` is unset | A copy of the task's block, if it has one | Kept |
-| None, and the task's block is known to be another one | `Recipe not saved` | Kept |
+| Recorded as none (`recipe: none`) | No block | Kept, if you wrote a draft since |
+| Unset (an older run), and `task_block_changed` is unset | A copy of the task's block, if it has one | Kept |
+| Unset (or lost), and the task's block is known to be another one | `Recipe not saved` | Kept |
 
 If something stops Bob between the two writes, the link is still on the task line. Run
 the same command again: it finishes with the first stamp and ignores `-s`. It never

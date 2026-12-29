@@ -74,6 +74,7 @@ content: agent-authored
 request: \"6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f\"
 dispatch_host: {HOST}
 bead: sase-k3
+recipe: none
 ---
 <!-- bob:agent:begin v1 -->
 > [!info] ◌ Claimed · since 2026-12-14 18:33

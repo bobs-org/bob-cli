@@ -427,6 +427,8 @@ fn a_failed_run_shows_its_reason_progress_and_missed_edits() {
 #[test]
 fn the_recipe_that_ran_is_logged_and_a_draft_stays() {
     let ran = with_recipe(REVIEW, "", RECIPE);
+    let no_recipe =
+        REVIEW.replace("progress: 2/4\n", "progress: 2/4\nrecipe: none\n");
     let changed = "progress: 2/4\ntask_block_changed: true\n";
     // An older Bob dropped the saved block and kept its revision.
     let lost = ran.replace(&format!("```sase\n{RECIPE}\n```\n"), "");
@@ -446,6 +448,17 @@ fn the_recipe_that_ran_is_logged_and_a_draft_stays() {
         (&ran, &elsewhere, no, &logged, "saved", "kept"),
         (&ran, broken, no, &logged, "saved", "kept"),
         (&ran, "", no, &logged, "saved", "none"),
+        // Claimed without a block: a later draft stays and is never logged.
+        (&no_recipe, &draft, no, &LoggedBlock::None, "none", "kept"),
+        (
+            &no_recipe.replace("progress: 2/4\n", changed),
+            &draft,
+            no,
+            &LoggedBlock::None,
+            "none",
+            "kept",
+        ),
+        (&no_recipe, "", no, &LoggedBlock::None, "none", "none"),
         // Not saved, and nobody saw it change.
         (&REVIEW.to_owned(), &own, no, &logged, "copied", "kept"),
         (

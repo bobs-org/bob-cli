@@ -318,11 +318,11 @@ fn a_claim_without_a_block_or_from_before_saves_none() {
         write_note(vault.path(), "work.md", &work);
         assert_success(&writer(vault.path(), CLAIM_ARGS));
         let note = read(vault.path(), NOTE);
-        assert!(!note.contains("recipe:"), "{note}");
+        assert!(note.contains("\nrecipe: none\n---\n"), "{note}");
         assert!(!note.contains("SASE block"), "{note}");
         let view = shown(vault.path());
+        assert_eq!(view["recipe"], "none");
         for key in [
-            "recipe",
             "saved_recipe",
             "logged_at",
             "logged_state",
@@ -330,8 +330,10 @@ fn a_claim_without_a_block_or_from_before_saves_none() {
         ] {
             assert_eq!(view.get(key), Some(&Value::Null), "{key}");
         }
-        // An older Bob claimed this one: the task has a block now, and the
-        // note must not pretend to know that it ran.
+        let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+        assert_success(&text);
+        assert!(!stdout(&text).contains("SASE block"), "{}", stdout(&text));
+        // A retried claim after a draft is added changes nothing.
         let bound = read(vault.path(), "work.md").replace(
             "^gkeep-images\n",
             "^gkeep-images\n  ```sase\n  #plan\n  ```\n",
@@ -340,6 +342,27 @@ fn a_claim_without_a_block_or_from_before_saves_none() {
         assert_eq!(json(&writer(vault.path(), CLAIM_ARGS))["changed"], false);
         assert_eq!(read(vault.path(), NOTE), note);
     }
+
+    // An older Bob wrote no `recipe` key; retrying when the task now has a
+    // block must not add one or pretend it ran.
+    let vault = TempDir::new("bob-cli-agents-claim-older");
+    write_note(vault.path(), "work.md", WORK);
+    assert_success(&writer(vault.path(), CLAIM_ARGS));
+    let legacy = read(vault.path(), NOTE).replace("\nrecipe: none\n", "\n");
+    write_note(vault.path(), NOTE, &legacy);
+    let view = shown(vault.path());
+    assert_eq!(view["recipe"], Value::Null);
+    assert_eq!(view["saved_recipe"], Value::Null);
+    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+    assert_success(&text);
+    assert!(!stdout(&text).contains("SASE block"), "{}", stdout(&text));
+    let bound = read(vault.path(), "work.md").replace(
+        "^gkeep-images\n",
+        "^gkeep-images\n  ```sase\n  #plan\n  ```\n",
+    );
+    write_note(vault.path(), "work.md", &bound);
+    assert_eq!(json(&writer(vault.path(), CLAIM_ARGS))["changed"], false);
+    assert_eq!(read(vault.path(), NOTE), legacy);
 }
 
 #[test]

@@ -51,6 +51,9 @@ pub(crate) const REGION_END: &str = "<!-- bob:agent:end -->";
 const REGION_OPENER: &str = "<!-- bob:agent:";
 const NOTES_HEADING: &str = "## Notes";
 const RECIPE_HEADER: &str = "**SASE block**";
+/// Frontmatter `recipe` value written by a claim when the task had no `sase`
+/// block, so logging can tell it apart from an older note that never saved one.
+pub(crate) const RECIPE_NONE: &str = "none";
 const EVIDENCE_HEADER: &str = "**Evidence";
 const NO_EVIDENCE_HEADER: &str = "**Evidence** — none";
 const CHANGE_HEADER: &str = "**Requested changes**";
@@ -259,6 +262,11 @@ pub(crate) struct AgentNote {
 }
 
 impl AgentNote {
+    /// Whether the claim recorded that this run had no `sase` block.
+    pub(crate) fn had_no_recipe(&self) -> bool {
+        self.facts.recipe.as_deref() == Some(RECIPE_NONE)
+    }
+
     /// The `sase` block this run was claimed with. `None` when the claim
     /// saved none, or when the region no longer has the bytes whose revision
     /// the frontmatter names.
@@ -271,7 +279,13 @@ impl AgentNote {
     /// Save the block the claimed task has.
     pub(crate) fn save_recipe(&mut self, block: &SaseBlock) {
         self.recipe = SavedRecipe::of(block);
-        self.facts.recipe = self.recipe.as_ref().map(SavedRecipe::revision);
+        self.facts.recipe = match block {
+            SaseBlock::Absent => Some(RECIPE_NONE.to_owned()),
+            SaseBlock::Present { .. } => {
+                self.recipe.as_ref().map(SavedRecipe::revision)
+            }
+            SaseBlock::Invalid { .. } => None,
+        };
     }
 }
 

@@ -291,3 +291,99 @@ fn a_change_queued_for_the_task_goes_first() {
     assert!(!garden.contains("|🤖 bob-7]]"), "{garden}");
     assert!(garden.contains("🤖 **AGENT LOG**"), "{garden}");
 }
+
+#[test]
+fn a_run_without_a_recipe_does_not_log_the_next_draft() {
+    let vault = TempDir::new("bob-cli-agents-log-no-recipe");
+    let root = vault.path();
+    let plain = "\
+- [ ] #task Compare exports #agent ^exports
+\t- Keep the reader's local time.
+";
+    fs::write(root.join("work.md"), plain).expect("write");
+
+    // 1. A task without a SASE block is claimed, runs, and returns.
+    let claimed = ok(
+        root,
+        &[
+            "bind",
+            "-t",
+            "work.md#^exports",
+            "-a",
+            "demo-1",
+            "-s",
+            "claimed",
+            "-o",
+            "dispatch",
+            "-q",
+            REQUEST,
+            "-B",
+            "demo-1",
+            "-m",
+            "direct",
+        ],
+    );
+    assert_eq!(claimed["agent_note"]["recipe"], "none");
+    assert_eq!(claimed["agent_note"]["saved_recipe"], Value::Null);
+    let update = ["update", "-a", "demo-1", "-r", REQUEST, "-O", "dispatch"];
+    ok(
+        root,
+        &[
+            update.as_slice(),
+            &["-s", "running", "-l", "2026-12-28T13:40:00+00:00"],
+        ]
+        .concat(),
+    );
+    ok(
+        root,
+        &[
+            update.as_slice(),
+            &[
+                "-s",
+                "review",
+                "-o",
+                "done",
+                "-S",
+                "CSV keeps the dates.",
+                "-d",
+                "2026-12-28T14:21:00+00:00",
+            ],
+        ]
+        .concat(),
+    );
+    let shown_text = agents(root, ON, &[], &["show", "-a", "demo-1"]);
+    assert_success(&shown_text);
+    assert!(
+        !stdout(&shown_text).contains("SASE block"),
+        "{}",
+        stdout(&shown_text)
+    );
+
+    // 2. Write the next recipe on the task, then log the finished run.
+    let draft = "\t```sase\n\t#plan My NEXT draft\n\t```\n";
+    let with_draft = read(root, "work.md").replacen(
+        "^exports\n",
+        &format!("^exports\n{draft}"),
+        1,
+    );
+    fs::write(root.join("work.md"), &with_draft).expect("write draft");
+
+    // 3. The Agent Log entry has no SASE block, and the draft stays on the task.
+    let logged = ok(root, &LOG[..4]);
+    assert_eq!(logged["log"]["entry"], "added");
+    assert_eq!(logged["log"]["recipe"], "none");
+    assert_eq!(logged["log"]["task_recipe"], "kept");
+    assert_eq!(logged["agent_note"]["recipe"], "none");
+    assert_eq!(logged["agent_note"]["saved_recipe"], Value::Null);
+    let work = read(root, "work.md");
+    assert!(
+        work.starts_with(&format!(
+            "- [/] #task Compare exports ^exports\n{draft}\t- Keep the reader's local time.\n"
+        )),
+        "{work}"
+    );
+    let (_, entry) = work.split_once("🤖 **AGENT LOG**\n").expect("agent log");
+    assert!(!entry.contains("```sase"), "{entry}");
+    assert!(!entry.contains("My NEXT draft"), "{entry}");
+    assert!(!entry.contains("Recipe not saved"), "{entry}");
+}

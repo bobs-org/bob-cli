@@ -1016,6 +1016,35 @@ fn a_queued_claim_saves_the_block_it_was_made_for() {
 }
 
 #[test]
+fn a_queued_claim_without_a_block_records_none() {
+    let fleet = fleet("no-recipe");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    let beds = "garden.md#^water-beds";
+    let bound = claim(athena, beds, "bob-7", ONE);
+    assert_eq!(bound["queued"], true);
+    assert_eq!(bound["agent_note"]["recipe"], "none");
+    assert_eq!(bound["agent_note"]["saved_recipe"], Value::Null);
+    // The Mac writes a draft recipe before syncing the queued claim.
+    let draft =
+        format!("{BEDS_LINE}\t```sase\n\t#plan Dig them over.\n\t```\n");
+    mac.write("garden.md", &GARDEN.replace(BEDS_LINE, &draft));
+    mac.sync();
+    athena.sync();
+    mac.sync();
+    let made = mac.read("garden.md");
+    assert!(made.contains("[[agents/2026/bob-7|"), "{made}");
+    assert!(made.contains("#plan Dig them over."), "{made}");
+    for host in [mac, athena] {
+        let note = host.read("agents/2026/bob-7.md");
+        assert!(note.contains("\nrecipe: none\n---\n"), "{note}");
+        assert!(!note.contains("SASE block"), "{note}");
+        let shown = agents(host, &["show", "--agent", "bob-7"]);
+        assert_eq!(shown["agent_note"]["recipe"], "none");
+        assert_eq!(shown["agent_note"]["saved_recipe"], Value::Null);
+    }
+}
+
+#[test]
 fn an_edit_a_claim_and_a_log_line_all_stay() {
     let fleet = fleet("all-three");
     let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);

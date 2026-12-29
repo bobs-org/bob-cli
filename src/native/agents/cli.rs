@@ -1194,7 +1194,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         for line in recipe.text.lines() {
             out.push_str(&format!("  {line}\n"));
         }
-    } else if facts.recipe.is_some() {
+    } else if facts.recipe.is_some() && !note.had_no_recipe() {
         out.push_str(&format!(
             "{} no longer the one that was saved\n",
             styler.bold("SASE block")
