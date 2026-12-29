@@ -1,5 +1,6 @@
 //! Collection planning and link-repair tests.
 use super::*;
+use crate::native::agents::note::parse_note;
 
 fn close_date(days_ago: i64) -> String {
     (crate::native::env::current_datetime().date()
@@ -1331,4 +1332,39 @@ fn archived_bound_roots_repoint_their_agent_notes_or_warn() {
     );
     assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
     assert!(plan.warnings[0].contains("agents/2026/gone.md is missing"));
+}
+
+/// So does a done root whose runs are only in its Agent Log.
+#[test]
+fn archived_roots_repoint_the_notes_of_their_logged_runs() {
+    let vault = TempDir::new("bob-cli-archive-logged-runs");
+    write_file(
+        &vault.path().join("work.md"),
+        &area_note(
+            "- [x] #task Fix it ^fix\n\t- 🤖 **AGENT LOG**\n\
+             \t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/k3|k3]]\n\
+             - [x] #task Plain ^plain\n",
+        ),
+    );
+    let note = "---\nparent: \"[[work]]\"\nagent: k3\nrun: r1\n\
+                task: \"[[work#^fix]]\"\nstate: dropped\nevidence: 0\n\
+                content: agent-authored\n\
+                logged_at: \"2026-12-28T13:08:00+00:00\"\n---\n\
+                <!-- bob:agent:begin v1 -->\n> [!quote] ⊘ Dropped\n\
+                <!-- bob:agent:end -->\n\n## Notes\n";
+    write_file(&vault.path().join("agents/2026/k3.md"), note);
+
+    let plan = build_collection_plan(vault.path(), NO_MINIMUM_BATCH)
+        .expect("build plan");
+
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    let repair = plan
+        .link_repairs
+        .iter()
+        .find(|repair| repair.relative_path == Path::new("agents/2026/k3.md"))
+        .expect("agent note repair");
+    let parsed = parse_note(&repair.contents).expect("agent note");
+    let facts = parsed.note.facts;
+    assert_eq!(facts.parent.as_deref(), Some("[[work_done]]"));
+    assert_eq!(facts.task.as_deref(), Some("[[work_done#^fix]]"));
 }

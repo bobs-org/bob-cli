@@ -21,7 +21,7 @@ const VECTORS: &str = include_str!(concat!(
     "/tests/fixtures/agent_waits/vectors.json"
 ));
 
-const REASONS: [Reason; 19] = [
+const REASONS: [Reason; 20] = [
     Reason::TaskDone,
     Reason::AgentDone,
     Reason::AgentActive,
@@ -30,6 +30,7 @@ const REASONS: [Reason; 19] = [
     Reason::AgentUnreadable,
     Reason::NoAgent,
     Reason::AgentDropped,
+    Reason::AgentLogged,
     Reason::AgentAsks,
     Reason::AgentFailed,
     Reason::AgentPartial,

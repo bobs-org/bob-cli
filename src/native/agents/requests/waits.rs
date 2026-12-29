@@ -95,7 +95,7 @@ impl<'a> Vault<'a> {
         }
     }
 
-    fn warn_once(&mut self, warning: String) {
+    pub(super) fn warn_once(&mut self, warning: String) {
         if !self.warnings.contains(&warning) {
             self.warnings.push(warning);
         }

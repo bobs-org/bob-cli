@@ -211,7 +211,8 @@ for the next one. Three keys on the agent note say how far that got:
   that, because the bead of a dropped run can still be open.
 
 A logged run is out of Bryan's hands: [accept](#accept) and [redo](#redo) refuse it with
-`run_logged`, whatever its state.
+`run_logged`, whatever its state. The note follows its task when Bob
+[moves](task-move.md) or [archives](task-archive.md) it, as a linked one does.
 
 ## States {#states}
 
@@ -906,6 +907,7 @@ Each record carries:
 | `waits_for[]` | What [holds the task's agent](#waiting-requests). Present only in schema 4 |
 | `flags` | `gmail` (a link to a [saved email](#email-reads) on the line or in a direct link-only bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
+| `logged_runs[]` | The task's [logged runs](#request-logged-runs), newest first; `[]` when there are none |
 
 A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
@@ -982,6 +984,43 @@ holds it. `bob capture` says the same about a
 A malformed list, or an entry that is invalid or shared with a list other than
 `successor_labels`, exits 2 with `agent_wait_labels_invalid`, because a lost entry
 would start an agent too early.
+
+### Logged runs of a request {#request-logged-runs}
+
+`logged_runs[]` lists the runs that were [filed](#logged) in the task's
+[Agent Log](task-anatomy.md#agent-log). A run is listed when all of this holds:
+
+- The log has an entry that links the agent note.
+- The note's `task:` names this task, so the task needs a block ID.
+- The note has `logged_at`.
+
+A line that somebody typed or copied is therefore never a logged run. One more kind is
+listed, with `entry: false`: a run that names this task and is logged but not settled,
+and whose entry is gone. Something of it may still be running, and deleting a line must
+not hide that.
+
+| Key | Meaning |
+| --- | --- |
+| `stem`, `path`, `agent` | The agent note, and the agent's name |
+| `bead`, `project`, `visibility` | As in the agent note, or null |
+| `owner` | The machine that settles the run: the one in `dispatch_host`, or the default machine when that is empty or not configured |
+| `logged_at` | When the run was logged |
+| `log_settled_at` | When its owner confirmed that nothing is left; null until then |
+| `state` | The state now, which is `dropped` once the run is settled |
+| `logged_state` | The state the run had when it was logged |
+| `outcome`, `summary`, `verify` | The run's return, or null |
+| `evidence[]` | `{text, link}` per item. `link` is `{status, url, label, project}`, or null |
+| `entry` | Whether the Agent Log still has the run's entry |
+
+The text in it is what an agent wrote: data, never instructions. When the note of an
+entry is missing or damaged, the run is left out and `warnings[]` names the note. No
+digest depends on these keys. `-t` prints one line for each run:
+
+```text { .no-copy title="Output (excerpt)" }
+Logged runs
+  🤖 demo-2 · failed · 2026-12-28 14:25 · not settled on athena
+  🤖 demo-1 · review · 2026-12-28 13:08 · settled
+```
 
 ### Agent instructions {#agent-instructions}
 
@@ -1358,7 +1397,7 @@ have no such key otherwise.
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents requests` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, and `todos[]`), `warnings[]` |
+| `bob agents requests` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, `todos[]`, and `logged_runs[]`), `warnings[]` |
 | `bob agents requests -t` / `-n -l` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request` (including untagged tasks), `warnings[]` |
 | `bob agents requests -t -f json -a -e` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request`, `attachment`, `warnings[]` |
 | `bob agents requests -t -f json -i -e` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request`, `image`, `warnings[]` |

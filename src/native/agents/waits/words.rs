@@ -105,6 +105,7 @@ impl Reason {
             Self::AgentUnreadable => "Its agent note can't be read yet",
             Self::NoAgent => "No agent works on it",
             Self::AgentDropped => "Its agent was dropped",
+            Self::AgentLogged => "Its last run was logged",
             Self::AgentAsks => "Its agent has a question",
             Self::AgentFailed => "Its agent failed",
             Self::AgentPartial => "Its agent did only part of it",

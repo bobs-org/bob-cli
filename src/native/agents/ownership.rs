@@ -216,17 +216,25 @@ impl MachineRouting {
         self.require_owner(assignment.owner.as_deref())
     }
 
-    pub(crate) fn require_note_owner(
+    /// The machine that owns the run of an agent note with this
+    /// `dispatch_host`.
+    pub(crate) fn note_owner(
         &self,
         dispatch_host: Option<&str>,
-    ) -> Result<(), AgentsError> {
-        let owner = dispatch_host
+    ) -> Option<String> {
+        dispatch_host
             .map(|host| self.name_of(host).to_owned())
             .filter(|name| {
                 self.record.configured.iter().any(|item| item == name)
             })
-            .or_else(|| self.record.default.clone());
-        self.require_owner(owner.as_deref())
+            .or_else(|| self.record.default.clone())
+    }
+
+    pub(crate) fn require_note_owner(
+        &self,
+        dispatch_host: Option<&str>,
+    ) -> Result<(), AgentsError> {
+        self.require_owner(self.note_owner(dispatch_host).as_deref())
     }
 }
 

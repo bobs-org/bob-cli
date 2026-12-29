@@ -170,8 +170,11 @@ scan to repair, and reports a warning. Capture transfers and inbox routing
 inherit the rule through the shared engine.
 
 Bound tasks drag their [agent notes](agents.md#bind) along the same way: for
-each agent link on a moved task's line, the move rewrites that agent note's
+each agent link on a moved task's line, and each entry of its
+[Agent Log](task-anatomy.md#agent-log), the move rewrites that agent note's
 frontmatter `parent:` and `task:` to the destination in the same write batch.
+The note of a log entry follows only if the run was [logged](agents.md#logged) for
+this task, so an entry that somebody typed takes nothing along.
 A missing or damaged agent note is a warning, never a refusal.
 
 ## Moving a reference

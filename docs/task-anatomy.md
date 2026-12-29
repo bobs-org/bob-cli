@@ -213,12 +213,12 @@ not make the task an agent's.
 | Operation | The Agent Log |
 | --- | --- |
 | [Tidy](task-requirements.md#32-violations-and-tidy) | Goes below every other log |
-| [Move](task-move.md), [archive, and restore](task-archive.md) | Travels byte for byte |
+| [Move](task-move.md), [archive, and restore](task-archive.md) | Travels byte for byte, and the agent notes it links follow the task |
 | [Split](task-split.md) | Is never offered and stays on the original task |
 | [Merge](task-merge.md) | Stays on the source task |
 | [Demotion](task-demote.md) | Refuses with `demote_agent_log` |
 | [A repeating task's next occurrence](recurring-tasks.md) | Stays with the closed occurrence |
-| [Agent requests](agents.md#requests) | Is left out of the snapshot |
+| [Agent requests](agents.md#requests) | Is left out of the snapshot. `logged_runs[]` lists [its runs](agents.md#request-logged-runs) |
 | [Log phrases](log-recall.md) | Are never taken from it |
 | [Vault sync](vault-git-sync.md) | Keeps the entries of both sides, and one entry per agent |
 

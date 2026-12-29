@@ -261,6 +261,9 @@ pub(crate) struct Run {
     /// writes its key without changing the state. The key that an accepted or
     /// dropped note keeps is spent.
     pub(crate) redo_pending: bool,
+    /// Bryan filed the run in its task's Agent Log. The link is still on the
+    /// line only when that write was cut short.
+    pub(crate) logged: bool,
     /// `None` when nothing in the name can be printed.
     name: Option<String>,
     /// The note's `state_since`, exactly as written.
@@ -333,7 +336,7 @@ impl<'a> AgentNotes<'a> {
     pub(crate) fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
         let note = link.note_path();
         if !self.readings.contains_key(note) {
-            let reading = if self.is_agent_note(note) {
+            let reading = if is_agent_note(&self.folder, note) {
                 (self.read)(Path::new(&format!("{note}.md")))
                     .map_or(Reading::Unreadable, |text| read_run(&text))
             } else {
@@ -343,19 +346,20 @@ impl<'a> AgentNotes<'a> {
         }
         &self.readings[note]
     }
+}
 
-    /// Exactly `<folder>/<YYYY>/<stem>`. The year is part of the identity: a
-    /// stem lookup could find the same name in another year.
-    fn is_agent_note(&self, note: &str) -> bool {
-        note.strip_prefix(&self.folder)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(year, stem)| {
-                year.len() == 4
-                    && year.bytes().all(|byte| byte.is_ascii_digit())
-                    && validate_stem(stem).is_ok()
-            })
-    }
+/// Whether `note`, without `.md`, is exactly `<folder>/<YYYY>/<stem>`. The
+/// year is part of the identity: a stem lookup could find the same name in
+/// another year.
+pub(crate) fn is_agent_note(folder: &str, note: &str) -> bool {
+    note.strip_prefix(folder)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(year, stem)| {
+            year.len() == 4
+                && year.bytes().all(|byte| byte.is_ascii_digit())
+                && validate_stem(stem).is_ok()
+        })
 }
 
 /// The run in `text`, from its frontmatter alone.
@@ -384,6 +388,7 @@ fn read_run(text: &str) -> Reading {
         outcome: AgentOutcome::parse(&word("outcome").to_lowercase()),
         superseded: facts.get("next").is_some_and(names_successor),
         redo_pending: state.takes_redo() && !word("change_request").is_empty(),
+        logged: !word("logged_at").is_empty(),
         name: printable_name(&word("agent")),
         since: Some(word("state_since")).filter(|since| !since.is_empty()),
     })

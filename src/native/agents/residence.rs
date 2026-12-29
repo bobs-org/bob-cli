@@ -4,9 +4,13 @@
 //! task's residence. `bob task move` (and capture routing, which shares the
 //! engine) repairs body links vault-wide but treats frontmatter as data, so
 //! this rule re-points every agent note linked from a moved task's own line
-//! in the same write batch, the way a moved reading task drags its
-//! reference note's `parent:` (`ref_residence`). It never refuses a move: a
-//! missing or damaged agent note stays a warning.
+//! or from an entry of its Agent Log, in the same write batch, the way a
+//! moved reading task drags its reference note's `parent:`
+//! (`ref_residence`). It never refuses a move: a missing or damaged agent
+//! note stays a warning.
+//!
+//! A log entry is text that anybody can type. So it moves only an agent note
+//! that is logged and named the task before the move.
 
 use std::{
     collections::BTreeMap,
@@ -14,14 +18,17 @@ use std::{
 };
 
 use super::{
-    links::{agent_link_spans, configured_folder},
-    note::retarget,
+    links::{agent_link_spans, configured_folder, parse_task_link},
+    note::{parse_note, retarget},
 };
+use crate::native::{agent_log, walks::agents::is_agent_note};
 
-/// One moved task: its destination note, one-based landing line, and the
-/// block ID it carries there.
+/// One moved task: where it was, its destination note, one-based landing line,
+/// and the block ID it carries there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MovedBoundTask {
+    pub(crate) source_path: PathBuf,
+    pub(crate) old_block_id: String,
     pub(crate) dest_path: PathBuf,
     pub(crate) dest_line: usize,
     pub(crate) block_id: String,
@@ -50,25 +57,43 @@ pub(crate) fn plan_agent_residence_in(
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     for task in moved {
-        let Some(line) = postimages
+        let Some(contents) = postimages
             .get(&task.dest_path)
             .or_else(|| snapshot_notes.get(&task.dest_path))
-            .and_then(|contents| {
-                contents.split('\n').nth(task.dest_line.saturating_sub(1))
-            })
-            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
         else {
             continue;
         };
-        let spans = agent_link_spans(&line, folder);
-        if spans.is_empty() {
+        let at = task.dest_line.saturating_sub(1);
+        let Some(line) = contents.split('\n').nth(at) else {
+            continue;
+        };
+        let linked: Vec<String> = agent_link_spans(line, folder)
+            .iter()
+            .map(|span| span.note_path().to_owned())
+            .collect();
+        let logged: Vec<String> = if mentions_agent(contents, folder) {
+            agent_log::logged_runs(contents, at, folder)
+                .into_iter()
+                .map(|run| run.note)
+                .filter(|note| {
+                    is_agent_note(folder, note) && !linked.contains(note)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if linked.is_empty() && logged.is_empty() {
             continue;
         }
         let target = link_target(&task.dest_path, snapshot_notes, postimages);
         let parent = format!("[[{target}]]");
         let task_link = format!("[[{target}#^{}]]", task.block_id);
-        for span in spans {
-            let note_path = PathBuf::from(format!("{}.md", span.note_path()));
+        let notes = linked
+            .into_iter()
+            .map(|note| (note, false))
+            .chain(logged.into_iter().map(|note| (note, true)));
+        for (note, is_logged) in notes {
+            let note_path = PathBuf::from(format!("{note}.md"));
             let Some(text) = postimages
                 .get(&note_path)
                 .or_else(|| snapshot_notes.get(&note_path))
@@ -79,6 +104,9 @@ pub(crate) fn plan_agent_residence_in(
                 ));
                 continue;
             };
+            if is_logged && is_of_another_task(text, task) {
+                continue;
+            }
             match retarget(text, &parent, &task_link) {
                 Ok(Some(updated)) => {
                     postimages.insert(note_path, updated);
@@ -94,6 +122,33 @@ pub(crate) fn plan_agent_residence_in(
         }
     }
     warnings
+}
+
+/// Whether some link in `text` leads to the agents folder. Only then can a
+/// task in it have an agent, or an Agent Log with entries.
+pub(crate) fn mentions_agent(text: &str, folder: &str) -> bool {
+    text.contains(&format!("[[{}/", folder.trim_end_matches('/')))
+}
+
+/// Whether a readable agent note was not logged for `task` before its move.
+fn is_of_another_task(text: &str, task: &MovedBoundTask) -> bool {
+    let Ok(parsed) = parse_note(text) else {
+        return false;
+    };
+    let facts = parsed.note.facts;
+    let named = facts.task.as_deref().and_then(parse_task_link);
+    let was_named = named.is_some_and(|(note, id)| {
+        id == task.old_block_id && is_name_of(note, &task.source_path)
+    });
+    facts.logged_at.is_none() || !was_named
+}
+
+/// Whether a link target is the path or the bare name of the note at `path`.
+fn is_name_of(target: &str, path: &Path) -> bool {
+    let path = path.with_extension("");
+    let stem = path.file_name().and_then(|stem| stem.to_str());
+    Path::new(target) == path
+        || stem.is_some_and(|stem| stem.eq_ignore_ascii_case(target))
 }
 
 /// The shortest link target for `path`: its basename when no other note
@@ -165,6 +220,8 @@ mod tests {
             &snapshot,
             &mut postimages,
             &[MovedBoundTask {
+                source_path: PathBuf::from("work.md"),
+                old_block_id: "fix".to_owned(),
                 dest_path: PathBuf::from("a/dest.md"),
                 dest_line: 1,
                 block_id: "fix-2".to_owned(),
@@ -187,6 +244,8 @@ mod tests {
             &snapshot,
             &mut postimages,
             &[MovedBoundTask {
+                source_path: PathBuf::from("work.md"),
+                old_block_id: "fix".to_owned(),
                 dest_path: PathBuf::from("a/dest.md"),
                 dest_line: 1,
                 block_id: "fix-2".to_owned(),
@@ -205,6 +264,8 @@ mod tests {
                 .to_owned(),
         )]);
         let moved = [1, 2].map(|line| MovedBoundTask {
+            source_path: PathBuf::from("work.md"),
+            old_block_id: "x".to_owned(),
             dest_path: PathBuf::from("a/dest.md"),
             dest_line: line,
             block_id: "x".to_owned(),
@@ -218,5 +279,65 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("agents/2026/gone.md is missing"));
         assert_eq!(postimages.len(), 1);
+    }
+
+    /// Logged notes follow their task to a new note and a new block ID. A
+    /// typed entry about the run of another task takes nothing along.
+    #[test]
+    fn logged_runs_follow_their_task_and_no_other() {
+        let logged = |task: &str| {
+            NOTE.replace("[[work#^fix]]", task).replace(
+                "content: agent-authored\r\n",
+                "content: agent-authored\r\n\
+                 logged_at: \"2026-12-28T13:08:00+00:00\"\r\n",
+            )
+        };
+        let path = |stem: &str| PathBuf::from(format!("agents/2026/{stem}.md"));
+        let snapshot = BTreeMap::from([
+            (path("short"), logged("[[work#^fix]]")),
+            (path("full"), logged("[[area/work#^fix]]")),
+            (path("other-task"), logged("[[work#^other]]")),
+            (path("other-note"), logged("[[home#^fix]]")),
+            (path("not-logged"), NOTE.to_owned()),
+        ]);
+        let entries: String = [
+            "short",
+            "full",
+            "other-task",
+            "other-note",
+            "not-logged",
+            "gone",
+        ]
+        .map(|stem| {
+            format!(
+                "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/{stem}]]\r\n"
+            )
+        })
+        .concat();
+        let mut postimages = BTreeMap::from([(
+            PathBuf::from("dest.md"),
+            format!(
+                "- [ ] #task Before ^before\r\n- [/] #task Fix it ^fix-2\r\n\
+                 \t- 🤖 **AGENT LOG**\r\n{entries}"
+            ),
+        )]);
+        let warnings = plan_agent_residence_in(
+            &snapshot,
+            &mut postimages,
+            &[MovedBoundTask {
+                source_path: PathBuf::from("area/work.md"),
+                old_block_id: "fix".to_owned(),
+                dest_path: PathBuf::from("dest.md"),
+                dest_line: 2,
+                block_id: "fix-2".to_owned(),
+            }],
+            "agents",
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("agents/2026/gone.md is missing"));
+        assert_eq!(postimages.len(), 3);
+        let moved = logged("[[dest#^fix-2]]").replace("[[work]]", "[[dest]]");
+        assert_eq!(postimages[&path("short")], moved);
+        assert_eq!(postimages[&path("full")], moved);
     }
 }

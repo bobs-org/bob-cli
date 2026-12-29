@@ -1204,13 +1204,16 @@ pub(crate) fn plan_task_move_with(
     let bound: Vec<MovedBoundTask> = moves
         .iter()
         .filter_map(|record| {
+            let old_block_id = record.old_block_id.clone()?;
             Some(MovedBoundTask {
+                source_path: record.source_path.clone(),
                 dest_path: record.dest_path.clone(),
                 dest_line: record.dest_line,
                 block_id: record
                     .new_block_id
                     .clone()
-                    .or_else(|| record.old_block_id.clone())?,
+                    .unwrap_or_else(|| old_block_id.clone()),
+                old_block_id,
             })
         })
         .collect();

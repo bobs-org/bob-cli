@@ -1716,6 +1716,7 @@ fn json_schema_snapshot() {
             },
             "flags": {"gmail": false, "recurring": false, "prj_line": false},
             "agent_links": [],
+            "logged_runs": [],
             "machine": {
                 "name": null,
                 "source": "default",

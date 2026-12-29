@@ -14,13 +14,13 @@ use serde_json::{json, Value};
 use super::{
     cli::{
         bob_dir_arg, format_arg, help_arg, open_for_reading, open_for_writing,
-        output_format, parse, OutputFormat, ENVIRONMENT_HELP,
+        output_format, parse, short_instant, OutputFormat, ENVIRONMENT_HELP,
     },
     ownership::{MachineRouting, MachinesRecord},
     requests::{
         request_for_note_line, request_for_task, request_with_mail,
         scan_requests, scan_requests_and_blocks, ChainEntry, ExportKind,
-        MailEntry, Request, RequestError, RequestScan,
+        LoggedRunRecord, MailEntry, Request, RequestError, RequestScan,
     },
     store::AgentsError,
     waits::{chip, launch_sentence, unfinished, WaitRule},
@@ -53,8 +53,8 @@ pub(crate) fn requests_command() -> ClapCommand {
              block digest, lane, mode, residence, parent chain with any \
              agent_instructions of its notes, ordered task content, \
              attachments, relations, metadata, opaque SASE recipe state, \
-             remaining TODOs, flags, agent links, and, for a question task, \
-             how far its answer has come. Ready, Next, and In Progress \
+             remaining TODOs, flags, agent links, logged runs, and, for a \
+             question task, how far its answer has come. Ready, Next, and In Progress \
              tasks are eligible. Blocked tasks include a reason. The list \
              excludes Done and Cancelled tasks. Changes that a server has \
              queued count as made, and such a record says queued.\n\n\
@@ -638,6 +638,26 @@ fn question_text(question: &RequestQuestion) -> String {
     parts.join(" · ")
 }
 
+/// `demo-2 · failed · 2026-12-28 14:25 · not settled on athena`.
+fn logged_run_text(run: &LoggedRunRecord) -> String {
+    let mut parts = vec![
+        run.stem.clone(),
+        run.logged_state
+            .clone()
+            .unwrap_or_else(|| run.state.to_owned()),
+        short_instant(&run.logged_at),
+    ];
+    parts.push(match (&run.log_settled_at, &run.owner) {
+        (Some(_), _) => "settled".to_owned(),
+        (None, Some(owner)) => format!("not settled on {owner}"),
+        (None, None) => "not settled".to_owned(),
+    });
+    if !run.entry {
+        parts.push("no entry in the Agent Log".to_owned());
+    }
+    parts.join(" · ")
+}
+
 /// What the notes above the task tell agents, broadest note first.
 fn instructions_text(chain: &[ChainEntry], styler: &Styler) -> String {
     let mut out = String::new();
@@ -726,6 +746,12 @@ fn detail_text(
         out.push_str(&format!("{}\n", styler.bold("Waits for")));
         for wait in waits {
             out.push_str(&format!("  ⧗ {wait}\n"));
+        }
+    }
+    if !request.logged_runs.is_empty() {
+        out.push_str(&format!("{}\n", styler.bold("Logged runs")));
+        for run in &request.logged_runs {
+            out.push_str(&format!("  🤖 {}\n", logged_run_text(run)));
         }
     }
     if !request.todos.is_empty() {

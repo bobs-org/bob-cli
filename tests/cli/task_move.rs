@@ -1363,6 +1363,86 @@ fn move_and_restore_preserve_sase_blocks_for_agents() {
     );
 }
 
+/// A run in the Agent Log still belongs to its task after a move that gives
+/// the task another block ID.
+#[test]
+fn logged_runs_follow_their_task_to_another_note_and_id() {
+    let temp = TempDir::new("bob-task-logged-runs");
+    let vault = temp.path().join("vault");
+    let area = |note: &str| {
+        format!(
+            "---\ntype: [[area]]\ndone_tasks: \"[[done/{note}_done]]\"\n---\n## Tasks\n"
+        )
+    };
+    let task = concat!(
+        "- [/] #task Compare formats ^compare\n",
+        "\t- 🤖 **AGENT LOG**\n",
+        "\t\t- *2026-12-14 13:08* — ✓ Done · [[agents/2026/k1|k1]]\n",
+    );
+    write_file(&vault.join("work.md"), &format!("{}{task}", area("work")));
+    write_file(
+        &vault.join("dest.md"),
+        &format!("{}- [ ] #task Another ^compare\n", area("dest")),
+    );
+    write_file(
+        &vault.join("agents/2026/k1.md"),
+        "---\nparent: \"[[work]]\"\nagent: k1\nrun: r1\ntask: \"[[work#^compare]]\"\nstate: review\nevidence: 0\ncontent: agent-authored\nlogged_at: \"2026-12-14T13:08:00+00:00\"\n---\n",
+    );
+    write_blocked_tasks_settings(&vault);
+    let run = |args: &[&str]| {
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).expect("create isolated home");
+        let output = bob_command()
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("HOME", home)
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("BOB_NOW", "2026-12-15 08:00:00")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run bob");
+        assert_success(&output);
+        output
+    };
+    let stems = |locator: &str| {
+        let output = run(&["agents", "requests", "-f", "json", "-t", locator]);
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("requests JSON");
+        report["request"]["logged_runs"]
+            .as_array()
+            .expect("logged runs")
+            .iter()
+            .map(|run| {
+                assert_eq!(run["entry"], true);
+                run["stem"].as_str().expect("stem").to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let linked_task = || {
+        let note = fs::read_to_string(vault.join("agents/2026/k1.md")).unwrap();
+        let line = note.lines().find(|line| line.starts_with("task:"));
+        let link = line.and_then(|line| line.split('"').nth(1)).unwrap();
+        link.trim_matches(['[', ']']).replace("#^", ":")
+    };
+    assert_eq!(stems("work:compare"), ["k1"]);
+
+    run(&["task", "move", "-o", "work.md", "dest.md", "-b", "compare"]);
+    let moved = linked_task();
+    assert!(moved.starts_with("dest:"), "{moved}");
+    assert_ne!(moved, "dest:compare", "the ID was taken");
+    assert_eq!(stems(&moved), ["k1"]);
+    assert_eq!(stems("dest:compare"), [] as [&str; 0]);
+}
+
 /// A question's answer and its record point at each other. Moving,
 /// archiving, and restoring the task keeps the answer's bytes and leaves
 /// both links working.

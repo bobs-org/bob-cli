@@ -225,7 +225,7 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 `bob agents requests`, which uses schema 3, or schema 4 while
 [`relations.agent_wait_labels`](configuration.md#relations) is not empty. Schema 4
 adds [`waits_for[]`](../agents.md#waiting-requests) to every request and changes
-nothing else. Every successful answer of either version has a top-level
+nothing else. Every successful answer has a top-level
 `agent_wait_labels[]`.
 
 | Command | Result |
@@ -246,7 +246,8 @@ Each request includes a boolean `eligible`. `snapshot.reqs[].created_at`
 requires a valid creation minute. Area and project entries in
 `parent_chain[]` include
 [`agent_instructions`](../agents.md#agent-instructions)
-(`{state, items[], diagnostics[]}`) when set.
+(`{state, items[], diagnostics[]}`) when set. `logged_runs[]` lists
+[logged runs](../agents.md#request-logged-runs).
 
 `queued: true` marks [pending writes](../agents.md#queued) on individual
 requests or at top level for `anchor`, `bind` and `refuse`. Manual bindings

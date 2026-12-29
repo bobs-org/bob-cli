@@ -46,6 +46,11 @@
       "words": "Its agent was dropped"
     },
     {
+      "reason": "agent_logged",
+      "state": "not_started",
+      "words": "Its last run was logged"
+    },
+    {
       "reason": "agent_asks",
       "state": "needs_you",
       "words": "Its agent has a question"
@@ -3053,6 +3058,166 @@
                 "amber": false
               },
               "sentence": "Will run on athena (default machine) after “Fix the parser of SASE” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW31",
+      "title": "A task whose last run was logged has not finished",
+      "steps": [
+        {
+          "name": "logged and settled",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser ^a\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-15 08:30* — ✓ Done · [[agents/2026/k1|k1]] · Tabs work.\n\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\noutcome: done\nlogged_at: \"2026-12-15T08:30:00+00:00\"\nlogged_state: review\nlog_settled_at: \"2026-12-15T08:31:00+00:00\"\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_logged",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the next run is tagged",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser #agent ^a\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-15 08:30* — ✓ Done · [[agents/2026/k1|k1]] · Tabs work.\n\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the next run works",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k2|🤖 k2]] ^a\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-15 08:30* — ✓ Done · [[agents/2026/k1|k1]] · Tabs work.\n\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the next run was dropped",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k2|🤖 k2]] ^a\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-15 08:30* — ✓ Done · [[agents/2026/k1|k1]] · Tabs work.\n\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_dropped",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "a log without an entry",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser ^a\n\t- 🤖 **AGENT LOG**\n\t\t- Typed by hand\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "logged on its note alone, because the task was not written yet",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k3|🤖 k3]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k3.md": "---\nagent: k3\nrun: run-k3\nstate: review\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\noutcome: done\nlogged_at: \"2026-12-15T08:40:00+00:00\"\nlogged_state: review\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_logged",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
             }
           }
         }

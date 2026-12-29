@@ -223,10 +223,12 @@ frontmatter, and inline code spans are never rewritten. Self-healing also
 rewrites stale source-path links that already belong to an existing archive.
 
 The one frontmatter exception is a bound task's [agent note](agents.md#bind).
-When a moved root's line carries an agent link, the note's `parent:` and
-`task:` re-point to the archive and the root's final ID in the same guarded
-write, counted as that note's link repairs. A missing or damaged agent note is
-a `warnings` entry, never a refusal.
+When a moved root's line carries an agent link, or its
+[Agent Log](task-anatomy.md#agent-log) has the entry of a run that was
+[logged](agents.md#logged) for it, the note's `parent:` and `task:` re-point to
+the archive and the root's final ID in the same guarded write, counted as that
+note's link repairs. A missing or damaged agent note is a `warnings` entry,
+never a refusal.
 
 ## Same-write grouping
 

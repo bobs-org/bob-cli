@@ -215,7 +215,6 @@ pub(crate) fn parse_entry_head(line: &str, folder: &str) -> Option<EntryHead> {
 
 /// Every entry in the Agent Log of the task at `task_line`, in the order they
 /// stand. Lines that are no entry are skipped.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn logged_runs(
     contents: &str,
     task_line: usize,
@@ -223,10 +222,11 @@ pub(crate) fn logged_runs(
 ) -> Vec<LoggedRun> {
     let lines = line_spans(contents);
     let index = MarkdownIndex::parse(contents);
-    read_runs(contents, &lines, &index, task_line, folder)
+    runs_of(contents, &lines, &index, task_line, folder)
 }
 
-fn read_runs(
+/// [`logged_runs`] for a caller that has already parsed the note.
+pub(crate) fn runs_of(
     contents: &str,
     lines: &[LineSpan<'_>],
     index: &MarkdownIndex,
@@ -443,7 +443,7 @@ pub(crate) fn insert_entry(
     if index.lines.get(task_line).is_none() {
         return contents.to_string();
     }
-    let runs = read_runs(contents, &lines, &index, task_line, folder);
+    let runs = runs_of(contents, &lines, &index, task_line, folder);
     if runs.iter().any(|run| run.stem() == note_stem(&entry.note)) {
         return contents.to_string();
     }

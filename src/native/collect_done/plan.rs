@@ -2,9 +2,9 @@
 use super::*;
 
 use super::super::agents::{
-    links::{agent_link_spans, configured_folder},
+    links::configured_folder,
     note::parse_note,
-    residence::{plan_agent_residence, MovedBoundTask},
+    residence::{mentions_agent, plan_agent_residence, MovedBoundTask},
 };
 use super::super::lane_facts::LaneFacts;
 use super::super::task_status_groups::Grouping;
@@ -824,12 +824,12 @@ fn plan_from_pairs(
 }
 
 /// Bound tasks drag their agent notes into the archive, as `bob task move`
-/// does: each moved root whose line carries an agent link re-points that
-/// note's `parent:` and `task:` to the archive note and the root's final
-/// block ID. Generic link repair leaves frontmatter alone, so this owned
-/// rewrite joins the plan as a link repair of the agent note, in the same
-/// guarded write. A missing or damaged agent note is a warning, never a
-/// refusal.
+/// does: each moved root whose line carries an agent link, or whose Agent Log
+/// has an entry, re-points that note's `parent:` and `task:` to the archive
+/// note and the root's final block ID. Generic link repair leaves frontmatter
+/// alone, so this owned rewrite joins the plan as a link repair of the agent
+/// note, in the same guarded write. A missing or damaged agent note is a
+/// warning, never a refusal.
 fn plan_archived_agent_notes(
     captured: &CapturedInputs,
     files: &mut [FilePlan],
@@ -843,9 +843,7 @@ fn plan_archived_agent_notes(
             .iter()
             .filter(|record| {
                 record.root_id.is_some()
-                    && record.raw_bytes.lines().next().is_some_and(|line| {
-                        !agent_link_spans(line, folder).is_empty()
-                    })
+                    && mentions_agent(&record.raw_bytes, folder)
             })
             .collect();
         if linked.is_empty() {
@@ -873,6 +871,8 @@ fn plan_archived_agent_notes(
             };
             if let Some([line]) = anchors.get(final_id).map(Vec::as_slice) {
                 bound.push(MovedBoundTask {
+                    source_path: file.relative_source_path.clone(),
+                    old_block_id: root_id.to_owned(),
                     dest_path: file.relative_archive_path.clone(),
                     dest_line: *line,
                     block_id: final_id.clone(),

@@ -2058,7 +2058,7 @@ fn change_request_json(note: &AgentNote) -> Value {
 }
 
 /// `YYYY-MM-DD HH:MM` for display, or the stored text when unparsable.
-fn short_instant(instant: &str) -> String {
+pub(super) fn short_instant(instant: &str) -> String {
     match (instant.get(..10), instant.get(11..16)) {
         (Some(date), Some(time)) => format!("{date} {time}"),
         _ => instant.to_owned(),

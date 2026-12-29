@@ -143,6 +143,16 @@ fn resolved_folder() -> String {
     config::DEFAULT_AGENTS_FOLDER.to_owned()
 }
 
+/// The note and the block ID of an agent note's `task:` link,
+/// `[[note#^block-id]]`.
+pub(crate) fn parse_task_link(link: &str) -> Option<(&str, &str)> {
+    let inner = link.trim().strip_prefix("[[")?.strip_suffix("]]")?;
+    let (note, id) = inner.split('|').next()?.split_once("#^")?;
+    let (note, id) = (note.trim(), id.trim());
+    let note = note.strip_suffix(".md").unwrap_or(note);
+    (!note.is_empty() && !id.is_empty()).then_some((note, id))
+}
+
 /// The note path of a wikilink's inner text: before any `|` alias and `#`
 /// heading or block fragment.
 fn link_target(inner: &str) -> &str {

@@ -21,6 +21,7 @@ mod attachments;
 mod draft;
 mod export;
 mod instructions;
+mod logged;
 mod mail;
 mod notes;
 mod parts;
@@ -41,6 +42,7 @@ use std::{
 pub(crate) use draft::{AgentWaitJson, DraftVault, End, LinkWait, Tagged};
 pub(crate) use export::ExportKind;
 use instructions::ChainInstructions;
+pub(crate) use logged::LoggedRunRecord;
 pub(crate) use mail::MailEntry;
 pub(crate) use notes::{waiting, Notes, NOTE_QUEUE_PENDING};
 use regex::Regex;
@@ -175,6 +177,8 @@ pub(crate) struct Request {
     pub(crate) snapshot: Snapshot,
     pub(crate) flags: Flags,
     pub(crate) agent_links: Vec<AgentLink>,
+    /// The earlier runs filed in the task's Agent Log, newest first.
+    pub(crate) logged_runs: Vec<LoggedRunRecord>,
     /// How far a question task's answer has come; null for any other task.
     /// Never the answer's text.
     pub(crate) question: Option<RequestQuestion>,
@@ -736,6 +740,10 @@ struct Vault<'a> {
     questions: Option<Option<QuestionLookup>>,
     /// `None` while no label holds an agent.
     waits: Option<Waits<'a>>,
+    /// The agent notes among the live notes, as absolute paths.
+    agent_paths: Vec<PathBuf>,
+    /// The logged runs that nobody has settled. Read by the first record.
+    unsettled: Option<Rc<[logged::Unsettled]>>,
     warnings: Vec<String>,
 }
 
@@ -816,6 +824,8 @@ impl<'a> Vault<'a> {
             file_index: None,
             questions: None,
             waits: None,
+            agent_paths: logged::agent_paths(root, agents_folder, paths),
+            unsettled: None,
             warnings: Vec::new(),
         }
     }
@@ -2222,6 +2232,7 @@ impl Vault<'_> {
             snapshot: self.snapshot(relative, note, task, &owned),
             flags,
             agent_links,
+            logged_runs: self.logged_runs(relative, note, task),
             question: self.question(relative, note, task),
             waits_for: self.waits_for(relative, note, task),
             queued: false,

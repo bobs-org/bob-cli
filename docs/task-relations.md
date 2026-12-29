@@ -3607,6 +3607,7 @@ linked task. **The agent may start only when every verdict is `finished`.**
 | `waiting` | `agent_unreadable` | The agent note is missing, damaged, or in a state this `bob` does not know, as during a sync |
 | `not_started` | `no_agent` | A is open and nobody works on it |
 | `not_started` | `agent_dropped` | A's agent was dropped |
+| `not_started` | `agent_logged` | A's last run is filed in its [Agent Log](task-anatomy.md#agent-log), and no newer agent is linked. Logging a run does not finish A, whatever the run's result was |
 | `needs_you` | `agent_asks` | A's agent has a question |
 | `needs_you` | `agent_failed`, `agent_partial`, `agent_declined` | The run stopped short of `done` |
 | `needs_you` | `agent_unknown` | The run ended without a result that `bob` knows |

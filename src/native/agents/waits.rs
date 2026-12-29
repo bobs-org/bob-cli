@@ -33,7 +33,7 @@ use super::{
     store::AgentsError,
 };
 use crate::native::{
-    agent_tags,
+    agent_log, agent_tags,
     capture::line_spans,
     config::{self, relations::RelationsConfig},
     daily_headline::display_text,
@@ -80,6 +80,7 @@ pub(crate) enum Reason {
     AgentUnreadable,
     NoAgent,
     AgentDropped,
+    AgentLogged,
     AgentAsks,
     AgentFailed,
     AgentPartial,
@@ -101,7 +102,9 @@ impl Reason {
             | Self::AgentRequested
             | Self::RedoPending
             | Self::AgentUnreadable => State::Waiting,
-            Self::NoAgent | Self::AgentDropped => State::NotStarted,
+            Self::NoAgent | Self::AgentDropped | Self::AgentLogged => {
+                State::NotStarted
+            }
             Self::AgentAsks
             | Self::AgentFailed
             | Self::AgentPartial
@@ -306,6 +309,8 @@ struct Task {
     depends_on: Vec<Link>,
     /// Dispatch refused the task's own request.
     is_refused: bool,
+    /// An earlier run is filed in the task's Agent Log.
+    is_logged: bool,
 }
 
 /// A note with everything parsed that its tasks share.
@@ -498,6 +503,7 @@ impl<'a> Waits<'a> {
             links: Vec::new(),
             depends_on: Vec::new(),
             is_refused: false,
+            is_logged: false,
         };
         let children = note
             .anatomy
@@ -515,6 +521,16 @@ impl<'a> Waits<'a> {
                 }
                 (AnatomyRole::Warning, Some(kind)) => {
                     found.is_refused |= kind == WarningKind::Agent.name();
+                }
+                (AnatomyRole::LogHeader, Some("agent")) => {
+                    found.is_logged = !agent_log::runs_of(
+                        &note.text,
+                        &lines,
+                        &note.scan.markdown,
+                        place.line,
+                        self.agents_folder,
+                    )
+                    .is_empty();
                 }
                 _ => {}
             }
@@ -628,6 +644,8 @@ impl<'a> Waits<'a> {
         }
         let without_agent = if is_tagged {
             Reason::AgentRequested
+        } else if task.is_logged {
+            Reason::AgentLogged
         } else {
             Reason::NoAgent
         };
@@ -701,6 +719,9 @@ impl<'a> Waits<'a> {
 
 /// What one agent run says about its task.
 fn run_reason(run: &Run) -> Reason {
+    if run.logged {
+        return Reason::AgentLogged;
+    }
     if run.redo_pending {
         return Reason::RedoPending;
     }
