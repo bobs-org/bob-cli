@@ -599,7 +599,7 @@ fn build_result_inner(
         .as_deref()
         .map(capture::route_label)
         .unwrap_or_else(|| capture::route_label(capture::inbox_route()));
-    if let Some(field) = capture_links::completion_field_at(
+    if let Some(field) = capture_links::draft_completion_field_at(
         raw_text,
         cursor,
         current_note_path.clone(),
@@ -719,12 +719,16 @@ fn build_result_inner(
                 )));
 
     if field.context == CompletionContext::ProjectTaskMove {
-        let detail = capture_language::project_task_move_detail(
+        // A move bullet takes nothing after its ID. The field is read past
+        // directives, types, and recipes; the detail is not, so a bullet
+        // with one of them has no move to offer.
+        let Some(detail) = capture_language::project_task_move_detail(
             raw_text,
             cursor,
             field.replacement,
-        )
-        .expect("project_task_move field has matching detail");
+        ) else {
+            return Ok(CaptureCompleteResult::empty(cursor));
+        };
         let built = super::candidates::project_task_move_candidates(
             bob_dir,
             &detail,

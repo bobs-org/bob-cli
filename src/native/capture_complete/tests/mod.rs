@@ -13,6 +13,7 @@ use super::{
 use crate::native::env::TestEnvGuard;
 
 mod active_tasks;
+mod before_recipe;
 mod blocked_tasks;
 mod directives;
 mod draft_candidates;

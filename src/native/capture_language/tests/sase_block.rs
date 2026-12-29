@@ -1065,3 +1065,51 @@ fn the_machine_slot_is_the_word_glued_to_an_inline_marker() {
     assert!(draft_has_recipe("One\n\nTwo\n```sase\n#plan\n```"));
     assert!(!draft_has_recipe("One\n```rust\nlet x;\n```"));
 }
+
+#[test]
+fn masking_blanks_only_inline_recipes_and_keeps_every_offset() {
+    use super::super::sase_block::mask_inline_tails;
+
+    for (raw, want) in [
+        ("Fix sink", "Fix sink".to_string()),
+        ("Fix %sase:mac Dö", format!("Fix {}", " ".repeat(13))),
+        (
+            "Ö one %sase: ☃\r\n- two\r\n\r\nThree %sase:a b\n",
+            format!(
+                "Ö one {}\r\n- two\r\n\r\nThree {}\n",
+                " ".repeat(10),
+                " ".repeat(9)
+            ),
+        ),
+        ("Fix %sase! now", "Fix %sase! now".to_string()),
+        ("Fix `%sase: x` now", "Fix `%sase: x` now".to_string()),
+        (
+            "Fix [[a %sase: x]] now",
+            "Fix [[a %sase: x]] now".to_string(),
+        ),
+    ] {
+        let masked = mask_inline_tails(raw);
+        assert_eq!(masked, want, "{raw:?}");
+        assert_eq!(masked.len(), raw.len(), "{raw:?}");
+    }
+}
+
+#[test]
+fn an_edit_stops_before_the_recipe_and_its_separator() {
+    use super::super::sase_block::edit_range_before_tail;
+
+    let raw = "One\nFix it  %sase:mac keep";
+    let limit = raw.find("  %sase:").unwrap();
+    for (range, cursor, want) in [
+        // An edit clear of the recipe is unchanged.
+        ((4, 7), 7, Some((4, 7))),
+        ((0, 3), 3, Some((0, 3))),
+        ((8, raw.len()), limit, Some((8, limit))),
+        // A caret in the separator stays covered; one space survives.
+        ((8, raw.len()), limit + 1, Some((8, limit + 1))),
+        ((limit + 2, raw.len()), limit, Some((limit, limit))),
+        ((limit + 5, limit + 8), limit, None),
+    ] {
+        assert_eq!(edit_range_before_tail(raw, range, cursor), want);
+    }
+}

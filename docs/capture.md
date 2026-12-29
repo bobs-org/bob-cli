@@ -1374,10 +1374,12 @@ A [dispatch claim](agents.md#claim) consumes the request tag and keeps the recip
 `bob capture '@work+preview %sase!'` removes the recipe and leaves any
 request tag in place.
 
-Bob's completion stops where the recipe text starts. Inside it, Obsidian and
-Mac Capture show rows from `sase lsp` instead. In both, `%` opens the menu at
-once, `#` waits for the next letter, and Ctrl-Space asks at any point. For the
-keys, see [Bob SASE](reference/plugins/bob-sase.md#complete-a-recipe) and
+Bob's completion stops where the recipe text starts. The text before it
+completes as if the recipe were not there, so you can still add a block ID or
+link a task, and the row you pick leaves the recipe alone. Inside the recipe,
+Obsidian and Mac Capture show rows from `sase lsp` instead. In both, `%` opens
+the menu at once, `#` waits for the next letter, and Ctrl-Space asks at any
+point. For the keys, see [Bob SASE](reference/plugins/bob-sase.md#complete-a-recipe) and
 [Mac Capture recipes](reference/mac-capture/sase-recipes.md#complete-text-and-expand-snippets).
 
 #### Choosing a machine {#machine-menu}

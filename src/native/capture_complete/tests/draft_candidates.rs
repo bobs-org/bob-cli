@@ -944,3 +944,47 @@ fn relationship_rows_carry_no_link_fields() {
         }
     }
 }
+
+#[test]
+fn picks_that_name_another_task_keep_both_recipes() {
+    let temp = draft_vault();
+    write_file(&temp.path().join("note.md"), "## Ideas\n");
+    let link =
+        "First @note %sase:mac keep\n\nOwner ((fir %sase:mac keep )) word";
+    let linked = "First @note^first %sase:mac keep\n\nOwner [[note#^first]] %sase:mac keep )) word";
+    let relation =
+        "First @note %sase:mac keep\n\nMiddle\n\nOwner ~ %sase:mac keep";
+    let related = "First @note^first %sase:mac keep\n\nMiddle\n\nOwner ~^first %sase:mac keep";
+    for (raw, needle, want) in [
+        (link, "((fir", linked),
+        (link, "((", linked),
+        (relation, "~", related),
+    ] {
+        let value = pick_at(&temp, raw, needle);
+        let row = draft_rows(&value)
+            .into_iter()
+            .find(|row| {
+                row["in_draft"]["item"] == 1 && row["disabled_reason"].is_null()
+            })
+            .unwrap_or_else(|| panic!("first task at {needle:?}: {value:?}"));
+        let edits = row["draft_edits"].as_array().expect("draft edits");
+        assert_eq!(edits.len(), 2, "{row}");
+        let mut edited = raw.to_string();
+        for edit in edits.iter().rev() {
+            let at = |key: &str| edit[key].as_u64().unwrap() as usize;
+            edited.replace_range(
+                at("start")..at("end"),
+                edit["replacement"].as_str().unwrap(),
+            );
+        }
+        assert_eq!(edited, want, "{needle:?}");
+    }
+
+    let parsed = crate::native::capture_language::parse_for_editor(related);
+    assert_eq!(parsed.items[0].block_id.as_deref(), Some("first"));
+    let owner = parsed.items.last().expect("owner item");
+    assert_eq!(
+        owner.relations[0].draft_resolution.as_ref().unwrap().item,
+        0
+    );
+}

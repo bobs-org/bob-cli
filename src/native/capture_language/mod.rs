@@ -438,10 +438,10 @@ pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
 pub(crate) use self::rewrite::TextEdit;
 pub(crate) use self::sase_block::{
-    before_sase_tail, empty_sase_block_error, existing_task_sase_mix_error,
-    sase_machine_clear_error, SaseBlockIntent, SaseBlockSyntax,
-    INCOMPLETE_SASE_BLOCK_CODE, SASE_MACHINE_CLEAR_CODE,
-    UNSUPPORTED_SASE_BLOCK_CODE,
+    before_sase_tail, edit_range_before_tail, empty_sase_block_error,
+    existing_task_sase_mix_error, mask_inline_tails, sase_machine_clear_error,
+    SaseBlockIntent, SaseBlockSyntax, INCOMPLETE_SASE_BLOCK_CODE,
+    SASE_MACHINE_CLEAR_CODE, UNSUPPORTED_SASE_BLOCK_CODE,
 };
 pub(crate) use self::sase_expand::expand_sase_directive;
 pub(crate) use self::sase_expand::open_before;

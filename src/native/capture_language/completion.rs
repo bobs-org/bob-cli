@@ -15,6 +15,10 @@ use super::markers::*;
 use super::model::*;
 use super::project_tasks::*;
 use super::relations::{scan_line_relations, ScannedRelation};
+use super::sase_block::{
+    before_sase_tail, edit_range_before_tail, mask_inline_tails,
+    masked_item_view,
+};
 use super::tokens::*;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -145,6 +149,41 @@ pub(crate) struct CompletionField {
     pub(crate) bare_name: bool,
 }
 
+impl CompletionField {
+    /// This field with its replacement kept off an inline recipe. `None`
+    /// when no safe range is left.
+    fn before_recipe(mut self, raw_text: &str, cursor: usize) -> Option<Self> {
+        self.replacement =
+            edit_range_before_tail(raw_text, self.replacement, cursor)?;
+        Some(self)
+    }
+}
+
+/// The type markers and directives of one item. They are transparent to
+/// route runs and trailing task IDs, so completion blanks them first.
+struct EdgeMarkers {
+    types: Vec<super::type_marker::TypeMarkerOccurrence>,
+    directives: Vec<super::directive::DirectiveOccurrence>,
+}
+
+impl EdgeMarkers {
+    /// `None` when the item has none, so callers can keep it as it is.
+    fn scan(item: &CaptureItem<'_>) -> Option<Self> {
+        let types = super::type_marker::collect_item(item);
+        let directives = super::directive::collect_item(item);
+        (!types.is_empty() || !directives.is_empty())
+            .then_some(Self { types, directives })
+    }
+
+    /// A same-length copy of the source of `item` with the markers blanked.
+    fn blank(&self, item: &CaptureItem<'_>) -> String {
+        let mut bytes =
+            super::type_marker::masked_source(item, &self.types).into_bytes();
+        super::directive::mask_bytes(&mut bytes, &self.directives);
+        String::from_utf8(bytes).expect("completion masking preserves UTF-8")
+    }
+}
+
 /// Complete an edge `%` directive at the cursor. The shared directive lexer
 /// owns which tokens claim the edge; this only exposes the token's typed
 /// letter as a completion query while keeping replacement offsets in the
@@ -184,13 +223,14 @@ fn close_log_directive_field_at(
     raw_text: &str,
     cursor: usize,
 ) -> Option<CompletionField> {
+    let view = mask_inline_tails(raw_text);
     let draft = split_capture_draft(raw_text);
     let item = draft.items.iter().find(|item| {
         item.lines
             .iter()
             .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
     })?;
-    directive_completion_field_at(item, cursor)
+    directive_completion_field_at(&masked_item_view(item, &view), cursor)
 }
 
 pub(super) struct CompletionThird<'a> {
@@ -496,7 +536,8 @@ pub(crate) fn relation_label_token_at(
     raw_text: &str,
     separator: usize,
 ) -> Option<(usize, RelationDirection, bool)> {
-    let line = split_physical_lines(raw_text)
+    let view = mask_inline_tails(raw_text);
+    let line = split_physical_lines(&view)
         .into_iter()
         .find(|line| separator >= line.start && separator <= line.end)?;
     for scanned in scan_line_relations(line.text, line.start) {
@@ -1710,6 +1751,8 @@ pub(crate) fn merge_in_completion_role(
             cursor >= line.raw.start && cursor <= line.raw.end
         })
     })?;
+    let view = mask_inline_tails(raw_text);
+    let item = &masked_item_view(item, &view);
     let parent = item.lines.first()?.raw;
     let slot = merge_in_completion_slot(item, parent, cursor)?;
     slot.token.map(|_| MergeInCompletionRole {
@@ -1823,8 +1866,11 @@ pub(crate) fn transfer_completion_role(
     raw_text: &str,
     cursor: usize,
 ) -> Option<TransferCompletionRole> {
+    let view = mask_inline_tails(raw_text);
     let draft = split_capture_draft(raw_text);
-    let (item, parent) = parent_line_at(&draft.items, cursor)?;
+    let (item, _) = parent_line_at(&draft.items, cursor)?;
+    let item = masked_item_view(item, &view);
+    let parent = item.lines.first()?.raw;
     let scan = super::transfer::scan_transfer_line(
         &parent,
         item.source,
@@ -1857,11 +1903,15 @@ pub(crate) fn transfer_completion_sources(
     raw_text: &str,
     cursor: usize,
 ) -> Vec<(String, String)> {
+    let view = mask_inline_tails(raw_text);
     let draft = split_capture_draft(raw_text);
     let Some((_, parent)) = parent_line_at(&draft.items, cursor) else {
         return Vec::new();
     };
-    let tokens = tokenize_line_with_spans(&parent);
+    let tokens = tokenize_line_with_spans(&RawLine {
+        text: &view[parent.start..parent.end],
+        ..parent
+    });
     let Some(arrow) = tokens.iter().position(|token| token.text == ">") else {
         return Vec::new();
     };
@@ -2398,8 +2448,25 @@ pub(crate) fn caret_browse_route_at(
 /// Identify the completable marker at `cursor`, optionally classifying
 /// notebook routes so a first-level `#` under a notebook-claimed item is
 /// an empty success instead of the drawer menu.
+///
+/// An inline `%sase:` recipe is invisible here, exactly as it is to the
+/// parser: a marker right before it completes as if it ended the line, and
+/// no replacement reaches the recipe or the whitespace that separates it.
 pub(crate) fn completion_field_at_with(
     raw_text: &str,
+    cursor: usize,
+    notebook_policy: Option<&super::notebook::NotebookRoutePolicy>,
+) -> Option<CompletionField> {
+    let view = mask_inline_tails(raw_text);
+    completion_field_in_view(raw_text, &view, cursor, notebook_policy)?
+        .before_recipe(raw_text, cursor)
+}
+
+/// [`completion_field_at_with`] before its range is kept off the recipe.
+/// `view` is `raw_text` with its inline recipes blanked.
+fn completion_field_in_view(
+    raw_text: &str,
+    view: &str,
     cursor: usize,
     notebook_policy: Option<&super::notebook::NotebookRoutePolicy>,
 ) -> Option<CompletionField> {
@@ -2410,7 +2477,7 @@ pub(crate) fn completion_field_at_with(
     if cursor_in_close_log_text(raw_text, cursor) {
         return close_log_directive_field_at(raw_text, cursor);
     }
-    if let Some(line) = split_physical_lines(raw_text)
+    if let Some(line) = split_physical_lines(view)
         .into_iter()
         .find(|line| cursor >= line.start && cursor <= line.end)
     {
@@ -2447,7 +2514,9 @@ pub(crate) fn completion_field_at_with(
     let draft = split_capture_draft(raw_text);
     let items = draft.items;
     let header_item;
-    let (item, line_index, line) = if let Some(found) =
+    // `whole` keeps its recipe. A check that asks whether a token is the
+    // entire item must still see that it is not.
+    let (whole, line_index) = if let Some(found) =
         items.iter().find_map(|item| {
             item.lines
                 .iter()
@@ -2455,7 +2524,7 @@ pub(crate) fn completion_field_at_with(
                 .find(|(_, line)| {
                     cursor >= line.raw.start && cursor <= line.raw.end
                 })
-                .map(|(line_index, line)| (item, line_index, line.raw))
+                .map(|(line_index, _)| (item, line_index))
         }) {
         found
     } else {
@@ -2480,8 +2549,11 @@ pub(crate) fn completion_field_at_with(
             list: None,
             sase_fences: Vec::new(),
         };
-        (&header_item, 0, header_raw)
+        (&header_item, 0)
     };
+    let viewed_item = masked_item_view(whole, view);
+    let item = &viewed_item;
+    let line = item.lines[line_index].raw;
     // `%z<partial>` is a snooze picker, not the generic directive menu.
     // Dispatch before `%` name completion so a typed `%z15` still offers
     // times. The parent line owns snoozing; child `%z` stays a refusal.
@@ -2504,25 +2576,25 @@ pub(crate) fn completion_field_at_with(
     // The segment suffix owns its bytes; the name field keeps ending at `~`.
     // An all-link tail after the token completes its links and queries.
     if line_index == 0 && line.text.trim_start().starts_with("x=") {
-        if let Some(field) = pomodoro_past_segment_field_at(item, cursor) {
+        if let Some(field) = pomodoro_past_segment_field_at(whole, cursor) {
             return Some(field);
         }
-        if let Some(field) = pomodoro_past_link_tail_field(item, cursor) {
+        if let Some(field) = pomodoro_past_link_tail_field(whole, cursor) {
             return Some(field);
         }
-        return pomodoro_past_name_field(item, cursor);
+        return pomodoro_past_name_field(whole, cursor);
     }
     // A `=/` split base or `#type` completes before generic task-type
     // masking can consume the split `#`, and before the session-action
     // early return below. This keeps split `#` selectors from becoming
     // task-type markers.
     if line_index == 0
-        && let Some(field) = pomodoro_split_field_at(item, cursor)
+        && let Some(field) = pomodoro_split_field_at(whole, cursor)
     {
         return Some(field);
     }
     if line_index == 0
-        && let Some(field) = pomodoro_merge_field_at(item, cursor)
+        && let Some(field) = pomodoro_merge_field_at(whole, cursor)
     {
         return Some(field);
     }
@@ -2530,7 +2602,7 @@ pub(crate) fn completion_field_at_with(
     // completion can claim it. The full name replacement lets candidate
     // formatting preserve `#` only when the selected name needs it.
     if line_index == 0
-        && let Some(field) = pomodoro_start_name_field(item, cursor)
+        && let Some(field) = pomodoro_start_name_field(whole, cursor)
     {
         return Some(field);
     }
@@ -2538,44 +2610,34 @@ pub(crate) fn completion_field_at_with(
     // Their specialized completion claims have already run, so mask both
     // on a same-length view before selecting a run. Returned ranges still
     // index the original draft.
-    let masked_source;
-    let masked_item;
-    let (item, line) = {
-        if let Some(marker) = super::type_marker::completion_at(item, cursor) {
-            if super::record::is_record_hide_tag_candidate(
-                item,
-                (marker.span.start, marker.span.end),
-            ) {
-                // `#hide` on a record note is authored note text. It must
-                // not open the task-type picker or unique-prefix expansion.
-                return None;
-            }
-            return Some(CompletionField {
-                context: CompletionContext::TaskType,
-                route: None,
-                block_id: None,
-                query: marker.query,
-                replacement: (marker.replacement.start, marker.replacement.end),
-                bare_name: false,
-            });
+    if let Some(marker) = super::type_marker::completion_at(item, cursor) {
+        if super::record::is_record_hide_tag_candidate(
+            item,
+            (marker.span.start, marker.span.end),
+        ) {
+            // `#hide` on a record note is authored note text. It must
+            // not open the task-type picker or unique-prefix expansion.
+            return None;
         }
-        let type_occurrences = super::type_marker::collect_item(item);
-        let directive_occurrences = super::directive::collect_item(item);
-        if type_occurrences.is_empty() && directive_occurrences.is_empty() {
-            (item, line)
-        } else {
-            let mut bytes = if type_occurrences.is_empty() {
-                item.source.as_bytes().to_vec()
-            } else {
-                super::type_marker::masked_source(item, &type_occurrences)
-                    .into_bytes()
-            };
-            super::directive::mask_bytes(&mut bytes, &directive_occurrences);
-            masked_source = String::from_utf8(bytes)
-                .expect("completion masking preserves UTF-8");
+        return Some(CompletionField {
+            context: CompletionContext::TaskType,
+            route: None,
+            block_id: None,
+            query: marker.query,
+            replacement: (marker.replacement.start, marker.replacement.end),
+            bare_name: false,
+        });
+    }
+    let (masked_source, whole_source);
+    let (masked_item, whole_item);
+    let (item, whole, line) = match EdgeMarkers::scan(item) {
+        None => (item, whole, line),
+        Some(markers) => {
+            masked_source = markers.blank(item);
             masked_item = super::type_marker::masked_item(item, &masked_source);
-            let masked_line = masked_item.lines[line_index].raw;
-            (&masked_item, masked_line)
+            whole_source = markers.blank(whole);
+            whole_item = super::type_marker::masked_item(whole, &whole_source);
+            (&masked_item, &whole_item, masked_item.lines[line_index].raw)
         }
     };
     // Merge-in sources borrow the ordinary marker and parent-task fields,
@@ -2597,8 +2659,8 @@ pub(crate) fn completion_field_at_with(
     // `x` close, or `=`/`=<X>` start is an action, never a routed
     // capture: it requests no route or task completion candidates. The
     // `=`-family parser covers both closes and starts.
-    if parse_editor_adjust_item(item).is_some()
-        || parse_editor_close_item(item, &[]).is_some()
+    if parse_editor_adjust_item(whole).is_some()
+        || parse_editor_close_item(whole, &[]).is_some()
     {
         return None;
     }
@@ -2658,7 +2720,7 @@ pub(crate) fn completion_field_at_with(
     // the `:` and `^` paths; all three only fire on the item's leading
     // line and their claims are disjoint.
     if leading
-        && let Some(field) = task_complete_completion_field_at(item, cursor)
+        && let Some(field) = task_complete_completion_field_at(whole, cursor)
     {
         return Some(field);
     }
@@ -2669,7 +2731,7 @@ pub(crate) fn completion_field_at_with(
     // token including the sigil, so accepting rewrites the query into the
     // canonical link. This runs before the `^` path; both only fire on the
     // item's leading line.
-    if leading && let Some(field) = task_link_completion_field_at(item, cursor)
+    if leading && let Some(field) = task_link_completion_field_at(whole, cursor)
     {
         return Some(field);
     }
@@ -2680,7 +2742,8 @@ pub(crate) fn completion_field_at_with(
     // cursor after `#` requests Pomodoro names, and a cursor inside `=<X>`
     // or `=x` requests nothing so a typed suffix survives an accept.
     if leading
-        && let Some(field) = caret_completion_field_at(item, line, cursor)
+        && let Some(field) =
+            caret_completion_field_at(whole, whole.lines[0].raw, cursor)
     {
         return Some(field);
     }
@@ -3420,15 +3483,26 @@ pub(crate) fn project_task_block_id_detail(
     replacement: (usize, usize),
 ) -> Option<ProjectTaskBlockIdDetail> {
     let draft = split_capture_draft(raw_text);
-    let (item, line_index, line) = draft.items.iter().find_map(|item| {
+    let (item, line_index) = draft.items.iter().find_map(|item| {
         item.lines
             .iter()
             .enumerate()
             .find(|(_, line)| {
                 cursor >= line.raw.start && cursor <= line.raw.end
             })
-            .map(|(line_index, line)| (item, line_index, line.raw))
+            .map(|(line_index, _)| (item, line_index))
     })?;
+    // Read positions from the same blanked view the field came from.
+    let view = mask_inline_tails(raw_text);
+    let viewed_item = masked_item_view(item, &view);
+    let blanked = EdgeMarkers::scan(&viewed_item)
+        .map(|markers| markers.blank(&viewed_item));
+    let item = match &blanked {
+        Some(source) => super::type_marker::masked_item(&viewed_item, source),
+        None => viewed_item,
+    };
+    let item = &item;
+    let line = item.lines[line_index].raw;
     let info = project_task_token_at(item, line_index, line, cursor)?;
     if replacement != (info.token.start + 1, info.token.end) {
         return None;
@@ -3538,6 +3612,9 @@ pub(crate) fn project_task_block_id_detail(
     })
 }
 
+/// The edit that names the owning task. `item` may be a blanked view, so it
+/// only supplies offsets: everything the splice writes back comes from
+/// `raw_text`.
 fn project_task_splice(
     raw_text: &str,
     item: &CaptureItem<'_>,
@@ -3562,7 +3639,15 @@ fn project_task_splice(
             after: String::new(),
         });
     }
-    let owner_end = item.lines.get(info.owner_index)?.raw.end;
+    let owner = item.lines.get(info.owner_index)?.raw;
+    let owner_text = raw_text.get(owner.start..owner.end)?;
+    let before_recipe = before_sase_tail(owner_text);
+    // A new ID goes ahead of the owner's recipe, or at the end of its line.
+    let owner_end = if before_recipe.len() < owner_text.len() {
+        owner.start + before_recipe.trim_end().len()
+    } else {
+        owner.end
+    };
     let between = raw_text.get(owner_end..info.token.start)?;
     let after = between.strip_suffix(' ').unwrap_or(between).to_string();
     Some(ProjectTaskSplice {
@@ -3679,11 +3764,14 @@ pub(crate) fn work_log_completion_field_at(
             && span.start <= cursor
             && cursor <= span.end
     })?;
-    let summary = raw_text.get(span.start..span.end)?;
+    let (start, end) =
+        edit_range_before_tail(raw_text, (span.start, span.end), cursor)?;
+    let view = mask_inline_tails(raw_text);
+    let summary = view.get(start..end)?;
     if summary.contains("[[") {
         return None;
     }
-    let before = raw_text.get(span.start..cursor)?;
+    let before = raw_text.get(start..cursor)?;
     if before.chars().filter(|ch| !ch.is_whitespace()).count() < 2 {
         return None;
     }
@@ -3691,8 +3779,8 @@ pub(crate) fn work_log_completion_field_at(
         context: CompletionContext::WorkLog,
         route: None,
         block_id: None,
-        query: raw_text.get(span.start..cursor)?.to_string(),
-        replacement: (span.start, span.end),
+        query: raw_text.get(start..cursor)?.to_string(),
+        replacement: (start, end),
         bare_name: false,
     })
 }
@@ -4169,12 +4257,15 @@ pub(crate) fn notebook_section_bullet_completion_at(
         }
         (authored.body, authored.body_start)
     };
-    let hit = scan_leading(body, body_start)?;
+    let hit = scan_leading(before_sase_tail(body), body_start)?;
     let span = match &hit {
         SectionBulletHit::Complete { span, .. } => span.clone(),
         SectionBulletHit::Incomplete { span } => span.clone(),
         SectionBulletHit::Escaped { .. } => return None,
     };
+    let (_, span_end) =
+        edit_range_before_tail(raw_text, (span.start, span.end), cursor)?;
+    let span = span.start..span_end;
     // The `#` itself is outside the claim: the replacement covers only
     // the selector after it, so the `#` stays in the draft.
     if cursor <= span.start || cursor > span.end {
@@ -4290,11 +4381,15 @@ fn drawer_bullet_probe(
     if !authored.depth.is_first() {
         return None;
     }
-    let hit = scan_leading(authored.body, authored.body_start)?;
+    let hit =
+        scan_leading(before_sase_tail(authored.body), authored.body_start)?;
     if matches!(hit, DrawerBulletHit::Escaped { .. }) {
         return None;
     }
     let span = hit.span().clone();
+    let (_, span_end) =
+        edit_range_before_tail(raw_text, (span.start, span.end), cursor)?;
+    let span = span.start..span_end;
     // The `#` itself is outside the claim, exactly like a glued selector.
     if cursor <= span.start || cursor > span.end {
         return None;

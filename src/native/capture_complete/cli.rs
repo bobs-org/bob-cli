@@ -380,6 +380,7 @@ Record parse objects and record completion metadata advertise \
 Every success response reports \
 `grammar: 65` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
+Text before an inline recipe still completes, and no edit reaches into the recipe. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
 empty-recipe row instead of Schedule; `%s` and `%s3` stay Schedule, and a \

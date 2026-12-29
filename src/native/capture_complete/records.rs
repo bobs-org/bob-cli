@@ -205,7 +205,7 @@ impl<'a> Session<'a> {
     fn editor_assist_at(&self) -> bool {
         let raw = self.request.raw_text;
         let cursor = self.request.cursor;
-        crate::native::capture_links::completion_field_at(
+        crate::native::capture_links::draft_completion_field_at(
             raw,
             cursor,
             String::new(),
@@ -1100,7 +1100,12 @@ impl<'a> Session<'a> {
             set_files_opened(self.catalog.files_opened());
             return Ok(result);
         };
-        let probe = named_value_probe(self.request, &item, &intent, &field);
+        let Some(probe) =
+            named_value_probe(self.request, &item, &intent, &field)
+        else {
+            set_files_opened(self.catalog.files_opened());
+            return Ok(CaptureCompleteResult::empty(self.request.cursor));
+        };
         let mut result = self.value_menu(&item, &intent, probe.clone())?;
         if let Some(record) = result.record.as_mut() {
             record.edit = record_edit_action(
@@ -1779,7 +1784,9 @@ pub(super) fn bullet_key_probe(
     line: capture_language::RawLine<'_>,
     cursor: usize,
 ) -> Option<FieldKeyProbe> {
-    let (body_offset, body) = first_level_dash_body(line.text)?;
+    // A recipe on the line is not part of the bullet's name.
+    let (body_offset, body) =
+        first_level_dash_body(capture_language::before_sase_tail(line.text))?;
     let body_start = line.start + body_offset;
     if cursor < body_start || body.contains("::") {
         return None;
@@ -1813,6 +1820,20 @@ fn first_level_dash_body(line_text: &str) -> Option<(usize, &str)> {
     Some((end, &line_text[end..]))
 }
 
+/// The value of `input` without the inline recipe that may end its line. The
+/// record parser reads that recipe as part of the value and refuses it, but
+/// no edit may touch it.
+fn value_before_recipe(
+    request: &CompleteRequest<'_>,
+    input: &crate::native::capture_language::record::RecordFieldInput,
+) -> Option<(usize, usize)> {
+    capture_language::edit_range_before_tail(
+        request.raw_text,
+        input.value_range,
+        request.cursor,
+    )
+}
+
 fn value_probe(
     request: &CompleteRequest<'_>,
     intent: &RecordNoteIntent,
@@ -1838,8 +1859,11 @@ fn value_probe(
                     always_sets: Vec::new(),
                 }
             });
-        let value_start = input.value_range.0;
-        let value_end = input.value_range.1;
+        let Some((value_start, value_end)) =
+            value_before_recipe(request, input)
+        else {
+            continue;
+        };
         let colon_end = input.key_range.1 + 2;
         let in_value = cursor >= colon_end.min(value_start)
             && cursor <= value_end.max(colon_end);
@@ -1887,7 +1911,7 @@ fn named_value_probe(
     item: &EditorItemParse,
     intent: &RecordNoteIntent,
     field: &RecordField,
-) -> ValueProbe {
+) -> Option<ValueProbe> {
     let authored: Vec<_> = intent
         .fields
         .iter()
@@ -1895,43 +1919,40 @@ fn named_value_probe(
         .collect();
     if authored.is_empty() {
         let at = insert_point_after_fields(request.raw_text, item, intent);
-        return ValueProbe {
+        return Some(ValueProbe {
             field: field.clone(),
             query: String::new(),
             replace: at..at,
             insert_bullet: Some(field.key.clone()),
-        };
+        });
     }
     let selected = authored
         .iter()
         .copied()
         .find(|input| caret_in_field_value(request, input))
         .unwrap_or(authored[authored.len() - 1]);
+    let (value_start, value_end) = value_before_recipe(request, selected)?;
     if field.list {
         let cursor = if caret_in_field_value(request, selected) {
             request.cursor
         } else {
-            selected.value_range.1
+            value_end
         };
-        let (member_start, member_end) = list_member_at(
-            request.raw_text,
-            selected.value_range.0,
-            selected.value_range.1,
-            cursor,
-        );
-        return ValueProbe {
+        let (member_start, member_end) =
+            list_member_at(request.raw_text, value_start, value_end, cursor);
+        return Some(ValueProbe {
             field: field.clone(),
             query: String::new(),
             replace: member_start..member_end,
             insert_bullet: None,
-        };
+        });
     }
-    ValueProbe {
+    Some(ValueProbe {
         field: field.clone(),
         query: String::new(),
-        replace: selected.value_range.0..selected.value_range.1,
+        replace: value_start..value_end,
         insert_bullet: None,
-    }
+    })
 }
 
 fn caret_in_field_value(

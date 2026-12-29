@@ -453,3 +453,19 @@ fn move_picker_continuation_aliases_only_on_lone_caret() {
             || value["picker"]["action_continuation_aliases"].is_null()
     );
 }
+
+#[test]
+fn a_move_bullet_with_anything_after_it_is_an_empty_success() {
+    let temp = TempDir::new("bob-cli-complete-project-task-move-tail");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    let day_file = write_move_fixture(&vault);
+
+    for tail in ["%p1", "#bug", "%sase:mac x", "%o:agent %sase: x"] {
+        let bullet = "Create packet @cash^exit@#admin\n- ^";
+        let draft = format!("{bullet} {tail}");
+        let value = complete_json(&vault, &day_file, &draft, bullet.len());
+        assert!(value["context"].is_null(), "{tail}: {value}");
+        assert!(rows(&value).is_empty(), "{tail}: {value}");
+    }
+}

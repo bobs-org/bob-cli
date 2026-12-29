@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    capture_language::{CompletionContext, Span, SpanKind},
+    capture_language::{self, CompletionContext, Span, SpanKind},
     is_always_excluded_note_directory_name, markdown,
     note_catalog::{path_tier, NoteTier, TierContext},
     vault_cache::{self, CacheError},
@@ -271,6 +271,25 @@ pub(crate) fn completion_field_at(
     scan_links(raw, &code_ranges)
         .into_iter()
         .find_map(|link| link.completion_field(raw, cursor, &current_note_path))
+}
+
+/// [`completion_field_at`] for a capture draft: an inline `%sase:` recipe is
+/// opaque, so its brackets never open or close a link before it and no
+/// replacement reaches it. Plain prose has no recipes and keeps the scan
+/// above.
+pub(crate) fn draft_completion_field_at(
+    raw: &str,
+    cursor: usize,
+    current_note_path: String,
+) -> Option<LinkCompletionField> {
+    let view = capture_language::mask_inline_tails(raw);
+    let mut field = completion_field_at(&view, cursor, current_note_path)?;
+    field.replacement = capture_language::edit_range_before_tail(
+        raw,
+        field.replacement,
+        cursor,
+    )?;
+    Some(field)
 }
 
 impl NoteIndex {

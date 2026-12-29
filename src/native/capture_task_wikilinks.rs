@@ -83,7 +83,9 @@ struct WikilinkTaskToken {
 
 /// Locate the `((query` field at `cursor`, if any. `current_note_path`
 /// is the draft item's destination (vault-relative, with `.md`) and is
-/// unused for detection; grouping uses it at candidate time.
+/// unused for detection; grouping uses it at candidate time. An inline
+/// `%sase:` recipe is opaque: its `))` never closes the field and no
+/// replacement reaches it.
 pub(crate) fn completion_field_at(
     raw: &str,
     cursor: usize,
@@ -92,10 +94,17 @@ pub(crate) fn completion_field_at(
     if cursor > raw.len() || !raw.is_char_boundary(cursor) {
         return None;
     }
-    wikilink_task_tokens(raw)
+    let view = capture_language::mask_inline_tails(raw);
+    let mut field = draft_tokens(raw, &view)
         .into_iter()
-        .filter_map(|token| field_at_token(raw, token, cursor))
-        .next_back()
+        .filter_map(|token| field_at_token(&view, token, cursor))
+        .next_back()?;
+    field.replacement = capture_language::edit_range_before_tail(
+        raw,
+        field.replacement,
+        cursor,
+    )?;
+    Some(field)
 }
 
 /// Locate the `((query` field at `cursor` in plain prose (`capture-complete
@@ -180,7 +189,13 @@ pub(crate) fn wikilink_task_spans(raw: &str) -> Vec<Span> {
 /// Capture-draft tokens: the prose tokens minus those in Work Log text or
 /// on a whole-item action.
 fn wikilink_task_tokens(raw: &str) -> Vec<WikilinkTaskToken> {
-    tokens_where(raw, |opener| {
+    draft_tokens(raw, raw)
+}
+
+/// The tokens of `view`, a same-length copy of the draft `raw`. The draft
+/// itself decides which item owns each opener.
+fn draft_tokens(raw: &str, view: &str) -> Vec<WikilinkTaskToken> {
+    tokens_where(view, |opener| {
         !capture_language::cursor_in_close_log_text(raw, opener + 2)
             && !capture_language::editor_item_at(raw, opener + 2)
                 .is_some_and(|item| is_whole_item_action(&item))

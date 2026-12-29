@@ -39,7 +39,9 @@ pub(super) fn try_complete(
     let (raw_text, cursor) = (request.raw_text, request.cursor);
     let (target, answer) = answer_at(raw_text, cursor)?;
     let here = route_label(&target.note);
-    if capture_links::completion_field_at(raw_text, cursor, here).is_some() {
+    if capture_links::draft_completion_field_at(raw_text, cursor, here)
+        .is_some()
+    {
         return None;
     }
     let mut question = QuestionInDraft::find(request.bob_dir, &target)?;
@@ -56,7 +58,11 @@ fn root_menu(
     question: &QuestionInDraft,
 ) -> Option<CaptureCompleteResult> {
     let root = answer.root.as_ref()?;
-    let (start, end) = root.value_range;
+    let (start, end) = capture_language::edit_range_before_tail(
+        request.raw_text,
+        root.value_range,
+        request.cursor,
+    )?;
     let after_key = root.key_range.1 + "::".len();
     if request.cursor < after_key || request.cursor > end {
         return None;

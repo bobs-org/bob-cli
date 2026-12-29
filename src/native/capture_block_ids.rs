@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     capture, capture_caret_goto,
     capture_language::{
-        caret_browse_route_at, editor_item_at, parse_for_editor,
-        project_task_block_id_detail,
+        caret_browse_route_at, edit_range_before_tail, editor_item_at,
+        parse_for_editor, project_task_block_id_detail,
         row_ids::{ClaimedLine, RowIdPrompt},
         CompletionContext,
     },
@@ -200,7 +200,7 @@ pub(crate) fn build_block_id_field_with_notebooks(
                     route_scopes: None,
                     task_tags: None,
                     machines: None,
-                    sase_blocks: false,
+                    sase_blocks: true,
                 },
             )
             .map(|item| item.body)
@@ -534,6 +534,10 @@ fn marker_token_range(
         // the whole marker token.
         end += 1;
     }
+    // A recipe is never part of the token, whatever whitespace separates it.
+    let (start, end) =
+        edit_range_before_tail(raw_text, (start, end), replacement.1)
+            .unwrap_or(replacement);
     BlockIdMarkerRange { start, end }
 }
 

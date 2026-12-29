@@ -821,3 +821,142 @@ fn block_id_json_shape_and_human_line() {
     assert!(text.contains("sase.md"), "{text}");
     assert!(text.contains("in use"), "{text}");
 }
+
+/// Complete `marked`, whose `|` is the caret.
+fn complete_at(
+    vault: &std::path::Path,
+    marked: &str,
+) -> (String, serde_json::Value) {
+    let cursor = marked.find('|').expect("caret");
+    let draft = marked.replacen('|', "", 1);
+    let value = complete_json(vault, &draft, cursor, None);
+    (draft, value)
+}
+
+fn recipe_vault(prefix: &str) -> (TempDir, std::path::PathBuf) {
+    let temp = TempDir::new(prefix);
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_settings(&vault);
+    write_file(&vault.join("sase.md"), "- [ ] #task Existing ^tool\n");
+    (temp, vault)
+}
+
+#[test]
+fn block_id_card_before_a_recipe_reads_only_the_task() {
+    let (_temp, vault) = recipe_vault("bob-cli-complete-block-id-recipe");
+    let tail = " %o:agent %sase:mac Make sure it works. #research %m:@xlarge";
+    for (sigil, context) in [(":", "pomodoro_block_id"), ("^", "task_block_id")]
+    {
+        let head = format!("#question What are the limits? @sase{sigil}|");
+        let (_, value) = complete_at(&vault, &format!("{head}{tail}"));
+        assert_eq!(value["context"], context, "{value}");
+        let block = &value["block_id"];
+        assert_eq!(block["intent"], "new");
+        assert_eq!(block["body"], "What are the limits?");
+        let suggestions = block["suggestions"].as_array().expect("suggestions");
+        assert!(!suggestions.is_empty(), "{block}");
+        let (_, control) = complete_at(&vault, &format!("{head} %o:agent"));
+        assert_eq!(value, control);
+    }
+
+    // Go To rows need a draft that is one address and nothing else.
+    for token in ["@sase^|", "@sase^fo|"] {
+        let (_, value) =
+            complete_at(&vault, &format!("{token} %sase:mac Do it"));
+        assert_eq!(value["context"], "task_block_id");
+        assert!(value["block_id"]["goto"].is_null(), "{value}");
+        assert_eq!(value["block_id"]["body"], "");
+        assert_eq!(value["block_id"]["suggestions"], serde_json::json!([]));
+        let (_, alone) = complete_at(&vault, token);
+        assert!(alone["block_id"]["goto"].is_object(), "{alone}");
+    }
+
+    let (_, value) = complete_at(&vault, "@sase:| %sase:mac Do it");
+    assert_eq!(value["block_id"]["intent"], "new");
+    let (_, value) = complete_at(&vault, "@sase:|");
+    assert_eq!(value["block_id"]["intent"], "link");
+
+    let (draft, value) =
+        complete_at(&vault, "@sase\n- Ship\n  - Why ^| %sase:mac Do it");
+    assert_eq!(value["block_id"]["body"], "Why");
+    assert_eq!(
+        apply_block_id_splice(&draft, &value, "my-id"),
+        "@sase\n- Ship\n  - Why ^my-id %sase:mac Do it"
+    );
+}
+
+#[test]
+fn a_nested_colon_names_the_owner_ahead_of_its_recipe() {
+    let (_temp, vault) = recipe_vault("bob-cli-complete-block-id-owner");
+    for (id, eol) in
+        [("", "\n"), (" ^old", "\n"), ("", "\r\n"), (" ^old", "\r\n")]
+    {
+        let plain = format!("@sase\n- Ship import{id}{eol}  - Why :|");
+        let (_, control) = complete_at(&vault, &plain);
+        for tail in [
+            " %sase:mac Do it",
+            " %o:agent %sase:mac Dö ☃ it",
+            " %o:agent",
+        ] {
+            let (draft, value) = complete_at(
+                &vault,
+                &format!("@sase\n- Ship import{id}{tail}{eol}  - Why :|"),
+            );
+            assert_eq!(value["context"], "project_task_block_id");
+            let block = &value["block_id"];
+            assert_eq!(block["body"], "Ship import", "{draft:?}");
+            assert_eq!(
+                block["suggestions"],
+                control["block_id"]["suggestions"]
+            );
+            let accepted = apply_block_id_splice(&draft, &value, "my-id");
+            // Without a recipe a new ID still goes at the end of the line.
+            let owner = if id.is_empty() && tail == " %o:agent" {
+                " %o:agent :my-id".to_string()
+            } else {
+                match tail.split_once(" %sase:") {
+                    Some((before, recipe)) if id.is_empty() => {
+                        format!("{before} :my-id %sase:{recipe}")
+                    }
+                    _ => format!(" :my-id{tail}"),
+                }
+            };
+            assert_eq!(
+                accepted,
+                format!("@sase\n- Ship import{owner}{eol}  - Why")
+            );
+            let output = bob_command()
+                .args(["capture-parse", "-f", "json", "--"])
+                .arg(&accepted)
+                .output()
+                .expect("run capture-parse");
+            assert_success(&output);
+            let parsed: serde_json::Value =
+                serde_json::from_str(stdout(&output).trim())
+                    .expect("parse JSON");
+            assert!(
+                parsed.to_string().contains("\"block_id\":\"my-id\""),
+                "{accepted:?}: {parsed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bullet_id_is_offered_before_a_directive() {
+    let (_temp, vault) = recipe_vault("bob-cli-complete-block-id-directive");
+    for marked in [
+        "New proj @sase^thing@\n- task ^| %p1",
+        "@sase\n- task :| %o:agent",
+        "@sase\n- task ^| %o:agent %sase: do",
+    ] {
+        let (draft, value) = complete_at(&vault, marked);
+        assert_eq!(value["context"], "project_task_block_id", "{marked:?}");
+        assert_eq!(value["block_id"]["body"], "task");
+        assert_eq!(
+            apply_block_id_splice(&draft, &value, "my-id"),
+            marked.replacen('|', "my-id", 1)
+        );
+    }
+}

@@ -339,7 +339,15 @@ pub(crate) fn completion_at_raw(
             .iter()
             .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
     })?;
-    let completion = completion_at(item, cursor)?;
+    let view = super::sase_block::mask_inline_tails(raw_text);
+    let item = &super::sase_block::masked_item_view(item, &view);
+    let mut completion = completion_at(item, cursor)?;
+    (completion.replacement.start, completion.replacement.end) =
+        super::sase_block::edit_range_before_tail(
+            raw_text,
+            (completion.replacement.start, completion.replacement.end),
+            cursor,
+        )?;
     if super::record::is_record_hide_tag_candidate(
         item,
         (completion.span.start, completion.span.end),

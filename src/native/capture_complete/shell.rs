@@ -133,7 +133,7 @@ pub(crate) fn shell_completion_for(
         .as_deref()
         .map(capture::route_label)
         .unwrap_or_else(|| capture::route_label(capture::inbox_route()));
-    if capture_links::completion_field_at(
+    if capture_links::draft_completion_field_at(
         raw_text,
         cursor,
         current_note_path.clone(),

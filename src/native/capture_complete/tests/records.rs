@@ -2115,3 +2115,73 @@ record:
     let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
     assert_eq!(values, ["[[fun]]"], "alias match: {values:?}");
 }
+
+#[test]
+fn a_recipe_survives_record_section_and_value_picks() {
+    let vault = RecordVault::new("bob-cli-complete-record-before-recipe");
+    write_file(
+        &vault.path().join("eat/nagi.md"),
+        concat!(
+            "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\n",
+            "title: Nagi\nstatus: liked\ncategory: Ramen\nlocation: Clark\n",
+            "---\n# Nagi\n\n## Evidence\n\n- Existing\n"
+        ),
+    );
+    for token in ["#Evi", "#\"Evi"] {
+        let raw = format!("@eat/nagi\n- {token} %sase:mac keep");
+        let end = raw.find(" %sase:").unwrap();
+        let value = vault.complete(&raw, end);
+        assert_eq!(value.context, Some(CompletionContext::RecordSection));
+        assert_eq!(value.replacement.end, end, "{raw:?}");
+        let Candidates::Section(rows) = &value.candidates else {
+            panic!("expected record section rows: {value:?}");
+        };
+        let evidence = rows
+            .iter()
+            .filter_map(SectionMenuRow::as_section)
+            .find(|row| row.title == "Evidence")
+            .expect("Evidence row");
+        assert_eq!(
+            apply(&raw, &value, &evidence.replacement),
+            "@eat/nagi\n- **Evidence** %sase:mac keep"
+        );
+    }
+
+    let raw = "Ramen @eat/\n- status:: lik %sase:mac keep";
+    let start = raw.find("lik").unwrap();
+    let lik = Replacement {
+        start,
+        end: start + 3,
+    };
+    let liked = "Ramen @eat/\n- status:: liked %sase:mac keep";
+    let value = vault.complete(raw, lik.end);
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    assert_eq!(value.replacement, lik);
+    let row = find_value(value_rows(&value), "liked");
+    assert_eq!(apply(raw, &value, &row.replacement), liked);
+
+    // The named field is on another line than the caret.
+    let value = vault.named_field(raw, 5, "status");
+    assert_eq!(value.replacement, lik);
+    let row = find_value(value_rows(&value), "liked");
+    assert_eq!(apply(raw, &value, &row.replacement), liked);
+    let edit = record_edit(&value);
+    assert_eq!(edit.replacement_range, lik);
+    assert_eq!(edit.replacement, "lik");
+}
+
+#[test]
+fn an_empty_value_before_a_recipe_is_filled_in_ahead_of_it() {
+    let vault = RecordVault::new("bob-cli-complete-record-empty-recipe");
+    let raw = "Ramen @eat/\n- status:: %sase:mac keep";
+    let filled = "Ramen @eat/\n- status:: liked %sase:mac keep";
+    let colons = raw.find("::").unwrap() + 2;
+    for value in [
+        vault.complete(raw, colons),
+        vault.named_field(raw, 5, "status"),
+    ] {
+        assert_eq!(value.context, Some(CompletionContext::RecordValue));
+        let row = find_value(value_rows(&value), "liked");
+        assert_eq!(apply(raw, &value, &row.replacement), filled);
+    }
+}

@@ -547,6 +547,30 @@ pub(crate) fn record_completion_at(
     policy: Option<&super::record::RecordRoutePolicy>,
     editor_assist: bool,
 ) -> Option<RecordCompletionClaim> {
+    let mut claim = record_claim_at(raw_text, cursor, policy, editor_assist)?;
+    if let RecordCompletionClaim::Section { replacement, .. }
+    | RecordCompletionClaim::Ref { replacement, .. }
+    | RecordCompletionClaim::Tag { replacement, .. } = &mut claim
+    {
+        // No row may reach into an inline recipe.
+        match super::sase_block::edit_range_before_tail(
+            raw_text,
+            *replacement,
+            cursor,
+        ) {
+            Some(range) => *replacement = range,
+            None => return Some(RecordCompletionClaim::NoMenu),
+        }
+    }
+    Some(claim)
+}
+
+fn record_claim_at(
+    raw_text: &str,
+    cursor: usize,
+    policy: Option<&super::record::RecordRoutePolicy>,
+    editor_assist: bool,
+) -> Option<RecordCompletionClaim> {
     let policy = policy?;
     if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
         return None;
@@ -770,7 +794,10 @@ pub(crate) fn record_section_completion_at(
     if authored.depth != AuthoredDepth::FIRST {
         return None;
     }
-    let hit = scan_leading(authored.body, authored.body_start)?;
+    let hit = scan_leading(
+        super::sase_block::before_sase_tail(authored.body),
+        authored.body_start,
+    )?;
     let (span, exact) = match &hit {
         SectionBulletHit::Complete { span, exact, .. } => {
             (span.clone(), *exact)
@@ -783,6 +810,12 @@ pub(crate) fn record_section_completion_at(
         ),
         SectionBulletHit::Escaped { .. } => return None,
     };
+    let (_, span_end) = super::sase_block::edit_range_before_tail(
+        raw_text,
+        (span.start, span.end),
+        cursor,
+    )?;
+    let span = span.start..span_end;
     if cursor <= span.start || cursor > span.end {
         return None;
     }

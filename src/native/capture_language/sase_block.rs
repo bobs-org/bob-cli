@@ -628,6 +628,67 @@ pub(crate) fn before_sase_tail(line: &str) -> &str {
         .unwrap_or(line)
 }
 
+/// The draft with each inline `%sase:` marker and its recipe blanked.
+///
+/// The view keeps every byte offset and line ending, so completion can scan
+/// it for marker positions. It is for reading only: text that goes back into
+/// the draft must be sliced from the original. Split the original draft into
+/// items first and pair them with this view through [`masked_item_view`],
+/// because blanking a recipe can turn its line into a list header.
+pub(crate) fn mask_inline_tails(raw: &str) -> Cow<'_, str> {
+    if !raw.contains("%sase:") {
+        return Cow::Borrowed(raw);
+    }
+    let mut bytes = raw.as_bytes().to_vec();
+    for line in super::draft::split_physical_lines(raw) {
+        if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
+            bytes[tail.delimiter_start..tail.line_end].fill(b' ');
+        }
+    }
+    Cow::Owned(
+        String::from_utf8(bytes).expect("SASE tail masking preserves UTF-8"),
+    )
+}
+
+/// Keep an edit off the inline recipe that ends its line.
+///
+/// `range` is shortened to stop before the whitespace that separates the
+/// recipe from the text ahead of it. A caret typed into that whitespace
+/// stays inside the range, and at least one separator always survives. A
+/// range that has nothing before the recipe to replace becomes an insertion
+/// at that limit. `None` means the range starts inside the recipe, so no
+/// safe edit exists.
+pub(crate) fn edit_range_before_tail(
+    raw: &str,
+    range: (usize, usize),
+    cursor: usize,
+) -> Option<(usize, usize)> {
+    if !raw.contains("%sase:") {
+        return Some(range);
+    }
+    let (start, end) = range;
+    let Some(before) = super::draft::split_physical_lines(raw)
+        .into_iter()
+        .find(|line| line.start <= start && start <= line.end)
+        .and_then(|line| {
+            let before = before_sase_tail(line.text);
+            (before.len() < line.text.len()).then_some((line.start, before))
+        })
+    else {
+        return Some(range);
+    };
+    let (line_start, before) = before;
+    let mut limit = line_start + before.trim_end().len();
+    if limit < cursor && cursor < line_start + before.len() {
+        limit = cursor;
+    }
+    if start > limit {
+        let nothing_before = start <= line_start + before.len();
+        return (nothing_before || start == end).then_some((limit, limit));
+    }
+    Some((start, end.min(limit)))
+}
+
 pub(crate) fn masked_item_view<'a>(
     item: &CaptureItem<'a>,
     masked_source: &'a str,
