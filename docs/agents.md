@@ -201,7 +201,9 @@ or the task's `sase` block.
 ### Logged runs {#logged}
 
 A run that is over can be filed in the [Agent Log](task-anatomy.md#agent-log) of its
-task, so that the task is free for the next one. [`bob agents drop --log`](#drop-log)
+task, so that the task is free for the next one
+([Run another agent on the same task](guides/run-another-agent-on-the-same-task.md)).
+[`bob agents drop --log`](#drop-log)
 does that. Three keys on the agent note say how far that got:
 
 - `logged_at` and `logged_state` say when the run was filed and which state it had.
@@ -585,7 +587,8 @@ expected-state guard as accept.
 
 `bob agents drop -a STEM --log` (`-l`) files a run that is over in the
 [Agent Log](task-anatomy.md#agent-log) of its task, so that you can ask for the next
-one. It needs [`agents.run_log`](reference/configuration.md#agents), which is off by
+one; [Run another agent on the same task](guides/run-another-agent-on-the-same-task.md)
+walks through the full loop. It needs [`agents.run_log`](reference/configuration.md#agents), which is off by
 default. Existing logs stay readable while it is off. Agents cannot run it.
 
 Under one vault lock, Bob makes two writes:

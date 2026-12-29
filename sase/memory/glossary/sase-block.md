@@ -18,7 +18,9 @@ quoted literal data. Bob writes the block as a bare tab-indented fence with lowe
 `sase` and a fence run longer than any inside the payload. A hand-typed `- ```sase`
 bullet fence reads the same way, and `bob task tidy` normalizes it.
 
-A task owns at most one direct SASE block. `bob-cli` treats its payload as opaque UTF-8.
+A task owns at most one direct SASE block. A logged block inside an [[agent-log]] is
+history and does not count toward the one block that a task may own. `bob-cli` treats
+its payload as opaque UTF-8.
 It imports no SASE code and excludes the fence from quoted note snapshots.
 `bob agents requests` (schema 3) reports the block as `sase_block` with an exact
 `sha256:` revision over the payload bytes, and reports its owning [[machine]] separately

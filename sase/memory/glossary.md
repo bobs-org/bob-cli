@@ -12,30 +12,30 @@ Run `sase memory read glossary:<term> [<term> ...] -r "<why>"` before relying on
 
 <!-- sase:strands -->
 
-**GLOSSARY TERMS:** Agent Machine (owning machine, request machine); Agent Walk (a walk,
-agent bracket walk); Album Card; Album Note; Album Subtrack (subtrack); Album Track
-(track, track file); Annotation Section (section tag, section card); Area Card; Area
-Note; Bank Badge (bank chip, daily bank chip); Bank Card (bob-bank, setup panel); Bank
-Closing (period close, period closing balance, closing balance); Bank Month Note (bank
-month, month note); Bank Row (bank row, transaction row); Book Project (book prj, book
-project note); Bulk Capture (multi-item capture, batch capture); Cabinet (property
-cabinet, cabinet stack); Capture; Capture Alias (sigil alias); Capture Panel; Chapter
-Task (chapter); Command Chip (run chip, bob-run); Command Mode (Bob Command Mode,
-command sheet); Conflict (sync conflict, set-aside change, set aside); Conflict Card
-(bob-conflicts, conflicts card); Copy Chip (chip, copy card fence, bob-copy); Daily
-Headline (day headline) [superseded]; Day and Period Card (intentions card, intention
-card, day card, period card); Day Strip (day stats); Event Ack (ack, unacked, event
-acknowledgement, gcal ack); Event Task (event row, calendar task); Gap Note (noted gap,
-gap annotation); Gap Time (untracked time); Gmail Task (gmail task, email task); Inbox
-File (inbox note); Intention (daily intentions, weekly intentions); Keep Streak (keeps);
-Leaf Project; Link Walk (n walk, links walk, sibling walk); Mac Menu Bar Pomodoro
-Indicator (mac pom); Merged Pomodoro (merged pomodoro, composite pomodoro, base type);
-Morning GTD Review Footer (review footer); Nested Block ID (local block ID, req ID, note
-ID); Note Bullet (task note, loose note, drawer note); Note Queue (queued change,
-enrolled machine); Notebook (notebook note); Notebook Card (notebook title card);
-Occurrence Chain (recurring chain); Off-Clock Pomodoro (off-clock session, untracked
-pomodoro, untracked session); Period Note (weekly note, quarterly note, yearly note,
-all\_time); Pomodoro; Project Card; Project Note (prj note); Project Note Capture
+**GLOSSARY TERMS:** Agent Log (agent log); Agent Machine (owning machine, request
+machine); Agent Walk (a walk, agent bracket walk); Album Card; Album Note; Album
+Subtrack (subtrack); Album Track (track, track file); Annotation Section (section tag,
+section card); Area Card; Area Note; Bank Badge (bank chip, daily bank chip); Bank Card
+(bob-bank, setup panel); Bank Closing (period close, period closing balance, closing
+balance); Bank Month Note (bank month, month note); Bank Row (bank row, transaction
+row); Book Project (book prj, book project note); Bulk Capture (multi-item capture,
+batch capture); Cabinet (property cabinet, cabinet stack); Capture; Capture Alias (sigil
+alias); Capture Panel; Chapter Task (chapter); Command Chip (run chip, bob-run); Command
+Mode (Bob Command Mode, command sheet); Conflict (sync conflict, set-aside change, set
+aside); Conflict Card (bob-conflicts, conflicts card); Copy Chip (chip, copy card fence,
+bob-copy); Daily Headline (day headline) [superseded]; Day and Period Card (intentions
+card, intention card, day card, period card); Day Strip (day stats); Event Ack (ack,
+unacked, event acknowledgement, gcal ack); Event Task (event row, calendar task); Gap
+Note (noted gap, gap annotation); Gap Time (untracked time); Gmail Task (gmail task,
+email task); Inbox File (inbox note); Intention (daily intentions, weekly intentions);
+Keep Streak (keeps); Leaf Project; Link Walk (n walk, links walk, sibling walk); Mac
+Menu Bar Pomodoro Indicator (mac pom); Merged Pomodoro (merged pomodoro, composite
+pomodoro, base type); Morning GTD Review Footer (review footer); Nested Block ID (local
+block ID, req ID, note ID); Note Bullet (task note, loose note, drawer note); Note Queue
+(queued change, enrolled machine); Notebook (notebook note); Notebook Card (notebook
+title card); Occurrence Chain (recurring chain); Off-Clock Pomodoro (off-clock session,
+untracked pomodoro, untracked session); Period Note (weekly note, quarterly note, yearly
+note, all\_time); Pomodoro; Project Card; Project Note (prj note); Project Note Capture
 (project capture, project-note capture); Project Task (prj task); Property Card (card
 family); Prose Album (zettel album, zettel record, beat); Prose Card (prose title card);
 Prose Note (prose note, article note); Prose Snapshot (prose version, reading copy);

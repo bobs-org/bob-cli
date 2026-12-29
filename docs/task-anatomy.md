@@ -223,7 +223,9 @@ not make the task an agent's.
 | [Vault sync](vault-git-sync.md) | Keeps the entries of both sides, and one entry per agent |
 
 [`bob agents drop --log`](agents.md#drop-log) writes the entries, once `agents.run_log`
-is on. Bob reads the format wherever it finds it, whatever that setting says.
+is on. Bob reads the format wherever it finds it, whatever that setting says. See
+[Run another agent on the same task](guides/run-another-agent-on-the-same-task.md) for
+the full workflow.
 
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared

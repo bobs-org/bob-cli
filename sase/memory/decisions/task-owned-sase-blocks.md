@@ -14,6 +14,7 @@ metadata:
   superseded_by:
     - decisions:machine-owns-agent-request
     - decisions:questions-file-before-done
+    - decisions:agent-log-keeps-earlier-runs
 ---
 
 **Applies to.** bob-cli writers and readers; bob-plugins and Bob Mac Capture draw from
@@ -115,3 +116,5 @@ and requirements; the roles, note homes, and dot rule otherwise stand.
 Superseded in part by [[decisions:machine-owns-agent-request]]: the request record now reports machine ownership and uses schema 3. SASE block placement, opaque payload handling, and the remaining writer rules stay.
 
 Superseded in part by [[decisions:questions-file-before-done]]: direct children now sit in eight writer zones. The answer bullet has its own zone right after the Cancel Log, so the SASE block sits in Zone 4, still between managed links and requirements. Every other clause stays.
+
+Superseded in part by [[decisions:agent-log-keeps-earlier-runs]]: a task still owns at most one live direct SASE block, while any number of earlier blocks may live inside its Agent Log as inert history. Every other clause stays.

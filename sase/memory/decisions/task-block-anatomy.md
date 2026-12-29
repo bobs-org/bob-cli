@@ -14,6 +14,7 @@ metadata:
   decided: 2026-12-01
   superseded_by:
     - decisions:task-owned-sase-blocks
+    - decisions:agent-log-keeps-earlier-runs
 ---
 
 **Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and the vault.
@@ -117,3 +118,5 @@ stylable; or daily use shows the glyphs too loud or too quiet to earn their keep
 `tests/fixtures/task_anatomy/vectors.json`; beads `bob-cli-rt`, `bob-cli-sn`.
 
 Superseded in part by [[decisions:task-owned-sase-blocks]]: direct children now sit in seven writer zones, with a task's single direct SASE block in Zone 3 between managed links and requirements; the roles, note homes, and dot rule otherwise stand.
+
+Superseded in part by [[decisions:agent-log-keeps-earlier-runs]]: the closed set of managed logs gains a sixth kind, the Agent Log (`🤖 **AGENT LOG**`), sitting last in Zone 8; the remaining roles, note homes, and dot rule stand.
