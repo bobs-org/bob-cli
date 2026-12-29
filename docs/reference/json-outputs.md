@@ -326,6 +326,7 @@ Parsed `links` and `linked-from` targets also include these keys when applicable
 | --- | --- |
 | `label` | The [relation label](../task-relations.md) as the line spells it. On `linked-from` it is the other task's label, read from that task's side. |
 | `label_description` | The label's one sentence, when it has one. “It” is the task that holds the link. |
+| `default_label` | `true` for the `label` Bob itself [gives new agent reports](../highlights-create.md#relate-to). |
 | `mention` | `true` for a generated `💬 mentions` entry, which never has a `label`. |
 
 Each attachment has `n`, `kind`, lowercase `ext`, `status`, and `owners`

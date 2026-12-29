@@ -10,9 +10,11 @@ use serde::Serialize;
 
 use super::{line_links, percent_decode, slash_path, LinkResolution, Vault};
 use crate::native::{
+    config,
     highlights_ref::{local_links::StoredSourceRepo, split_frontmatter},
     ref_library::{self, front_string, ParsedFrontmatter},
     ref_tasks::{find_managed_embed, find_trackers, ManagedEmbed},
+    relation_labels::relation_label_key,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,6 +42,9 @@ pub(super) struct Reports {
     dir: PathBuf,
     notes: HashMap<PathBuf, Option<ReportNote>>,
     repos: HashMap<PathBuf, Option<StoredSourceRepo>>,
+    /// The key of `highlights.report_task_relation`, read by the first
+    /// label on a link to a report.
+    default_label: Option<Option<String>>,
 }
 
 impl Reports {
@@ -48,7 +53,20 @@ impl Reports {
             dir: ref_library::configured_ref_dir(root),
             notes: HashMap::new(),
             repos: HashMap::new(),
+            default_label: None,
         }
+    }
+
+    /// Whether `bob ref create -R` gives new reports this label. A setting
+    /// that Bob cannot read gives them none.
+    pub(super) fn is_default_label(&mut self, label: &str) -> bool {
+        let default = self.default_label.get_or_insert_with(|| {
+            let highlights =
+                config::load_highlights_config(&config::config_path()).ok()?;
+            let label = highlights.report_task_relation().ok()??;
+            Some(relation_label_key(label))
+        });
+        default.as_deref() == Some(relation_label_key(label).as_str())
     }
 
     fn parse(

@@ -59,6 +59,10 @@ struct RelationTarget {
     /// The one sentence that says what the label means.
     #[serde(skip_serializing_if = "Option::is_none")]
     label_description: Option<String>,
+    /// The label is the one Bob itself gives a new report's reading task,
+    /// so it does not show that somebody chose it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    default_label: bool,
     /// A generated `💬 mentions` entry. It never has a label.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     mention: bool,
@@ -104,8 +108,13 @@ impl Vault<'_> {
                             entry.kind == RelationEntryKind::Mention
                         });
                         let label = entry.and_then(|entry| entry.label);
+                        let default_label = target.report.is_some()
+                            && label.as_deref().is_some_and(|label| {
+                                self.reports.is_default_label(label)
+                            });
                         Some(RelationTarget {
                             display,
+                            default_label,
                             label_description: label
                                 .as_deref()
                                 .and_then(|label| self.label_sentence(label)),

@@ -576,6 +576,50 @@ fn reports_include_archived_and_in_note_readings_but_no_other_refs() {
 }
 
 #[test]
+fn a_report_link_says_when_its_label_is_the_default() {
+    let vault = Fixture::new();
+    vault.write("ref/chat/cache.md", REPORT);
+    vault.write("reading.md", "- [ ] #task #ref [[cache]] ^ref-cache\n");
+    vault.write("ref/chat/legacy.md", "- [x] #task Read the PDF ^ref\n");
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Ship #agent ^ship\n",
+            "  - 🪢 **LINKED FROM:** [[reading#^ref-cache]] (Closed  After) • [[legacy#^ref]] (cites) • [[#^other]] (closed after)\n",
+            "- [ ] #task Other ^other\n",
+        ),
+    );
+    let defaults = || -> Vec<bool> {
+        targets(&vault.one("work:ship"), "linked-from")
+            .iter()
+            .map(|target| match target.get("default_label") {
+                Some(value) => value.as_bool().unwrap(),
+                None => false,
+            })
+            .collect()
+    };
+    let request = vault.one("work:ship");
+    let links = targets(&request, "linked-from");
+    let reports: Vec<_> = links
+        .iter()
+        .map(|link| link.get("report").is_some())
+        .collect();
+    assert_eq!(reports, [true, true, false]);
+    // Only the setting makes it a default, however the line spells it, and
+    // a link to a task that is no report never has one.
+    assert_eq!(defaults(), [false; 3]);
+    vault.configure("highlights: {report_task_relation: ' closed after: '}\n");
+    assert_eq!(defaults(), [true, false, false]);
+    assert_eq!(vault.one("work:ship").digest, request.digest);
+    for unusable in ["''", "[closed after]", "null"] {
+        vault.configure(&format!(
+            "highlights: {{report_task_relation: {unusable}}}\n"
+        ));
+        assert_eq!(defaults(), [false; 3], "{unusable}");
+    }
+}
+
+#[test]
 fn an_unusable_catalog_silently_leaves_the_report_without_a_repo() {
     let vault = Fixture::new();
     vault.write("ref/chat/cache.md", REPORT);
