@@ -4,7 +4,8 @@ use serde::Serialize;
 
 use crate::native::{
     config::{
-        self, agents::AgentsConfig, agents::MachinesPin, agents::WriterPin,
+        self, agents::AgentMachine, agents::AgentsConfig, agents::MachinesPin,
+        agents::WriterPin,
     },
     note_tasks::sase_blocks::SaseBlock,
     vault_sync::hostname_slug,
@@ -60,7 +61,7 @@ impl MachineRouting {
         Ok(Self::from_config(&config, hostname_slug()))
     }
 
-    fn from_config(config: &AgentsConfig, hostname: String) -> Self {
+    pub(crate) fn from_config(config: &AgentsConfig, hostname: String) -> Self {
         let current_host = config.machines.name_of(&hostname).to_owned();
         let default = config
             .writer
@@ -98,6 +99,19 @@ impl MachineRouting {
             writer_is_set: matches!(&config.writer, WriterPin::Host(_)),
             machines_are_set,
             config_error,
+        }
+    }
+
+    /// The rows a surface can name a machine from. `None` when machine
+    /// addressing is off or its settings are broken: a broken list must not
+    /// mark every run as unknown.
+    pub(crate) fn nameable(&self) -> Option<&[AgentMachine]> {
+        match self.config_error {
+            Some(_) => None,
+            None => self
+                .machines
+                .configured()
+                .filter(|machines| !machines.is_empty()),
         }
     }
 

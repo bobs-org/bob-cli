@@ -157,6 +157,107 @@ text shows no pill; Bob never guesses from a line number.
 Each target note is read at most once per saved version, outside rendering. When a
 count changes, visible pills change in place, including when the last TODO is gone.
 
+## In the capture panel {#capture-panel}
+
+**One rule:** a row about one task wears the marks that Obsidian shows on a link to
+that task. Bob decides each mark and sends it as data. Bob Mac Capture draws what it
+gets and decides nothing.
+
+So far `bob capture-pomodoros --tasks` sends them, as `marks` on
+[agenda rows](capture.md#agenda-marks). An older client ignores the key. A client that
+gets no `marks` draws the row as before.
+
+### Fields {#mark-fields}
+
+`marks` lists a row's marks in draw order. It is left out when there are none, and so is
+every field that does not apply.
+
+| Field | Value |
+| --- | --- |
+| `kind` | `event_time`, `in_progress`, `agent`, `todo` or `off_clock` |
+| `place` | `before` or `after` the title |
+| `order` | The draw order, the same in every report. A client places the marks it makes itself, such as `woken`, by the same numbers |
+| `glyph` | `robot` or `in_progress` |
+| `badge` | The pip in the glyph's corner: `ask`, `cross`, `check`, `ring`, `dot` or `dashed` |
+| `symbol` | An SF Symbol for a client without its own drawing of `glyph` |
+| `text` | Text to draw exactly as sent, such as `@apollo` or `⚠ TODO 2` |
+| `hue` | The machine's color name from [`agents.machines`](reference/configuration.md#agents) |
+| `text_warning` | `true` when `text` names a machine that nothing in the settings has |
+| `tone` | Color of the glyph: `accent`, `good`, `warn` or `bad`. Without it, quiet ink |
+| `badge_tone` | Color of the pip when it differs from `tone` |
+| `style` | `pill`, `dashed`, `todo` or `todo_armed`. A `pill` with a `tone` is a capsule filled with 14% of it |
+| `label` | Hover and VoiceOver text. Always present |
+| `then` | What the mark becomes by itself: `at`, `badge` and `label`. From the instant `at` on, use its `badge` and `label`; all else stays |
+
+A client must skip a mark whose `kind` it does not know, and still draw one that has an
+unknown `glyph`, `badge`, `hue` or `style` with what is left of it.
+
+Labels give clock times, such as `since 22:31`, never ages. The same facts therefore
+give the same bytes a minute later. A time on another day has its date.
+
+### The agent mark {#mark-agent}
+
+The task, the winning agent, the machine and the request follow
+[Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks).
+
+| State of the winning agent | `badge` | `tone` | More |
+| --- | --- | --- | --- |
+| Needs you | `ask` | `accent` | `style: pill` |
+| Failed | `cross` | `bad` | |
+| Ready for review | `check` | `good` | |
+| Ready for review, but without evidence or with a missed change | `check` | `good` | `badge_tone: warn` |
+| Held, claimed or queued | `ring` | | |
+| Running | `dot` | | `then`, when a host reports on the run |
+| Checking: last seen over 25 minutes ago, or at a time that cannot be true | `dashed` | | |
+| No active agent, but the task waits for dispatch | | | No `glyph`: only the machine |
+
+`then.at` is 25 minutes and 1 ms after the last sighting, so an open panel turns Running
+into Checking without asking Bob again.
+
+The label has the plugin tooltip's facts except three that Obsidian reads from its own
+state or from more notes: what the agent [waits for](reference/plugins/agent-waits.md),
+the run's progress and summary, and whether a change to the task was sent.
+
+Without a usable `agents.machines` list, no mark names a machine. The robot stays.
+
+### Which marks go where {#mark-surfaces}
+
+| Order | Mark | Agenda | Preview cards | Pickers |
+| ---: | --- | --- | --- | --- |
+| 10 | Event time | From `event` | Ledger links | No: a picker offers tasks, not the day's schedule |
+| 15 | Woken today | From `woke_at` | No: waking a task changes nothing about the draft | No: a picker offers tasks, not what happened to them today |
+| 20 | Type | Later: needs the type rules for each link and its Pomodoro | Later: the same | No: a picker row has no Pomodoro to disagree with |
+| 30 | In progress | From `status_symbol` | Live ledger links | From `status_symbol` |
+| 40 | Agent and machine | `marks` | `marks` | `marks` |
+| 50 | TODO pill | `marks` | `marks` | Later: needs a cached count |
+| 60 | Unblocked 🔓 | From `bob walks` | No: needs every task in the vault | No: the same |
+| 70 | Frees 🔑 | From `bob walks` | No: needs every task in the vault | No: the same |
+| 80 | Keep moving | Later: needs the successor planner for each link | No: a keystroke cannot wait for the planner | No: the same |
+| 90 | Off-clock | Task Links, in `marks` | Ledger links | No: a clock matters once a session counts the task |
+
+The first three marks and the last four belong to rows that stand for a Task Link. A
+subtask row in the agenda has only the agent mark and the TODO pill. It has no off-clock
+mark, because a session counts time by the task it links.
+
+A task's own row warns when an armed task still has TODOs: `⚠ TODO 2` in style
+`todo_armed`. A link to it in the ledger says `TODO 2`, as in Obsidian.
+
+This table is the plan for all three surfaces; the preview and picker columns do not hold
+until those reports send `marks`.
+
+### What a mark costs {#mark-cost}
+
+A report reads each distinct agent note once, and each note whose `clock` or `parent` it
+needs once. A missing note is one attempt. When a lookup fails, only the mark that needs
+it is left out.
+
+### Shared fixtures {#mark-fixtures}
+
+`tests/fixtures/task_link_marks/` in bob-cli holds `catalog.json`, the table above with
+each mark's plugin renderer, and `vectors.json`, notes with the exact marks they give. A
+new Task Link mark in the daily note needs a catalog row that says where the panel draws
+it, or why it does not.
+
 ## Links to requirements {#requirements}
 
 A link whose target is a [requirement](task-requirements.md) wears the diamond that the
@@ -426,7 +527,8 @@ Deferred with triggers:
   `bob > ^id`.
 - Kind glyphs inside the ring for `^prj`, `#ref`, and Event Tasks.
 - A broken-block flag for links whose id has vanished.
-- Rings in nav pickers, the Task Card, and Mac Capture candidates.
+- Rings in nav pickers, the Task Card, and Mac Capture candidates. The panel draws its
+  own status dot; [other marks](#capture-panel) do go there.
 - Mod+click opening the Task Card.
 - Ledger rows (decided `skip` for v1; a later epic reopens it).
 

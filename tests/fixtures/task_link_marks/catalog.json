@@ -1,0 +1,251 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-link-marks.md#capture-panel",
+  "plugin": "bob-ledger-tools",
+  "marks": [
+    {
+      "kind": "event_time",
+      "order": 10,
+      "place": "before",
+      "host": "bob-event-link-time",
+      "renderers": {
+        "live_preview": "291e-plugin-event-link-times.js",
+        "reading": "291f-plugin-event-link-times-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "event"
+        },
+        "previews": {
+          "draw": "drawn",
+          "from": "marks",
+          "rows": "ledger_links"
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "A picker offers tasks, not the day's schedule."
+        }
+      }
+    },
+    {
+      "kind": "woken",
+      "order": 15,
+      "place": "before",
+      "host": "bob-snooze-woke",
+      "renderers": {
+        "live_preview": "291h-plugin-snooze-woken-pills.js",
+        "reading": "291i-plugin-snooze-woken-pills-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "woke_at"
+        },
+        "previews": {
+          "draw": "no",
+          "reason": "Waking a task changes nothing about the draft in hand."
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "A picker offers tasks, not what happened to them today."
+        }
+      }
+    },
+    {
+      "kind": "type",
+      "order": 20,
+      "place": "before",
+      "host": "bob-ledger-type-mark",
+      "renderers": {
+        "live_preview": "268-plugin-ledger-type-marks.js",
+        "reading": null
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "later",
+          "reason": "It needs the type rules for each link and its Pomodoro."
+        },
+        "previews": {
+          "draw": "later",
+          "reason": "It needs the type rules for each link and its Pomodoro."
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "A picker row has no Pomodoro to disagree with."
+        }
+      }
+    },
+    {
+      "kind": "in_progress",
+      "order": 30,
+      "place": "before",
+      "host": "bob-progress-mark",
+      "renderers": {
+        "live_preview": "268-plugin-progress-marks.js",
+        "reading": "269-plugin-progress-marks-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "status_symbol"
+        },
+        "previews": {
+          "draw": "drawn",
+          "from": "marks",
+          "rows": "ledger_links"
+        },
+        "pickers": {
+          "draw": "drawn",
+          "from": "status_symbol"
+        }
+      }
+    },
+    {
+      "kind": "agent",
+      "order": 40,
+      "place": "after",
+      "host": "bob-task-link-agent",
+      "renderers": {
+        "live_preview": "284b-plugin-task-link-agent-marks.js",
+        "reading": "285a-plugin-task-link-agent-marks-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "marks"
+        },
+        "previews": {
+          "draw": "drawn",
+          "from": "marks"
+        },
+        "pickers": {
+          "draw": "drawn",
+          "from": "marks"
+        }
+      }
+    },
+    {
+      "kind": "todo",
+      "order": 50,
+      "place": "after",
+      "host": "bob-todo-pill",
+      "renderers": {
+        "live_preview": "284d-plugin-task-todo-links.js",
+        "reading": "285b-plugin-task-todo-links-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "marks"
+        },
+        "previews": {
+          "draw": "drawn",
+          "from": "marks"
+        },
+        "pickers": {
+          "draw": "later",
+          "reason": "It needs a cached count: counting reads the body of every task's note."
+        }
+      }
+    },
+    {
+      "kind": "unblocked",
+      "order": 60,
+      "place": "after",
+      "host": "bob-unblocked-glyph",
+      "renderers": {
+        "live_preview": "271-plugin-unblocked-glyph.js",
+        "reading": "271-plugin-unblocked-glyph.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "walks"
+        },
+        "previews": {
+          "draw": "no",
+          "reason": "It needs every task in the vault, which a keystroke cannot wait for."
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "It needs every task in the vault, which a keystroke cannot wait for."
+        }
+      }
+    },
+    {
+      "kind": "frees",
+      "order": 70,
+      "place": "after",
+      "host": "bob-frees-mark",
+      "renderers": {
+        "live_preview": "271b-plugin-frees-marks.js",
+        "reading": "271b-plugin-frees-marks.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "walks"
+        },
+        "previews": {
+          "draw": "no",
+          "reason": "It needs every task in the vault, which a keystroke cannot wait for."
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "It needs every task in the vault, which a keystroke cannot wait for."
+        }
+      }
+    },
+    {
+      "kind": "keep_moving",
+      "order": 80,
+      "place": "after",
+      "host": "bob-keep-moving-mark",
+      "renderers": {
+        "live_preview": "271g-plugin-keep-moving-marks.js",
+        "reading": "271h-plugin-keep-moving-marks-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "later",
+          "reason": "It needs the successor planner for each link."
+        },
+        "previews": {
+          "draw": "no",
+          "reason": "It needs the successor planner, which a keystroke cannot wait for."
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "It needs the successor planner, which a keystroke cannot wait for."
+        }
+      }
+    },
+    {
+      "kind": "off_clock",
+      "order": 90,
+      "place": "after",
+      "host": "bob-off-clock-link-chip",
+      "renderers": {
+        "live_preview": "271c-plugin-off-clock-link-chips.js",
+        "reading": "271d-plugin-off-clock-link-chips-reading.js"
+      },
+      "surfaces": {
+        "agenda": {
+          "draw": "drawn",
+          "from": "marks",
+          "rows": "task_links"
+        },
+        "previews": {
+          "draw": "drawn",
+          "from": "marks",
+          "rows": "ledger_links"
+        },
+        "pickers": {
+          "draw": "no",
+          "reason": "A clock matters once a session counts the task."
+        }
+      }
+    }
+  ]
+}

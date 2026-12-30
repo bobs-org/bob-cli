@@ -1,0 +1,414 @@
+//! The agent mark: a robot for the run that has a task, and the machine it is
+//! on. A task that only waits for dispatch shows the machine alone.
+//!
+//! `docs/reference/plugins/agent-chips.md`, "Task link agent marks", has the
+//! rules.
+
+use chrono::{DateTime, TimeDelta};
+use chrono_tz::Tz;
+
+use super::{
+    instant, without_field_marks, Badge, Glyph, Mark, MarkKind, Style, Then,
+    Tone,
+};
+use crate::native::{
+    agents::{
+        links::agent_link_spans,
+        model::{AgentOrigin, AgentState},
+        ownership::MachineRouting,
+        requests::Lane,
+    },
+    config::AgentMachine,
+    note_tasks::sase_blocks::SaseBlock,
+    task_todos::is_tagged,
+    walks::agents::{has_task_tag, AgentNotes, Reading, Run},
+    writer_pin::host_slug,
+};
+
+/// A run that a host saw alive within this window is working. After it, Bob is
+/// only checking.
+const CHECKING_AFTER: TimeDelta = TimeDelta::minutes(25);
+
+/// How far ahead another host's clock can be before its sighting means nothing.
+const CLOCK_SKEW: TimeDelta = TimeDelta::minutes(5);
+
+/// Longest name of an unknown machine that a mark shows.
+const MACHINE_MAX: usize = 24;
+
+/// The mark for the open task on `line`, if an agent has it or will get it.
+pub(super) fn mark(
+    line: &str,
+    lane: Lane,
+    recipe: &SaseBlock,
+    routing: &MachineRouting,
+    agents: &mut AgentNotes<'_>,
+    now: DateTime<Tz>,
+) -> Option<Mark> {
+    if lane.is_closed() || !has_task_tag(line) {
+        return None;
+    }
+    let request = is_tagged(line)
+        .then(|| Request::read(recipe, lane, routing))
+        .flatten();
+    let mut winner: Option<(Rank, String, Run)> = None;
+    let mut active = 0;
+    if line.contains("[[") {
+        let folder = agents.folder().to_owned();
+        for link in agent_link_spans(line, &folder) {
+            let Reading::Run(run) = agents.reading(&link) else {
+                continue;
+            };
+            let Some(rank) = Rank::of(run) else {
+                continue;
+            };
+            active += 1;
+            if winner.as_ref().is_none_or(|(best, ..)| rank <= *best) {
+                let name =
+                    run.name.clone().unwrap_or_else(|| link.stem().to_owned());
+                winner = Some((rank, name, run.clone()));
+            }
+        }
+    }
+    match winner {
+        Some((_, name, run)) => Some(run_mark(
+            &name,
+            &run,
+            active - 1,
+            request.as_ref(),
+            routing,
+            now,
+        )),
+        None => request.map(|request| request.mark()),
+    }
+}
+
+/// How urgent an active run is, most urgent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    NeedsYou,
+    Failed,
+    Review,
+    Held,
+    Working,
+}
+
+impl Rank {
+    /// `None` for a run that no mark follows: a newer one took over, or it is
+    /// settled. A run that Bryan sent back still has its robot.
+    fn of(run: &Run) -> Option<Self> {
+        if run.superseded {
+            return None;
+        }
+        match run.state {
+            AgentState::NeedsYou => Some(Self::NeedsYou),
+            AgentState::Failed => Some(Self::Failed),
+            AgentState::Review | AgentState::ReviewThin => Some(Self::Review),
+            AgentState::Held => Some(Self::Held),
+            AgentState::Running | AgentState::Claimed | AgentState::Queued => {
+                Some(Self::Working)
+            }
+            AgentState::Declined
+            | AgentState::Unknown
+            | AgentState::Accepted
+            | AgentState::Dropped => None,
+        }
+    }
+}
+
+// --------------------------------------------------------------- machines
+
+/// A machine as a mark names it. Without a color, nothing in the settings has
+/// this name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Machine {
+    name: String,
+    hue: Option<&'static str>,
+}
+
+impl Machine {
+    fn known(row: &AgentMachine) -> Self {
+        Self {
+            name: row.name.clone(),
+            hue: Some(row.color.name()),
+        }
+    }
+
+    fn unknown(name: &str) -> Self {
+        let mut shown = name.to_owned();
+        if name.chars().count() > MACHINE_MAX {
+            shown = name.chars().take(MACHINE_MAX - 1).collect();
+            shown.push('…');
+        }
+        Self {
+            name: shown,
+            hue: None,
+        }
+    }
+
+    fn named(machines: &[AgentMachine], name: &str) -> Self {
+        AgentMachine::written_as(machines, name)
+            .map_or_else(|| Self::unknown(name), Self::known)
+    }
+
+    /// The machine a run is on. A dispatch run belongs to the machine that
+    /// claimed it, else to the default one. Any computer can bind a run by
+    /// hand, so a host without a row is nobody's mistake and names nothing.
+    fn of_run(run: &Run, routing: &MachineRouting) -> Option<Self> {
+        let machines = routing.nameable()?;
+        let slug = |host: &Option<String>| {
+            host.as_deref()
+                .map(host_slug)
+                .filter(|slug| !slug.is_empty())
+        };
+        match run.origin? {
+            AgentOrigin::Dispatch => slug(&run.dispatch_host)
+                .or_else(|| routing.record.default.clone())
+                .map(|name| Self::named(machines, &name)),
+            AgentOrigin::Bind => slug(&run.host)
+                .and_then(|name| AgentMachine::written_as(machines, &name))
+                .map(Self::known),
+        }
+    }
+
+    fn is_unknown(&self) -> bool {
+        self.hue.is_none()
+    }
+
+    fn paint(&self, mark: Mark) -> Mark {
+        Mark {
+            text: Some(format!("@{}", self.name)),
+            hue: self.hue,
+            text_warning: self.is_unknown(),
+            ..mark
+        }
+    }
+}
+
+// --------------------------------------------------------------- requests
+
+/// A live `#agent` and the machine it asks for.
+struct Request {
+    machine: Machine,
+    /// The sentence after `Armed for SASE dispatch`.
+    clause: String,
+}
+
+impl Request {
+    /// `None` when no machine can be named. A broken recipe names none: the
+    /// default would promise a run that dispatch refuses.
+    fn read(
+        recipe: &SaseBlock,
+        lane: Lane,
+        routing: &MachineRouting,
+    ) -> Option<Self> {
+        let machines = routing.nameable()?;
+        if matches!(recipe, SaseBlock::Invalid { .. }) {
+            return None;
+        }
+        let asked = recipe.machine();
+        let machine = Machine::named(
+            machines,
+            asked.or(routing.record.default.as_deref())?,
+        );
+        let name = &machine.name;
+        let clause = if machine.is_unknown() {
+            format!(
+                "unknown machine \"{name}\", fix the name on the sase block"
+            )
+        } else {
+            let default = if asked.is_none() {
+                " (default machine)"
+            } else {
+                ""
+            };
+            let blocked = if lane == Lane::Blocked {
+                " once unblocked"
+            } else {
+                ""
+            };
+            format!("will run on {name}{default}{blocked}")
+        };
+        Some(Self { machine, clause })
+    }
+
+    fn mark(self) -> Mark {
+        let label = format!("Armed for SASE dispatch · {}", self.clause);
+        self.machine.paint(Mark::new(MarkKind::Agent, label))
+    }
+}
+
+// ------------------------------------------------------------------- runs
+
+/// What Bob knows about a run that should be working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sighting {
+    /// No host reports on this run, so it counts as working.
+    None,
+    Fresh(DateTime<Tz>),
+    /// `None` when the time cannot be true.
+    Stale(Option<DateTime<Tz>>),
+}
+
+impl Sighting {
+    fn of(run: &Run, now: DateTime<Tz>) -> Self {
+        let Some(written) = &run.observed_at else {
+            return Self::None;
+        };
+        let seen = parse(written, now.timezone())
+            .filter(|seen| *seen - now <= CLOCK_SKEW);
+        match seen {
+            Some(seen) if now - seen <= CHECKING_AFTER => Self::Fresh(seen),
+            seen => Self::Stale(seen),
+        }
+    }
+}
+
+/// A written instant, cut to the millisecond like the plugin's.
+fn parse(written: &str, zone: Tz) -> Option<DateTime<Tz>> {
+    let at = DateTime::parse_from_rfc3339(written.trim()).ok()?;
+    DateTime::from_timestamp_millis(at.timestamp_millis())
+        .map(|at| at.with_timezone(&zone))
+}
+
+/// `22:31`, or `2026-12-28 22:31` for another day than `today`'s.
+fn clock(at: DateTime<Tz>, today: DateTime<Tz>) -> String {
+    let format = if at.date_naive() == today.date_naive() {
+        "%H:%M"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    at.format(format).to_string()
+}
+
+fn run_mark(
+    name: &str,
+    run: &Run,
+    others: usize,
+    request: Option<&Request>,
+    routing: &MachineRouting,
+    now: DateTime<Tz>,
+) -> Mark {
+    let machine = Machine::of_run(run, routing);
+    let label = |sighting: Sighting, at: DateTime<Tz>| {
+        let mut parts = vec![name.to_owned()];
+        parts.extend(state_words(run, machine.as_ref(), sighting, at));
+        if let Some(machine) = machine.as_ref().filter(|it| it.is_unknown()) {
+            parts.push(format!("{} is not a configured machine", machine.name));
+        }
+        match others {
+            0 => {}
+            1 => parts.push("+1 more agent on this task".to_owned()),
+            _ => parts.push(format!("+{others} more agents on this task")),
+        }
+        if let Some(request) = request {
+            parts.push(format!("Armed again, {}", request.clause));
+        }
+        parts.join(" · ")
+    };
+    let sighting = match run.state {
+        AgentState::Running => Sighting::of(run, now),
+        _ => Sighting::None,
+    };
+    let (badge, tone) = match run.state {
+        AgentState::NeedsYou => (Badge::Ask, Some(Tone::Accent)),
+        AgentState::Failed => (Badge::Cross, Some(Tone::Bad)),
+        AgentState::Review | AgentState::ReviewThin => {
+            (Badge::Check, Some(Tone::Good))
+        }
+        AgentState::Running => match sighting {
+            Sighting::Stale(_) => (Badge::Dashed, None),
+            Sighting::None | Sighting::Fresh(_) => (Badge::Dot, None),
+        },
+        _ => (Badge::Ring, None),
+    };
+    let is_thin = run.state == AgentState::ReviewThin
+        || (run.state == AgentState::Review && run.missed_changes.is_some());
+    let then = match sighting {
+        Sighting::Fresh(seen) => {
+            let at = seen + CHECKING_AFTER + TimeDelta::milliseconds(1);
+            Some(Then {
+                at: instant(at),
+                badge: Badge::Dashed,
+                label: without_field_marks(label(
+                    Sighting::Stale(Some(seen)),
+                    at,
+                )),
+            })
+        }
+        Sighting::None | Sighting::Stale(_) => None,
+    };
+    let mark = Mark {
+        glyph: Some(Glyph::Robot),
+        badge: Some(badge),
+        tone,
+        badge_tone: is_thin.then_some(Tone::Warn),
+        style: (run.state == AgentState::NeedsYou).then_some(Style::Pill),
+        then,
+        ..Mark::new(MarkKind::Agent, label(sighting, now))
+    };
+    match &machine {
+        Some(machine) => machine.paint(mark),
+        None => mark,
+    }
+}
+
+/// The parts of a label that say how the run is doing.
+fn state_words(
+    run: &Run,
+    machine: Option<&Machine>,
+    sighting: Sighting,
+    now: DateTime<Tz>,
+) -> Vec<String> {
+    let is_checking = matches!(sighting, Sighting::Stale(_));
+    let (word, join) = match run.state {
+        AgentState::Running if is_checking => ("Checking", " "),
+        AgentState::Running => ("Running", " on "),
+        AgentState::Claimed | AgentState::Queued => ("Queued", " for "),
+        AgentState::Held => ("Held", " · "),
+        AgentState::NeedsYou => ("Needs you", " · "),
+        AgentState::Failed => ("Failed", " · "),
+        _ => ("Ready for review", " · "),
+    };
+    let mut parts = vec![match machine {
+        Some(machine) => format!("{word}{join}{}", machine.name),
+        None => word.to_owned(),
+    }];
+    match sighting {
+        Sighting::Stale(Some(seen)) => {
+            parts.push(format!("last seen {}", clock(seen, now)));
+        }
+        Sighting::Stale(None) => {
+            parts.push("last seen time unreadable".to_owned());
+        }
+        Sighting::None | Sighting::Fresh(_) => {
+            let since = run
+                .since
+                .as_deref()
+                .filter(|_| run.state == AgentState::Running)
+                .and_then(|since| parse(since, now.timezone()))
+                .filter(|since| *since - now <= CLOCK_SKEW);
+            if let Some(since) = since {
+                parts.push(format!("since {}", clock(since, now)));
+            }
+        }
+    }
+    parts.extend(run.reason.clone());
+    match (run.state, run.evidence) {
+        (AgentState::ReviewThin, _) => parts.push("no evidence".to_owned()),
+        (AgentState::Review, 0) => {}
+        (AgentState::Review, 1) => parts.push("1 evidence item".to_owned()),
+        (AgentState::Review, count) => {
+            parts.push(format!("{count} evidence items"));
+        }
+        _ => {}
+    }
+    match run.missed_changes {
+        None => {}
+        Some(0) => parts.push("task changes missed by this run".to_owned()),
+        Some(1) => parts.push("1 task change missed by this run".to_owned()),
+        Some(count) => {
+            parts.push(format!("{count} task changes missed by this run"));
+        }
+    }
+    parts
+}

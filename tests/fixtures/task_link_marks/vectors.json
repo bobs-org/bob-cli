@@ -1,0 +1,1701 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-link-marks.md#capture-panel",
+  "defaults": {
+    "now": "2026-12-29T22:43:00-05:00",
+    "timezone": "America/New_York",
+    "task": "bob.md",
+    "block_id": "fix",
+    "row": {
+      "kind": "agenda_link"
+    },
+    "config": "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home server\n      color: blue\n    - name: apollo\n      label: rendezvous server\n      color: orange\n    - name: hypnos\n      hosts: [mac, kellys-mbp]\n      label: MacBook\n      color: green\n"
+  },
+  "cases": [
+    {
+      "id": "TR1a",
+      "about": "A done task shows no agent.",
+      "notes": {
+        "bob.md": "- [x] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR1b",
+      "about": "A cancelled task shows no agent.",
+      "notes": {
+        "bob.md": "- [-] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] #agent ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR2",
+      "about": "A checkbox without #task is not a task.",
+      "notes": {
+        "bob.md": "- [ ] Pack charger [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR3",
+      "about": "A task without an agent link or #agent has nothing to show.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR4a",
+      "about": "An agent link in inline code is text.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix `[[agents/2026/agent-example|🤖 agent-example]]` ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR4b",
+      "about": "An embedded agent note is not an agent link.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix ![[agents/2026/agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR5",
+      "about": "A missing agent note says nothing.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR6a",
+      "about": "A note without its run is damaged.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR6b",
+      "about": "An unknown state word is damage too.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"paused\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR7",
+      "about": "A run with a successor is ignored.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nnext: [\"agent-example-2\"]\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR10",
+      "about": "The most urgent agent wins, and the label counts the others.",
+      "notes": {
+        "bob.md": "- [/] #task Fix [[agents/2026/a|🤖 a]] [[agents/2026/b|🤖 b]] ^fix\n",
+        "agents/2026/a.md": "---\nagent: \"a\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/b.md": "---\nagent: \"b\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"needs_you\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/b",
+        "state": "needs_you",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ask",
+            "tone": "accent",
+            "style": "pill",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "b · Needs you · athena · +1 more agent on this task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR11",
+      "about": "Failed comes before review.",
+      "notes": {
+        "bob.md": "- [/] #task Fix [[agents/2026/a|🤖 a]] [[agents/2026/b|🤖 b]] ^fix\n",
+        "agents/2026/a.md": "---\nagent: \"a\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/b.md": "---\nagent: \"b\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"failed\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/b",
+        "state": "failed",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "cross",
+            "tone": "bad",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "b · Failed · athena · +1 more agent on this task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR12",
+      "about": "Queued and running are one group, so the later link wins.",
+      "notes": {
+        "bob.md": "- [/] #task Fix [[agents/2026/a|🤖 a]] [[agents/2026/b|🤖 b]] ^fix\n",
+        "agents/2026/a.md": "---\nagent: \"a\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"queued\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/b.md": "---\nagent: \"b\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/b",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "b · Running on athena · since 22:31 · +1 more agent on this task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR12b",
+      "about": "Held comes before running, even when its link comes first.",
+      "notes": {
+        "bob.md": "- [/] #task Fix [[agents/2026/a|🤖 a]] [[agents/2026/b|🤖 b]] ^fix\n",
+        "agents/2026/a.md": "---\nagent: \"a\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"held\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/b.md": "---\nagent: \"b\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/a",
+        "state": "held",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "a · Held · athena · +1 more agent on this task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR12c",
+      "about": "A settled run and a damaged one are not counted.",
+      "notes": {
+        "bob.md": "- [/] #task Fix [[agents/2026/a|🤖 a]] [[agents/2026/b|🤖 b]] [[agents/2026/c|🤖 c]] ^fix\n",
+        "agents/2026/a.md": "---\nagent: \"a\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"dropped\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/b.md": "---\nagent: \"b\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"queued\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n",
+        "agents/2026/c.md": "---\nagent: \"c\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/b",
+        "state": "queued",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "b · Queued for athena"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR14",
+      "about": "Another task in the note keeps its agent to itself.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser ^fix\n- [/] #task Write docs [[agents/2026/agent-example|🤖 agent-example]] ^docs\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR15",
+      "about": "An agent link on a child line belongs to nobody.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser ^fix\n\t- See [[agents/2026/agent-example|🤖 agent-example]]\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TR16",
+      "about": "A repeated block ID names no task.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n- [ ] #task Other ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TP1",
+      "about": "A manual bind has no sighting, so it counts as working.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"bind\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "label": "agent-example · Running · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP2",
+      "about": "A sighting within 25 minutes is working, and says when that ends.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-29T22:42:00-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Running on athena · since 22:31",
+            "then": {
+              "at": "2026-12-29T23:07:00.001-05:00",
+              "badge": "dashed",
+              "label": "agent-example · Checking athena · last seen 22:42"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3",
+      "about": "An older sighting is checking.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-29T22:17:00-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dashed",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Checking athena · last seen 22:17"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3a",
+      "about": "Exactly 25 minutes is still working.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-29T22:18:00-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Running on athena · since 22:31",
+            "then": {
+              "at": "2026-12-29T22:43:00.001-05:00",
+              "badge": "dashed",
+              "label": "agent-example · Checking athena · last seen 22:18"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3b",
+      "about": "One millisecond later is checking.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-29T22:17:59.999-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dashed",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Checking athena · last seen 22:17"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3c",
+      "about": "Another host's clock can be 5 minutes ahead.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-30T03:48:00Z\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Running on athena · since 22:31",
+            "then": {
+              "at": "2026-12-29T23:13:00.001-05:00",
+              "badge": "dashed",
+              "label": "agent-example · Checking athena · last seen 22:48"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3d",
+      "about": "A sighting further ahead proves nothing.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-29T22:48:00.001-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dashed",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Checking athena · last seen time unreadable"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3e",
+      "about": "An unreadable sighting proves nothing.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nobserved_at: \"soon\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dashed",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Checking athena · last seen time unreadable"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP3f",
+      "about": "Times on another day carry their date, and the change is dated by its own day.",
+      "now": "2026-12-28T23:55:00-05:00",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-28T21:00:00-05:00\"\nevidence: 0\nobserved_at: \"2026-12-28T23:50:00-05:00\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Running on athena · since 21:00",
+            "then": {
+              "at": "2026-12-29T00:15:00.001-05:00",
+              "badge": "dashed",
+              "label": "agent-example · Checking athena · last seen 2026-12-28 23:50"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP4a",
+      "about": "A claimed run is queued.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"claimed\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "claimed",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Queued for athena"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP4b",
+      "about": "So is a queued one.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"queued\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "queued",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Queued for athena"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP5",
+      "about": "A held run says why.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"held\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nreason: \"waiting for budget\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "held",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Held · athena · waiting for budget"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP6",
+      "about": "A run that needs you gets the accent capsule.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"needs_you\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "needs_you",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ask",
+            "tone": "accent",
+            "style": "pill",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Needs you · athena"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP7",
+      "about": "A returned run is good, and its label counts the evidence.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 3\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 3 evidence items"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP8",
+      "about": "Without evidence the check warns, and the robot stays good.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review_thin\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review_thin",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "badge_tone": "warn",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · no evidence"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP9",
+      "about": "A failed run says why.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"failed\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nreason: \"launch failed\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "failed",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "cross",
+            "tone": "bad",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Failed · athena · launch failed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP10a",
+      "about": "A run in state accepted shows no robot.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"accepted\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TP10b",
+      "about": "A run in state dropped shows no robot.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"dropped\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TP10c",
+      "about": "A run in state declined shows no robot.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"declined\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TP10d",
+      "about": "A run in state unknown shows no robot.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"unknown\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TP11",
+      "about": "A label never holds a Dataview field.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"held\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nreason: \"wait:: budget\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "held",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "ring",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Held · athena · wait: budget"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP12",
+      "about": "A dispatch run without a sighting counts as working.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Running on athena · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP13",
+      "about": "A review that missed a change warns like one without evidence.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\ntask_changes_state: \"missed\"\ntask_changes_missed: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "badge_tone": "warn",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item · 1 task change missed by this run"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP14",
+      "about": "A missed change with a reason Bob does not know leaves the review plain.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\ntask_changes_state: \"missed\"\ntask_changes_missed: 1\ntask_changes_reason: \"new_code\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP15",
+      "about": "A failed run that missed a change stays failed.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"failed\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ntask_changes_state: \"missed\"\ntask_changes_missed: 2\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "failed",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "cross",
+            "tone": "bad",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Failed · athena · 2 task changes missed by this run"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TP16",
+      "about": "A run sent back for a redo keeps its robot until the next one starts.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 2\nchange_request: \"0a1b\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 2 evidence items"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM1",
+      "about": "An armed task shows the machine its recipe names.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @apollo\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "Armed for SASE dispatch · will run on apollo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM2",
+      "about": "Without a named machine, the default one runs it.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM2b",
+      "about": "A recipe without a machine does not change that.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM3",
+      "about": "An unknown machine warns.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @zeus\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@zeus",
+            "text_warning": true,
+            "label": "Armed for SASE dispatch · unknown machine \"zeus\", fix the name on the sase block"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM4a",
+      "about": "Two recipes are invalid, so no machine is promised.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @apollo\n\tGo.\n\t```\n\t```sase @athena\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TM4b",
+      "about": "So is an unclosed recipe.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @apollo\n\tGo.\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TM4c",
+      "about": "And one with an empty machine name.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TM5",
+      "about": "A blocked task runs once unblocked.",
+      "notes": {
+        "bob.md": "- [?] #task Fix the parser #agent ^fix\n\t```sase @apollo\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "Armed for SASE dispatch · will run on apollo once unblocked"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM6",
+      "about": "A dispatch run is on the machine that claimed it, not the one that saw it.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nhost: \"athena\"\ndispatch_host: \"apollo\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "agent-example · Running on apollo · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM7",
+      "about": "A run beats a request, and the label tells of both.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] #agent ^fix\n\t```sase @athena\n\tGo.\n\t```\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ndispatch_host: \"apollo\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "agent-example · Running on apollo · since 22:31 · Armed again, will run on athena"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM8a",
+      "about": "A manual bind shows its host when the settings name it.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"bind\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nhost: \"Apollo\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "agent-example · Running on apollo · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM8b",
+      "about": "Any other host names no machine.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"bind\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\nhost: \"laptop\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "label": "agent-example · Running · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM9",
+      "about": "Without a machines list there is no tag.",
+      "config": "agents:\n  writer: athena\n",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @apollo\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "TM10",
+      "about": "A renamed machine shows its current name.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ndispatch_host: \"kellys-mbp\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@hypnos",
+            "hue": "green",
+            "label": "agent-example · Running on hypnos · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM11",
+      "about": "A machine that is gone from the settings warns.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ndispatch_host: \"zeus\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@zeus",
+            "text_warning": true,
+            "label": "agent-example · Running on zeus · since 22:31 · zeus is not a configured machine"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM12",
+      "about": "A broken machines list hides the tag and keeps the robot.",
+      "config": "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home server\n      color: mauve\n",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ndispatch_host: \"apollo\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "label": "agent-example · Running · since 22:31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM13",
+      "about": "A run without a machine still beats a request.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] #agent ^fix\n\t```sase @apollo\n\tGo.\n\t```\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"bind\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "label": "agent-example · Running · since 22:31 · Armed again, will run on apollo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM14",
+      "about": "A recipe in the Agent Log is history.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-28 10:00* — failed\n\t\t\t```sase @apollo\n\t\t\tGo.\n\t\t\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM15",
+      "about": "Letter case does not matter to the tag.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #Agent ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK1",
+      "about": "The TODO pill counts the whole task.",
+      "notes": {
+        "bob.md": "- [ ] #task TODO: name it ^fix\n\t- TODO: ask Dan\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": [
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 2",
+            "style": "todo",
+            "label": "2 TODOs"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK2",
+      "about": "On the armed task itself the pill warns.",
+      "notes": {
+        "bob.md": "- [ ] #task TODO: name it #agent ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "⚠ TODO 1",
+            "style": "todo_armed",
+            "label": "1 TODO"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK3",
+      "about": "On a ledger link the same pill does not.",
+      "row": {
+        "kind": "ledger_link"
+      },
+      "notes": {
+        "bob.md": "- [ ] #task TODO: name it #agent ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@athena",
+            "hue": "blue",
+            "label": "Armed for SASE dispatch · will run on athena (default machine)"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK4",
+      "about": "A closed task has no pill.",
+      "notes": {
+        "bob.md": "- [x] #task TODO: name it ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "MK5",
+      "about": "An off-clock tag shows with its spelling.",
+      "notes": {
+        "bob.md": "- [ ] #task Lunch #Untracked ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": [
+          {
+            "kind": "off_clock",
+            "place": "after",
+            "order": 90,
+            "text": "off",
+            "style": "dashed",
+            "label": "Off-clock · tagged #Untracked"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK6",
+      "about": "An inherited clock names its note.",
+      "task": "love.md",
+      "notes": {
+        "love.md": "---\ntype: area\noffclock: true\n---\n- [ ] #task Lunch ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": [
+          {
+            "kind": "off_clock",
+            "place": "after",
+            "order": 90,
+            "text": "off",
+            "style": "dashed",
+            "label": "Off-clock · from love"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK7",
+      "about": "#on wins over the note.",
+      "task": "love.md",
+      "notes": {
+        "love.md": "---\ntype: area\noffclock: true\n---\n- [ ] #task Lunch #on ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": []
+      }
+    },
+    {
+      "id": "MK8",
+      "about": "A subtask row has no clock of its own.",
+      "row": {
+        "kind": "agenda_subtask"
+      },
+      "notes": {
+        "bob.md": "- [ ] #task TODO: eat #off ^fix\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": null,
+        "marks": [
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK9",
+      "about": "A live ledger link wears every mark, in order.",
+      "row": {
+        "kind": "ledger_link",
+        "event": "1830-1900",
+        "event_off_clock": true,
+        "live": true
+      },
+      "notes": {
+        "bob.md": "- [/] #task TODO: ship it #off [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "event_time",
+            "place": "before",
+            "order": 10,
+            "text": "1830-1900",
+            "style": "dashed",
+            "label": "Event · 1830-1900 · off-clock"
+          },
+          {
+            "kind": "in_progress",
+            "place": "before",
+            "order": 30,
+            "glyph": "in_progress",
+            "symbol": "circle.lefthalf.filled",
+            "tone": "warn",
+            "label": "In progress"
+          },
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          },
+          {
+            "kind": "off_clock",
+            "place": "after",
+            "order": 90,
+            "text": "off",
+            "style": "dashed",
+            "label": "Off-clock · tagged #off"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK10",
+      "about": "A struck link, or one under a closed Pomodoro, loses only ◐.",
+      "row": {
+        "kind": "ledger_link",
+        "event": "1830-1900"
+      },
+      "notes": {
+        "bob.md": "- [/] #task TODO: ship it #off [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "event_time",
+            "place": "before",
+            "order": 10,
+            "text": "1830-1900",
+            "style": "pill",
+            "label": "Event · 1830-1900"
+          },
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          },
+          {
+            "kind": "off_clock",
+            "place": "after",
+            "order": 90,
+            "text": "off",
+            "style": "dashed",
+            "label": "Off-clock · tagged #off"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK11",
+      "about": "The agenda leaves the event time and ◐ to its own fields.",
+      "notes": {
+        "bob.md": "- [/] #task TODO: ship it #off [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          },
+          {
+            "kind": "off_clock",
+            "place": "after",
+            "order": 90,
+            "text": "off",
+            "style": "dashed",
+            "label": "Off-clock · tagged #off"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK12",
+      "about": "A preview title says nothing about a clock.",
+      "row": {
+        "kind": "preview_title"
+      },
+      "notes": {
+        "bob.md": "- [/] #task TODO: ship it #off [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          },
+          {
+            "kind": "todo",
+            "place": "after",
+            "order": 50,
+            "text": "TODO 1",
+            "style": "todo",
+            "label": "1 TODO"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MK13",
+      "about": "A picker row shows the agent alone.",
+      "row": {
+        "kind": "picker"
+      },
+      "notes": {
+        "bob.md": "- [/] #task TODO: ship it #off [[agents/2026/agent-example|🤖 agent-example]] ^fix\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"review\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 1\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "review",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "check",
+            "tone": "good",
+            "text": "@athena",
+            "hue": "blue",
+            "label": "agent-example · Ready for review · athena · 1 evidence item"
+          }
+        ]
+      }
+    }
+  ]
+}

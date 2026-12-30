@@ -12,8 +12,8 @@ mod session;
 mod tests;
 
 pub(crate) use clock::{
-    effective_clock, off_clock_via_label, via_clock_note, ClockLookup,
-    ClockResolution, ClockSource,
+    clock_note_stem, effective_clock, off_clock_via_label, via_clock_note,
+    ClockLookup, ClockResolution, ClockSource,
 };
 pub(crate) use facts::{
     NoteColor, NoteFacts, NoteKind, NoteOffClock, NoteOffClockTypes, NoteTheme,

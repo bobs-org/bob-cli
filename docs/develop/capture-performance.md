@@ -84,7 +84,8 @@ because an older binary has no `--expand-clip`.
 only with `--only`.
 `complete-record-ref` times `+` on a note in the first record album from
 `capture-complete @`. `rewrite-record-comma` times the comma alias on that
-same note. `parse-after-commit` deletes only the private copy of the drawer and relation
+same note. `agenda` times [today's sessions with their tasks and marks](#agenda-marks).
+`parse-after-commit` deletes only the private copy of the drawer and relation
 caches, then runs `capture-parse`.
 
 ### Time a note edit on a large note
@@ -358,6 +359,8 @@ compare paired relative runs.
 | `plainDraft` cache is exact at text-change boundaries and is not reconstructed on highlight or selection | editor | `testRepeatedPlainDraftReadsDoNotReconstruct`, `testSetPlainDraftCachesExactTextWithoutReconstruction`, `testDirectAttributedAssignmentCachesText`, `testHighlightAndSelectionPreservePlainDraftCache`, `testUnicodeAndProgrammaticRewriteKeepExactCache`, `testNativeStyleAttributedWriteThenActionReadsCachedDraft` |
 | Preview output and held-state changes stay in the preview owner; the panel publishes only when preview visibility changes | preview | `testPreviewUpdatesStayInPreviewOwnerExceptForShellVisibility`; stale held outputs still fail current-draft and analysis-generation guards |
 | Completion selection, picker filter, and presentation refreshes stay in the completion owner; the panel publishes only deduplicated visibility and layout inputs | picker-index | `testCompletionSelectionAndPickerFilterStayInCompletionOwner` |
+| An agenda reads each linked agent note once, and each clock-policy note it had not read once, however many rows show them; its 8 task note reads stay 8 | agenda | `each_agent_and_clock_note_is_read_once`, `each_note_reads_once_per_filter_mode` |
+| Agenda rows without marks keep their old bytes | agenda | `rows_without_marks_keep_their_old_bytes` |
 | Large picker filters hold last-good rows; the delayed cue never flashes on a fast answer; held rows cannot be accepted; first-open intent survives typing | picker-hold | `testLargeFilterHoldsRowsAndRejectsStaleAccept`, `testFastLargeFilterNeverShowsCue`, `testTypingBeforeFirstSettleKeepsOpenIntent`, `testUnrelatedSourceClearsHeldRows`, `testCaretChangeRejectsFinishedPreparation` |
 | Gap Note draft/recall stays in the Gap Note owner; the panel publishes only open/save/dismiss shell visibility | gap-note | `testFillInsteadPrefillsPinnedCaptureWithoutClosingPanel` |
 | Pending Close/Start labels stay truthful while submit stays refused | pending-preview-labels | `testInvalidBareXSelectionBlocksSubmissionAndClearsStaleCard`, `testStartPendingListPreviewsTrimmedDraftWithStartDisabled`, `testClosePendingListPreviewsTrimmedDraftWithCloseDisabled`, `testLogPendingPreviewsTrimmedDraftWithCloseDisabled` |
@@ -1012,6 +1015,32 @@ differs only in docs.
 **The 20% gate passes.** The largest p95 rise is 6%, for `parse-plain` on Athena, where
 the control rose as much. Two 60-run `bench_capture` passes over these lanes on the live
 vault did not finish in 15 minutes, so use a shorter run or `--note-vault` there.
+
+## Task marks in the agenda {#agenda-marks}
+
+The `agenda` lane times `capture-pomodoros --tasks`, the idle panel's report. Its rows
+are Task Links plus Snoozed rows. [Task marks](../task-link-marks.md#capture-panel) add
+one read for each distinct agent note and each clock-policy note not read yet.
+
+Release A/B, Apollo, 2026-12-30: `570151c02` versus this change. Two throwaway vaults
+have the same 30 linked tasks in 10 notes. In one, every task and one subtask of each
+wears an agent mark from its own note, and each task a TODO pill and an off-clock mark.
+The other has no marks. The third is a static copy of the real vault on a day with 16
+rows, 6 of them marked. Each binary, and a second copy of the baseline as a control, ran
+60 times in random order after 3 warmups, with private caches. The host was busy, so the
+CPU column is the steadier one.
+
+| Vault | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after | stdout bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 30 rows, all marked | 100.7 / 174.1 | 185.7 | 105.0 / 185.3 | 97.9 → 101.2 | 44229 → 58709 |
+| 30 rows, no marks | 103.9 / 185.9 | 173.8 | 107.5 / 184.8 | 96.8 → 96.3 | 41231 → 41231 |
+| Real vault, 16 rows | 300.0 / 365.5 | 364.4 | 302.1 / 379.9 | 350.9 → 366.5 | 22688 → 23659 |
+
+**The 20% gate passes.** The largest p95 rise is 6%, where the control rose 7%. The Mac
+and Athena were not measured.
+
+On a host with a large live cache, set `XDG_CACHE_HOME` to an empty folder first:
+`bench_capture` copies the whole Bob cache for each binary.
 
 ## Related
 

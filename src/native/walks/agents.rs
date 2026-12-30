@@ -17,7 +17,10 @@ use super::is_vault_root_dash;
 use crate::native::{
     agents::{
         links::{agent_link_spans, mask_code_spans, AgentLinkSpan},
-        model::{AgentOutcome, AgentState},
+        model::{
+            AgentOrigin, AgentOutcome, AgentState, TaskChangesReason,
+            TaskChangesState,
+        },
         note::frontmatter_mapping,
         store::validate_stem,
     },
@@ -29,6 +32,9 @@ use crate::native::{
 
 /// Longest agent name a row shows, as in the plugin.
 const NAME_MAX: usize = 60;
+
+/// Longest dispatch reason a label shows.
+const REASON_MAX: usize = 160;
 
 /// Why an agent waits on Bryan, most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,7 +231,7 @@ pub(crate) fn waiting_on_line(
 
 /// The exact `#task` word. The index matches its global filter as a
 /// substring, so `#tasks` reaches this module too.
-fn has_task_tag(line: &str) -> bool {
+pub(crate) fn has_task_tag(line: &str) -> bool {
     mask_code_spans(line)
         .split_whitespace()
         .any(|word| word == "#task")
@@ -265,9 +271,25 @@ pub(crate) struct Run {
     /// line only when that write was cut short.
     pub(crate) logged: bool,
     /// `None` when nothing in the name can be printed.
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// The note's `state_since`, exactly as written.
     pub(crate) since: Option<String>,
+    /// `None` without an origin that this `bob` knows.
+    pub(crate) origin: Option<AgentOrigin>,
+    /// The hostname the run was seen on.
+    pub(crate) host: Option<String>,
+    /// The machine that claimed the run. Only dispatch writes it.
+    pub(crate) dispatch_host: Option<String>,
+    /// When a host last saw the run alive, exactly as written. Only dispatch
+    /// writes it.
+    pub(crate) observed_at: Option<String>,
+    /// Why dispatch held or ended the run, as one line that is safe to print.
+    pub(crate) reason: Option<String>,
+    /// How many evidence items the run returned with.
+    pub(crate) evidence: u64,
+    /// The run returned without reading every change to its task. Holds how
+    /// many it missed, or 0 when the note does not say.
+    pub(crate) missed_changes: Option<u64>,
 }
 
 impl Run {
@@ -333,6 +355,11 @@ impl<'a> AgentNotes<'a> {
         }
     }
 
+    /// The configured `agents.folder`.
+    pub(crate) fn folder(&self) -> &str {
+        &self.folder
+    }
+
     pub(crate) fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
         let note = link.note_path();
         if !self.readings.contains_key(note) {
@@ -374,12 +401,13 @@ fn read_run(text: &str) -> Reading {
         return Reading::Unreadable;
     };
     let word = |key: &str| facts.get(key).map(scalar).unwrap_or_default();
+    let filled = |key: &str| Some(word(key)).filter(|text| !text.is_empty());
     let state = AgentState::parse(&word("state").to_lowercase());
-    let (Some(state), false, false, Some(true)) = (
+    let (Some(state), false, false, Some(evidence)) = (
         state,
         word("agent").is_empty(),
         word("run").is_empty(),
-        facts.get("evidence").map(is_count),
+        facts.get("evidence").and_then(count_of),
     ) else {
         return Reading::Unreadable;
     };
@@ -389,13 +417,47 @@ fn read_run(text: &str) -> Reading {
         superseded: facts.get("next").is_some_and(names_successor),
         redo_pending: state.takes_redo() && !word("change_request").is_empty(),
         logged: !word("logged_at").is_empty(),
-        name: printable_name(&word("agent")),
-        since: Some(word("state_since")).filter(|since| !since.is_empty()),
+        name: printable_line(&word("agent"), NAME_MAX),
+        since: filled("state_since"),
+        origin: AgentOrigin::parse(&word("origin").to_lowercase()),
+        host: filled("host"),
+        dispatch_host: filled("dispatch_host"),
+        observed_at: filled("observed_at"),
+        reason: printable_line(&word("reason"), REASON_MAX),
+        evidence,
+        missed_changes: missed_changes(
+            state,
+            &word("task_changes_state").to_lowercase(),
+            &word("task_changes_reason"),
+            facts.get("task_changes_missed").and_then(count_of),
+        ),
     })
 }
 
-/// An agent's name on one line, without characters that steer a terminal.
-fn printable_name(raw: &str) -> Option<String> {
+/// How many changes to its task a returned run missed. A reason this `bob`
+/// does not know leaves the run plain, as on the agent chip.
+fn missed_changes(
+    state: AgentState,
+    changes: &str,
+    reason: &str,
+    count: Option<u64>,
+) -> Option<u64> {
+    let can_miss = matches!(
+        state,
+        AgentState::Review
+            | AgentState::ReviewThin
+            | AgentState::Failed
+            | AgentState::Declined
+    );
+    let is_missed = can_miss
+        && TaskChangesState::parse(changes) == Some(TaskChangesState::Missed)
+        && (reason.is_empty() || TaskChangesReason::parse(reason).is_some());
+    is_missed.then(|| count.unwrap_or(0))
+}
+
+/// `raw` on one line of at most `max` characters, without characters that
+/// steer a terminal.
+fn printable_line(raw: &str, max: usize) -> Option<String> {
     let safe: String = raw
         .chars()
         .filter(|&character| {
@@ -403,10 +465,10 @@ fn printable_name(raw: &str) -> Option<String> {
         })
         .collect();
     let name = safe.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.chars().count() <= NAME_MAX {
+    if name.chars().count() <= max {
         return (!name.is_empty()).then_some(name);
     }
-    let kept: String = name.chars().take(NAME_MAX - 1).collect();
+    let kept: String = name.chars().take(max - 1).collect();
     Some(format!("{}…", kept.trim_end()))
 }
 
@@ -418,14 +480,18 @@ fn scalar(value: &Value) -> String {
     }
 }
 
-fn is_count(value: &Value) -> bool {
+/// A whole number, written as one or as a string of digits. Digits too long
+/// to hold still count.
+fn count_of(value: &Value) -> Option<u64> {
     match value {
-        Value::Number(number) => number.as_u64().is_some(),
+        Value::Number(number) => number.as_u64(),
         Value::String(text) => {
             let text = text.trim();
-            !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+            let is_digits = !text.is_empty()
+                && text.bytes().all(|byte| byte.is_ascii_digit());
+            is_digits.then(|| text.parse().unwrap_or(u64::MAX))
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -644,7 +710,11 @@ mod tests {
             ("", None),
             (&long, Some(cut.as_str())),
         ] {
-            assert_eq!(printable_name(raw).as_deref(), expected, "{raw:?}");
+            assert_eq!(
+                printable_line(raw, NAME_MAX).as_deref(),
+                expected,
+                "{raw:?}"
+            );
         }
     }
 

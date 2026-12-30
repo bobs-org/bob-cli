@@ -110,6 +110,9 @@ class BenchCaptureTests(unittest.TestCase):
             "                     'items': [{'matches': [{}, {}]}]}))\n"
             "elif argv[:1] == ['capture-targets']:\n"
             "    print(json.dumps({'ok': True, 'count': 2, 'targets': [{}, {}]}))\n"
+            "elif argv[:1] == ['capture-pomodoros']:\n"
+            "    print(json.dumps({'ok': True, 'count': 1,\n"
+            "                     'pomodoros': [{'items': [{}]}]}))\n"
             "elif os.environ.get('FAIL_ON_PARSE') == '1' and argv[:1] == ['capture-parse']:\n"
             "    print('intentional failure', file=sys.stderr)\n"
             "    raise SystemExit(7)\n"
@@ -218,6 +221,12 @@ class BenchCaptureTests(unittest.TestCase):
             bench_capture.targets_argv(),
             ("capture-targets", "--format", "json"),
         )
+        self.assertEqual(
+            bench_capture.lane_argv(
+                bench_capture.LANE_BY_NAME["agenda"], SimpleNamespace()
+            ),
+            ("capture-pomodoros", "--tasks", "--format", "json"),
+        )
 
     def test_percentile_uses_nearest_rank_and_median_is_standard(self):
         self.assertEqual(bench_capture.percentile([5, 1, 3, 4, 2], 0.95), 5)
@@ -263,6 +272,18 @@ class BenchCaptureTests(unittest.TestCase):
         )
         self.assertEqual(
             bench_capture.row_count('{"count": 4, "targets": [{}, {}]}'), 2
+        )
+
+    def test_row_count_of_an_agenda_is_its_task_rows(self):
+        self.assertEqual(
+            bench_capture.row_count(
+                '{"count": 9, "pomodoros": [{"items": [{}, {}]}, {}],'
+                ' "snoozed": {"rows": [{}]}}'
+            ),
+            3,
+        )
+        self.assertEqual(
+            bench_capture.row_count('{"count": 9, "pomodoros": [{}]}'), 0
         )
 
     def test_closed_complete_lanes_pass_scope_flags(self):

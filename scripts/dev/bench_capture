@@ -175,6 +175,7 @@ LANES = (
     CaptureLane("dry-run-relation-label", "dry-run", "relation_label"),
     CaptureLane("capture-related", "related", "related"),
     CaptureLane("capture-targets", "targets"),
+    CaptureLane("agenda", "agenda"),
     CaptureLane(
         "parse-after-commit",
         "parse",
@@ -391,6 +392,9 @@ def row_count(stdout: str) -> int:
         value = payload.get(key)
         if isinstance(value, list):
             return len(value)
+    sessions = payload.get("pomodoros")
+    if isinstance(sessions, list):
+        return agenda_row_count(payload)
     items = payload.get("items")
     if isinstance(items, list):
         total = 0
@@ -404,6 +408,19 @@ def row_count(stdout: str) -> int:
     if isinstance(count, int):
         return count
     return 0
+
+
+def agenda_row_count(payload: dict) -> int:
+    """Count the task rows of an agenda: every Task Link and Later today row."""
+    sessions = payload["pomodoros"]
+    links = sum(
+        len(session["items"])
+        for session in sessions
+        if isinstance(session, dict) and isinstance(session.get("items"), list)
+    )
+    snoozed = payload.get("snoozed")
+    later = snoozed.get("rows") if isinstance(snoozed, dict) else None
+    return links + (len(later) if isinstance(later, list) else 0)
 
 
 def first_string(rows: Sequence[dict], *keys: str, skip_create: bool = False) -> Optional[str]:
@@ -747,6 +764,10 @@ def targets_argv() -> Tuple[str, ...]:
     return ("capture-targets", "--format", "json")
 
 
+def agenda_argv() -> Tuple[str, ...]:
+    return ("capture-pomodoros", "--tasks", "--format", "json")
+
+
 def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     draft = getattr(drafts, lane.draft_attr) if lane.draft_attr else None
     if lane.draft_attr == "goto":
@@ -769,6 +790,8 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
         return related_argv(draft or RELATED_DRAFT)
     if lane.kind == "targets":
         return targets_argv()
+    if lane.kind == "agenda":
+        return agenda_argv()
     raise BenchError(f"unknown lane kind: {lane.kind}")
 
 
@@ -1188,7 +1211,7 @@ def build_parser() -> argparse.ArgumentParser:
             "rewrite-sase-shortcut, rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
             "dry-run-transfer-section, dry-run-relation-label, "
-            "capture-related, capture-targets, parse-after-commit. "
+            "capture-related, capture-targets, agenda, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
             "Optional note lane: dry-run-note-edit files the --link-draft note on "
@@ -1214,6 +1237,8 @@ def build_parser() -> argparse.ArgumentParser:
             "link, then dry-run that link with the first label that has no effect. "
             "rewrite-record-comma times the comma "
             "alias on that same note. "
+            "agenda reads today's sessions with their tasks and marks, as the "
+            "idle panel does; its rows are Task Links plus Later today rows. "
             "parse-after-commit deletes only the private copy of the drawer and "
             "relation caches. --cold empties a private per-binary Bob CLI cache "
             "before each warmup and measured invocation; your own cache is never "

@@ -1636,3 +1636,108 @@ fn snoozed_wake_lifecycle_keeps_today_separate_and_provenance_stable() {
     assert_eq!(repeat_json["status"], "nothing_due");
     assert_eq!(fs::read_to_string(&tasks_file).unwrap(), task_before);
 }
+
+/// Every agent state, both kinds of request, the other marks, a subtask, and a
+/// Snoozed row. The clock is 09:10 in New York.
+#[test]
+fn agenda_task_marks_golden() {
+    let temp = TempDir::new("bob-cli-pomodoros-agenda-marks");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20260828.md");
+    let config = temp.path().join("config.yml");
+    write_file(
+        &config,
+        concat!(
+            "timezone: America/New_York\n",
+            "agents:\n",
+            "  writer: athena\n",
+            "  machines:\n",
+            "    - name: athena\n",
+            "      label: home server\n",
+            "      color: blue\n",
+            "    - name: apollo\n",
+            "      label: rendezvous server\n",
+            "      color: orange\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+    let states = [
+        ("needs-you", "state: needs_you\nreason: launch\n"),
+        ("failed", "state: failed\nreason: launch failed\n"),
+        ("review", "state: review\n"),
+        ("review-thin", "state: review_thin\n"),
+        (
+            "missed",
+            "state: review\ntask_changes_state: missed\ntask_changes_missed: 1\n",
+        ),
+        ("held", "state: held\nreason: waiting for budget\n"),
+        ("claimed", "state: claimed\n"),
+        ("queued", "state: queued\n"),
+        ("running", "state: running\n"),
+        (
+            "fresh",
+            "state: running\nobserved_at: 2026-08-28T09:05:00-04:00\n",
+        ),
+        (
+            "checking",
+            "state: running\nobserved_at: 2026-08-28T08:40:00-04:00\n",
+        ),
+        ("declined", "state: declined\n"),
+        ("unknown", "state: unknown\n"),
+        ("accepted", "state: accepted\n"),
+        ("dropped", "state: dropped\n"),
+    ];
+    let mut tasks = String::new();
+    let mut links = String::new();
+    for (stem, facts) in states {
+        write_file(
+            &vault.join(format!("agents/2026/{stem}.md")),
+            &format!(
+                "---\nagent: {stem}\nrun: run-1\norigin: dispatch\n{facts}\
+                 state_since: 2026-08-28T08:31:00-04:00\nevidence: 2\n\
+                 dispatch_host: apollo\n---\n"
+            ),
+        );
+        tasks.push_str(&format!(
+            "- [/] #task Work on {stem} [[agents/2026/{stem}|\u{1F916} {stem}]] ^{stem}\n"
+        ));
+        links.push_str(&format!("\t- [[tasks#^{stem}]]\n"));
+    }
+    tasks.push_str(concat!(
+        "- [ ] #task TODO: armed #agent ^armed\n",
+        "\t```sase @apollo\n",
+        "\tGo.\n",
+        "\t```\n",
+        "- [?] #task Armed and blocked #agent ^armed-blocked\n",
+        "- [ ] #task Outer #off ^outer\n",
+        "\t- [/] #task Inner [[agents/2026/review|\u{1F916} review]]\n",
+        "- [*] #task Later [[agents/2026/running|\u{1F916} running]] ^later\n",
+    ));
+    for id in ["armed", "armed-blocked", "outer"] {
+        links.push_str(&format!("\t- [[tasks#^{id}]]\n"));
+    }
+    write_file(&vault.join("tasks.md"), &tasks);
+    write_file(
+        &day_file,
+        &format!(
+            "# 2026-08-28\n\n## Pomodoros\n- [ ] (0900-0930) \u{2014} FIX\n{links}\n\
+             ## Snoozed\n- **1530** [[tasks#^later]]\n"
+        ),
+    );
+    let json = agenda_json_with_config(&vault, &day_file, &[], Some(&config));
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(
+        json["pomodoros"][0]["items"][0]["text"],
+        "Work on needs-you"
+    );
+    let row = &json["snoozed"]["rows"][0];
+    assert_eq!(row["title"], "Later");
+    assert_eq!(row["marks"][0]["text"], "@apollo");
+    check_golden_with_config(
+        "agenda-task-marks",
+        &vault,
+        &day_file,
+        &[],
+        Some(&config),
+    );
+}

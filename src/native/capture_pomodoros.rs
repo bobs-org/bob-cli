@@ -92,7 +92,7 @@ headline remains the first intention's display text, or null when the list is em
 it as one bold line under the header when present. Both keys are omitted without --tasks. Each listed entry also carries its agenda payload: the entry \
 role, naive start/end datetimes, clock classification, the retired-link count, session \
 notes, the resolved Task Link lineup with operator numbers, clean titles, \
-statuses, task-block lines, event chips for links to today's Event Tasks, and \
+statuses, task-block lines, each task's Obsidian marks, event chips for links to today's Event Tasks, and \
 ledger notes, and a derived homes object from those Task Links. When the day \
 has an `## Events` section, the response also includes its calendar rows and \
 timing hints. With --tasks, the top level also adds \
@@ -426,11 +426,12 @@ fn list_capture_pomodoros(
         .collect();
     let daily_path = PathBuf::from(&relative_day_file);
     let snooze_clock = request.include_tasks.then(snooze_clock);
-    let mut agenda_notes = request.include_tasks.then(|| {
+    let mut agenda_notes = snooze_clock.map(|clock| {
         capture_pomodoros_agenda::AgendaNotes::new(
             &request.bob_dir,
             &day_file,
             &contents,
+            clock.zone,
         )
     });
     let snoozed_view = match (agenda_notes.as_mut(), snooze_clock.as_ref()) {

@@ -186,6 +186,16 @@
           ],
           "lines_truncated": 0,
           "marker": "plain",
+          "marks": [
+            {
+              "kind": "todo",
+              "label": "2 TODOs",
+              "order": 50,
+              "place": "after",
+              "style": "todo",
+              "text": "TODO 2"
+            }
+          ],
           "relative_target": "tasks.md",
           "resolution": "resolved",
           "status_name": "Next",
@@ -209,6 +219,16 @@
           "lines": [],
           "lines_truncated": 0,
           "marker": "plain",
+          "marks": [
+            {
+              "kind": "todo",
+              "label": "1 TODO",
+              "order": 50,
+              "place": "after",
+              "style": "todo_armed",
+              "text": "⚠ TODO 1"
+            }
+          ],
           "relative_target": "tasks.md",
           "resolution": "resolved",
           "status_name": "Next",
@@ -278,6 +298,16 @@
     "rows": [
       {
         "block_id": "bank",
+        "marks": [
+          {
+            "kind": "todo",
+            "label": "1 TODO",
+            "order": 50,
+            "place": "after",
+            "style": "todo",
+            "text": "TODO 1"
+          }
+        ],
         "notes": [],
         "route": "tasks.md",
         "state": "asleep",

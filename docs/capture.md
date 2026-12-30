@@ -14734,6 +14734,39 @@ ledger note belongs to no `#task` and never has a mark, and neither does an embe
 checkbox that is not a `#task`. Bob also leaves the marks out when it cannot place
 them on a cleaned title with certainty.
 
+<a id="agenda-marks"></a>
+
+A row about a task also carries `marks`, what Obsidian draws beside a link to that task:
+
+```json
+{
+  "text": "Fix the parser",
+  "todo": { "count": 2, "armed": false },
+  "marks": [
+    {
+      "kind": "agent", "place": "after", "order": 40,
+      "glyph": "robot", "badge": "check", "tone": "good",
+      "text": "@apollo", "hue": "orange",
+      "label": "agent-example · Ready for review · apollo · 1 evidence item"
+    },
+    {
+      "kind": "todo", "place": "after", "order": 50,
+      "text": "TODO 2", "style": "todo", "label": "2 TODOs"
+    }
+  ]
+}
+```
+
+Resolved items and Snoozed rows can have an agent mark, a TODO pill and an off-clock
+mark. The task lines in `lines` can have the first two. The
+[field table](task-link-marks.md#mark-fields) defines each key, and
+[Which marks go where](task-link-marks.md#mark-surfaces) says which marks a client makes
+from other fields. The TODO pill repeats `todo`, which stays for older clients. `marks`
+is omitted when it is empty.
+
+Titles leave out the task's agent links, because the agent mark stands for them.
+`todo_marks` ranges count from the title as sent.
+
 With `--tasks`, the top level also includes `snoozed`, with `rows` and
 `next_wake_at`. The block is present even when the daily note has no Snoozed
 section; then `rows` is empty and `next_wake_at` is null. Each row is an

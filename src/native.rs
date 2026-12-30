@@ -204,6 +204,7 @@ mod task_instants;
 // navigation-hotkeys repository; Rust vectors are its canonical source.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod task_line_tags;
+pub(crate) mod task_link_marks;
 mod task_locator;
 mod task_merge;
 mod task_move;

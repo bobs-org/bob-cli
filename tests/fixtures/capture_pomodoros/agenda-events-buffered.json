@@ -282,6 +282,16 @@
           "lines": [],
           "lines_truncated": 0,
           "marker": "plain",
+          "marks": [
+            {
+              "kind": "off_clock",
+              "label": "Off-clock · tagged #untracked",
+              "order": 90,
+              "place": "after",
+              "style": "dashed",
+              "text": "off"
+            }
+          ],
           "relative_target": "2026/20260828.md",
           "resolution": "resolved",
           "status_name": "Todo",

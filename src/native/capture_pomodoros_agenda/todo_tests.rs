@@ -28,7 +28,7 @@ fn entries(
     let day_path = vault.join("2026/20261223.md");
     let found = scan(day);
     let next = next_future_pomodoro(&found).map(|entry| entry.line);
-    let mut notes = AgendaNotes::new(vault, &day_path, day);
+    let mut notes = AgendaNotes::new(vault, &day_path, day, Tz::UTC);
     // Unit tests never read the Gmail config, so a case sets its folder here.
     notes.settings.gmail_folder = mail.to_owned();
     let listed: Vec<_> = found
@@ -275,21 +275,15 @@ fn a_cleaned_title_keeps_its_marks_on_the_right_words() {
     let item = item_for(note);
     assert_eq!(
         item.text.as_deref(),
-        Some(concat!(
-            "TODO: choose [[bob|a host]] for #infra ",
-            "[[agents/202612/bob-cli-x1|🤖 bob-cli-x1]]"
-        ))
+        Some("TODO: choose [[bob|a host]] for #infra")
     );
     assert_eq!(
         title_marks(&item),
         [("TODO:", vec!["choose", "for #infra"], false)]
     );
-    // An embedded link drops the agent link from the title as well.
+    // An embedded link gives the same title.
     let embedded = entry_for(note, "\t- ![[tasks#^t]]\n").items.remove(0);
-    assert_eq!(
-        embedded.text.as_deref(),
-        Some("TODO: choose [[bob|a host]] for #infra")
-    );
+    assert_eq!(embedded.text, item.text);
     assert_eq!(title_marks(&embedded), title_marks(&item));
     assert_eq!(embedded.todo, pill(1, false));
 }

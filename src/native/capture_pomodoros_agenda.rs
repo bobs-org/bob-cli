@@ -10,6 +10,7 @@
 //! [`list_queued_links`](super::capture_pomodoro_start::list_queued_links).
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     ops::Range,
@@ -17,10 +18,12 @@ use std::{
     rc::Rc,
 };
 
-use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Timelike};
+use chrono_tz::Tz;
 use serde::Serialize;
 
 use super::{
+    agents::links::strip_agent_links,
     capture::{
         block_depths, line_spans, list_item_body,
         nearest_shallower_list_item_parent, parse_managed_task_log_marker,
@@ -36,16 +39,21 @@ use super::{
     capture_pomodoros::bounded_warning,
     capture_tasks::status_type_label,
     collect_done::trailing_block_id_in_line,
+    config::AgentsConfig,
     env as bob_env,
     event_task::{self, EventKind, EventNoteRow},
     markdown,
     meetings::{agenda_meetings, MeetingNotesState},
     note_tasks, pomodoro,
-    pomodoro_homes::{ClockSource, DiskHomeSource, HomeResolver, Hue},
+    pomodoro_homes::{
+        ClockSource, DiskHomeSource, HomeResolver, HomeSource, Hue, NoteFacts,
+    },
     snooze::{self, read::ReadView, state::TaskIdentity, when::SnoozeClock},
+    task_link_marks::{self, Mark, NoteVersion, Row, TaskLinkMarks, TaskNote},
     task_root::{self, TaskRootState},
     task_todos::display::{NoteTodos, TodoMark, TodoPill},
     vault_links::{LinkResolution, VaultLinkResolver},
+    walks::agents::{exact_file, AgentNotes},
 };
 
 /// Lines kept per task block after truncation.
@@ -113,6 +121,9 @@ pub(crate) struct AgendaLine {
     /// Unfinished TODOs in `text`, from the detector. Omitted when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) todo_marks: Vec<TodoMark>,
+    /// The marks after a subtask's title. Omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -159,6 +170,9 @@ pub(crate) struct AgendaItem {
     /// The whole task's TODO pill, rows past the line cut included.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) todo: Option<TodoPill>,
+    /// The marks after the title, in draw order. Omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<Mark>,
 }
 
 /// Later-today rows for idle agenda clients. This is an additive schema-1
@@ -184,6 +198,9 @@ pub(crate) struct AgendaSnoozedRow {
     pub(crate) todo_marks: Vec<TodoMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) todo: Option<TodoPill>,
+    /// The marks after the title, in draw order. Omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<Mark>,
 }
 
 impl AgendaSnoozed {
@@ -389,16 +406,83 @@ struct ItemLink<'a> {
     index: Option<u32>,
 }
 
+/// One note as this run read it.
+struct CachedNote {
+    contents: String,
+    version: NoteVersion,
+    scan: note_tasks::NoteTaskScan,
+}
+
+impl CachedNote {
+    fn new(contents: String, settings: &note_tasks::NoteTaskSettings) -> Self {
+        Self {
+            version: NoteVersion::of(&contents),
+            scan: note_tasks::scan(&contents, settings),
+            contents,
+        }
+    }
+}
+
+/// Notes by absolute path and filter mode. `None` is one that cannot be read.
+type NoteCache = Rc<RefCell<HashMap<(PathBuf, bool), Option<Rc<CachedNote>>>>>;
+
+/// Note headers for the off-clock mark: from the agenda's own notes, else
+/// from disk.
+struct AgendaHomes {
+    bob_dir: PathBuf,
+    disk: DiskHomeSource,
+    notes: NoteCache,
+    #[cfg(test)]
+    reads: Rc<RefCell<Vec<PathBuf>>>,
+}
+
+impl HomeSource for AgendaHomes {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        self.disk.resolve(current, target)
+    }
+
+    fn read_facts(&self, path: &Path) -> Option<NoteFacts> {
+        let absolute = self.bob_dir.join(path);
+        let notes = self.notes.borrow();
+        let known = [false, true]
+            .into_iter()
+            .find_map(|mode| notes.get(&(absolute.clone(), mode)));
+        if let Some(note) = known {
+            return note.as_ref().map(|note| NoteFacts::parse(&note.contents));
+        }
+        #[cfg(test)]
+        self.reads.borrow_mut().push(path.to_path_buf());
+        self.disk.read_facts(path)
+    }
+}
+
+/// The `agents` settings behind the marks. Broken settings leave out what
+/// depends on them, never the agenda.
+#[cfg(not(test))]
+fn agents_config() -> AgentsConfig {
+    super::config::load_agents_config(&super::config::config_path())
+        .unwrap_or_default()
+}
+
+/// Unit tests never read the settings of the person who runs them.
+#[cfg(test)]
+fn agents_config() -> AgentsConfig {
+    AgentsConfig::default()
+}
+
 /// Memoized note reader for one agenda run. Each distinct note is read
 /// from disk and scanned once per filter mode; the already-read daily
 /// note is seeded without a filesystem read.
 pub(crate) struct AgendaNotes<'a> {
     bob_dir: &'a Path,
-    day_path: PathBuf,
     resolver: VaultLinkResolver,
     settings: note_tasks::NoteTaskSettings,
     cleared: note_tasks::NoteTaskSettings,
-    cache: HashMap<(PathBuf, bool), Option<(String, note_tasks::NoteTaskScan)>>,
+    cache: NoteCache,
+    /// Notes that only embedded links read, scanned again under the vault's
+    /// own task filter for their marks.
+    refiltered: HashMap<PathBuf, Rc<CachedNote>>,
+    marks: TaskLinkMarks<'a, AgendaHomes>,
     /// The TODOs of each note in `cache`, read when first asked for.
     todos: HashMap<(PathBuf, bool), Rc<NoteTodos>>,
     /// The daily note's TODOs. A ledger line belongs to no `#task`, so it
@@ -407,6 +491,11 @@ pub(crate) struct AgendaNotes<'a> {
     event_chips: HashMap<String, AgendaItemEvent>,
     #[cfg(test)]
     reads: usize,
+    /// Agent notes and clock-policy notes the marks read from disk.
+    #[cfg(test)]
+    agent_reads: Rc<RefCell<Vec<PathBuf>>>,
+    #[cfg(test)]
+    clock_reads: Rc<RefCell<Vec<PathBuf>>>,
 }
 
 impl<'a> AgendaNotes<'a> {
@@ -414,6 +503,23 @@ impl<'a> AgendaNotes<'a> {
         bob_dir: &'a Path,
         day_path: &Path,
         day_contents: &str,
+        zone: Tz,
+    ) -> Self {
+        Self::with_agents(
+            bob_dir,
+            day_path,
+            day_contents,
+            task_link_marks::now_in(zone),
+            &agents_config(),
+        )
+    }
+
+    fn with_agents(
+        bob_dir: &'a Path,
+        day_path: &Path,
+        day_contents: &str,
+        now: DateTime<Tz>,
+        agents: &AgentsConfig,
     ) -> Self {
         let settings = note_tasks::read_settings(bob_dir);
         let mut cleared = settings.clone();
@@ -422,50 +528,63 @@ impl<'a> AgendaNotes<'a> {
             .strip_prefix(bob_dir)
             .unwrap_or(day_path)
             .to_path_buf();
+        let day = CachedNote::new(day_contents.to_owned(), &settings);
+        let day_todos =
+            Rc::new(NoteTodos::read(day_contents, Some(&day.scan), &settings));
+        let cleared_day = CachedNote::new(day_contents.to_owned(), &cleared);
+        let cache: NoteCache = Rc::new(RefCell::new(HashMap::from([
+            ((day_path.to_path_buf(), false), Some(Rc::new(day))),
+            ((day_path.to_path_buf(), true), Some(Rc::new(cleared_day))),
+        ])));
+        #[cfg(test)]
+        let agent_reads = Rc::<RefCell<Vec<PathBuf>>>::default();
+        #[cfg(test)]
+        let clock_reads = Rc::<RefCell<Vec<PathBuf>>>::default();
+        let root = fs::canonicalize(bob_dir).ok();
+        let agent_notes = {
+            #[cfg(test)]
+            let reads = Rc::clone(&agent_reads);
+            AgentNotes::reading_with(&agents.folder, move |note| {
+                #[cfg(test)]
+                reads.borrow_mut().push(note.to_path_buf());
+                fs::read_to_string(exact_file(root.as_ref()?, note)?).ok()
+            })
+        };
+        let homes = HomeResolver::new(AgendaHomes {
+            bob_dir: bob_dir.to_path_buf(),
+            disk: DiskHomeSource::new(bob_dir),
+            notes: Rc::clone(&cache),
+            #[cfg(test)]
+            reads: Rc::clone(&clock_reads),
+        });
+        let mut marks = TaskLinkMarks::new(now, agents, agent_notes, homes);
         let mut chip_rows =
             event_task::events_in_note(day_contents, agenda_date(day_path));
-        {
-            let mut chip_resolver =
-                HomeResolver::new(DiskHomeSource::new(bob_dir));
-            event_task::enrich_event_clocks(
-                &day_relative,
-                day_contents,
-                &mut chip_rows,
-                &mut chip_resolver,
-            );
-        }
+        event_task::enrich_event_clocks(
+            &day_relative,
+            day_contents,
+            &mut chip_rows,
+            marks.homes(),
+        );
         let event_chips = event_item_chips(&chip_rows, agenda_date(day_path));
-        let mut notes = Self {
+        Self {
             bob_dir,
-            day_path: day_path.to_path_buf(),
             resolver: VaultLinkResolver::new(bob_dir),
             settings,
             cleared,
-            cache: HashMap::new(),
+            cache,
+            refiltered: HashMap::new(),
+            marks,
             todos: HashMap::new(),
-            day_todos: Rc::default(),
+            day_todos,
             event_chips,
             #[cfg(test)]
             reads: 0,
-        };
-        for filter_cleared in [false, true] {
-            let scan = note_tasks::scan(
-                day_contents,
-                notes.settings_for(filter_cleared),
-            );
-            if !filter_cleared {
-                notes.day_todos = Rc::new(NoteTodos::read(
-                    day_contents,
-                    Some(&scan),
-                    &notes.settings,
-                ));
-            }
-            notes.cache.insert(
-                (notes.day_path.clone(), filter_cleared),
-                Some((day_contents.to_string(), scan)),
-            );
+            #[cfg(test)]
+            agent_reads,
+            #[cfg(test)]
+            clock_reads,
         }
-        notes
     }
 
     fn settings_for(
@@ -514,16 +633,56 @@ impl<'a> AgendaNotes<'a> {
         if let Some(todos) = self.todos.get(&key) {
             return Rc::clone(todos);
         }
-        let todos = match self.cache.get(&key) {
-            Some(Some((contents, scan))) => Rc::new(NoteTodos::read(
-                contents,
-                (!filter_cleared).then_some(scan),
+        let note = self.cache.borrow().get(&key).cloned().flatten();
+        let todos = note.map_or_else(Rc::default, |note| {
+            Rc::new(NoteTodos::read(
+                &note.contents,
+                (!filter_cleared).then_some(&note.scan),
                 &self.settings,
-            )),
-            _ => Rc::default(),
-        };
+            ))
+        });
         self.todos.insert(key, Rc::clone(&todos));
         todos
+    }
+
+    /// The marks of the row about the task on `line_index` of a note that
+    /// [`note_for`](Self::note_for) has read.
+    fn marks_for(
+        &mut self,
+        path: &Path,
+        filter_cleared: bool,
+        line_index: usize,
+        row: &Row,
+    ) -> Vec<Mark> {
+        let Some(mut note) = self.note_for(path, filter_cleared) else {
+            return Vec::new();
+        };
+        if filter_cleared {
+            // An embedded link reads its note without the task filter, and
+            // then every checkbox would own a recipe.
+            note = Rc::clone(
+                self.refiltered.entry(path.to_path_buf()).or_insert_with(
+                    || {
+                        Rc::new(CachedNote::new(
+                            note.contents.clone(),
+                            &self.settings,
+                        ))
+                    },
+                ),
+            );
+        }
+        let todos = self.todos_for(path, filter_cleared);
+        self.marks.marks(
+            &TaskNote {
+                path: Path::new(&self.relative_target(path)),
+                version: note.version,
+                text: &note.contents,
+                scan: &note.scan,
+                todos: &todos,
+            },
+            line_index,
+            row,
+        )
     }
 
     fn cache_key(&self, path: &Path, filter_cleared: bool) -> (PathBuf, bool) {
@@ -541,27 +700,23 @@ impl<'a> AgendaNotes<'a> {
         &mut self,
         path: &Path,
         filter_cleared: bool,
-    ) -> Option<(String, note_tasks::NoteTaskScan)> {
+    ) -> Option<Rc<CachedNote>> {
         let key = self.cache_key(path, filter_cleared);
-        if let Some(cached) = self.cache.get(&key) {
+        if let Some(cached) = self.cache.borrow().get(&key) {
             return cached.clone();
         }
         #[cfg(test)]
         {
             self.reads += 1;
         }
-        let contents = match fs::read_to_string(&key.0) {
-            Ok(contents) => contents,
-            Err(_) => {
-                self.cache.insert(key, None);
-                return None;
-            }
-        };
-        let scan =
-            note_tasks::scan(&contents, self.settings_for(filter_cleared));
-        self.cache
-            .insert(key, Some((contents.clone(), scan.clone())));
-        Some((contents, scan))
+        let note = fs::read_to_string(&key.0).ok().map(|contents| {
+            Rc::new(CachedNote::new(
+                contents,
+                self.settings_for(filter_cleared),
+            ))
+        });
+        self.cache.borrow_mut().insert(key, note.clone());
+        note
     }
 
     /// Resolve today's Snoozed section through the shared snapshot reader.
@@ -582,7 +737,7 @@ impl<'a> AgendaNotes<'a> {
             clock,
             &index,
             &settings,
-            |path| self.note_for(path, false).map(|(contents, _)| contents),
+            |path| self.note_for(path, false).map(|note| note.contents.clone()),
         )
     }
 
@@ -611,10 +766,11 @@ impl<'a> AgendaNotes<'a> {
                     return None;
                 }
                 let identity = detail.identity.as_ref()?;
-                let title = detail.title.clone()?;
+                let title = strip_agent_links(detail.title.as_deref()?);
                 let target = classified.hhmm.clone()?;
                 let minutes = classified.minutes?;
-                let (todo_marks, todo) = self.snoozed_todos(identity, &title);
+                let (todo_marks, todo, marks) =
+                    self.snoozed_marks(identity, &title);
                 Some((
                     detail.parsed.line_index,
                     AgendaSnoozedRow {
@@ -631,6 +787,7 @@ impl<'a> AgendaNotes<'a> {
                             .snoozed_row_notes(&lines, &fenced, detail, &reqs),
                         todo_marks,
                         todo,
+                        marks,
                     },
                 ))
             })
@@ -647,24 +804,35 @@ impl<'a> AgendaNotes<'a> {
         }
     }
 
-    /// The title marks and pill of one snoozed task.
-    fn snoozed_todos(
+    /// The TODO marks, pill, and marks of one snoozed task.
+    fn snoozed_marks(
         &mut self,
         identity: &TaskIdentity,
         title: &str,
-    ) -> (Vec<TodoMark>, Option<TodoPill>) {
-        let todos = self.todos_for(&identity.route, false);
-        let key = self.cache_key(&identity.route, false);
-        let Some(Some((_, scan))) = self.cache.get(&key) else {
-            return (Vec::new(), None);
+    ) -> (Vec<TodoMark>, Option<TodoPill>, Vec<Mark>) {
+        let line_index =
+            self.note_for(&identity.route, false).and_then(|note| {
+                match note.scan.by_block_id(&identity.block_id) {
+                    note_tasks::BlockIdLookup::Found(task) => {
+                        Some(task.line_index)
+                    }
+                    _ => None,
+                }
+            });
+        let Some(line_index) = line_index else {
+            return (Vec::new(), None, Vec::new());
         };
-        match scan.by_block_id(&identity.block_id) {
-            note_tasks::BlockIdLookup::Found(task) => (
-                todos.marks(task.line_index, title),
-                todos.pill(task.line_index),
+        let todos = self.todos_for(&identity.route, false);
+        (
+            todos.marks(line_index, title),
+            todos.pill(line_index),
+            self.marks_for(
+                &identity.route,
+                false,
+                line_index,
+                &Row::AgendaLink,
             ),
-            _ => (Vec::new(), None),
-        }
+        )
     }
 
     fn snoozed_row_notes(
@@ -693,6 +861,7 @@ impl<'a> AgendaNotes<'a> {
             reqs,
             &self.day_todos,
         )
+        .0
     }
 
     #[cfg(test)]
@@ -749,6 +918,7 @@ impl<'a> AgendaNotes<'a> {
                 snoozed_target: None,
                 todo_marks: Vec::new(),
                 todo: None,
+                marks: Vec::new(),
             };
         let filter_cleared = marker == TaskLinkMarker::Embedded;
         let day_path = context.day_path;
@@ -785,9 +955,7 @@ impl<'a> AgendaNotes<'a> {
                 }
             }
         };
-        let Some((target_contents, scan)) =
-            self.note_for(&target_path, filter_cleared)
-        else {
+        let Some(note) = self.note_for(&target_path, filter_cleared) else {
             return unresolved(
                 AgendaResolution::Unreadable,
                 Some(relative_target.clone()),
@@ -796,20 +964,36 @@ impl<'a> AgendaNotes<'a> {
                 ))),
             );
         };
-        match scan.by_block_id(block_id) {
+        match note.scan.by_block_id(block_id) {
             note_tasks::BlockIdLookup::Found(task) => {
-                let task = task.clone();
                 let text = if filter_cleared {
                     close_task_text(&task.description)
                 } else {
-                    task.description.clone()
+                    strip_agent_links(&task.description)
                 };
                 let todos = self.todos_for(&target_path, filter_cleared);
-                let (lines, lines_truncated) = self.task_block_lines(
-                    &target_contents,
-                    &task,
+                let (mut lines, sources, lines_truncated) = self
+                    .task_block_lines(
+                        &note.contents,
+                        task,
+                        filter_cleared,
+                        &todos,
+                    );
+                for (line, source) in lines.iter_mut().zip(sources) {
+                    if line.kind == AgendaLineKind::Task {
+                        line.marks = self.marks_for(
+                            &target_path,
+                            filter_cleared,
+                            source,
+                            &Row::AgendaSubtask,
+                        );
+                    }
+                }
+                let marks = self.marks_for(
+                    &target_path,
                     filter_cleared,
-                    &todos,
+                    task.line_index,
+                    &Row::AgendaLink,
                 );
                 AgendaItem {
                     index,
@@ -823,6 +1007,7 @@ impl<'a> AgendaNotes<'a> {
                     block_id: block_id.to_string(),
                     todo_marks: todos.marks(task.line_index, &text),
                     todo: todos.pill(task.line_index),
+                    marks,
                     text: Some(text),
                     status_symbol: Some(task.status_symbol),
                     status_name: Some(task.status_name.clone()),
@@ -872,14 +1057,15 @@ impl<'a> AgendaNotes<'a> {
 
     /// Display lines for one resolved task's block (the task line's own
     /// extent minus the task line), with blank lines dropped and the
-    /// payload bounded at [`MAX_TASK_BLOCK_LINES`].
+    /// payload bounded at [`MAX_TASK_BLOCK_LINES`]. Beside the lines are their
+    /// 0-based lines in the note, and how many were cut.
     fn task_block_lines(
         &self,
         target_contents: &str,
         task: &note_tasks::NoteTask,
         filter_cleared: bool,
         todos: &NoteTodos,
-    ) -> (Vec<AgendaLine>, usize) {
+    ) -> (Vec<AgendaLine>, Vec<usize>, usize) {
         let spans = line_spans(target_contents);
         let line_text: Vec<&str> = spans.iter().map(|span| span.text).collect();
         // `block_end` is the byte end of the block's last line: every
@@ -891,7 +1077,7 @@ impl<'a> AgendaNotes<'a> {
             }
         }
         if end_index <= task.line_index {
-            return (Vec::new(), 0);
+            return (Vec::new(), Vec::new(), 0);
         }
         let range = task.line_index + 1..end_index + 1;
         let fenced = markdown::fenced_lines(&line_text, 0..line_text.len());
@@ -899,7 +1085,7 @@ impl<'a> AgendaNotes<'a> {
         let global_filter = self.global_filter_for(filter_cleared);
         let reqs =
             super::task_reqs::req_line_map(target_contents, &self.settings);
-        let mut lines = build_lines(
+        let (mut lines, sources) = build_lines(
             &line_text,
             &fenced,
             &depths,
@@ -915,7 +1101,7 @@ impl<'a> AgendaNotes<'a> {
             truncated = lines.len() - MAX_TASK_BLOCK_LINES;
             lines.truncate(MAX_TASK_BLOCK_LINES);
         }
-        (lines, truncated)
+        (lines, sources, truncated)
     }
 
     /// Descendant lines of one link line in the ledger that are not items
@@ -1913,7 +2099,8 @@ fn is_descendant_of_any_item(
 }
 
 /// Build every display line for one owner range: blanks dropped, fence
-/// delimiters omitted, depths from `block_depths`.
+/// delimiters omitted, depths from `block_depths`. Beside the lines are their
+/// 0-based lines in the note.
 #[allow(clippy::too_many_arguments)]
 fn build_lines(
     line_text: &[&str],
@@ -1925,8 +2112,9 @@ fn build_lines(
     filter_cleared: bool,
     reqs: &BTreeMap<usize, super::task_reqs::ReqLineJson>,
     todos: &NoteTodos,
-) -> Vec<AgendaLine> {
+) -> (Vec<AgendaLine>, Vec<usize>) {
     let mut lines = Vec::new();
+    let mut sources = Vec::new();
     for index in range.clone() {
         let Some(line) = line_text.get(index) else {
             continue;
@@ -1952,10 +2140,11 @@ fn build_lines(
             reqs.get(&index).cloned(),
         ) {
             lines.push(with_todos(built, todos, index));
+            sources.push(index);
         }
     }
     tag_log_subtrees(&mut lines);
-    lines
+    (lines, sources)
 }
 
 /// `line` with the TODO marks of source line `index` on its text.
@@ -1996,6 +2185,7 @@ fn build_one_line(
             log: None,
             req: None,
             todo_marks: Vec::new(),
+            marks: Vec::new(),
         });
     }
     if let Some(marker_kind) = parse_managed_task_log_marker(line) {
@@ -2010,6 +2200,7 @@ fn build_one_line(
             log: Some(AgendaLog::from_kind(marker_kind)),
             req: None,
             todo_marks: Vec::new(),
+            marks: Vec::new(),
         });
     }
     if let Some(body) = list_item_body(line) {
@@ -2037,10 +2228,11 @@ fn build_one_line(
                     log: None,
                     req,
                     todo_marks: Vec::new(),
+                    marks: Vec::new(),
                 });
             }
             let block_id = trailing_block_id_in_line(line);
-            let mut text = note_tasks::clean_description(
+            let mut text = note_tasks::clean_title(
                 after,
                 global_filter,
                 block_id.as_deref(),
@@ -2056,6 +2248,7 @@ fn build_one_line(
                 log: None,
                 req: None,
                 todo_marks: Vec::new(),
+                marks: Vec::new(),
             });
         }
         return Some(AgendaLine {
@@ -2066,6 +2259,7 @@ fn build_one_line(
             log: None,
             req: None,
             todo_marks: Vec::new(),
+            marks: Vec::new(),
         });
     }
     Some(AgendaLine {
@@ -2076,6 +2270,7 @@ fn build_one_line(
         log: None,
         req: None,
         todo_marks: Vec::new(),
+        marks: Vec::new(),
     })
 }
 
@@ -2116,6 +2311,8 @@ fn tag_log_subtrees(lines: &mut [AgendaLine]) {
     }
 }
 
+#[cfg(test)]
+mod mark_tests;
 #[cfg(test)]
 mod todo_tests;
 
@@ -2163,7 +2360,8 @@ mod tests {
         let next_line = next_future_pomodoro(&found).map(|entry| entry.line);
         let date = agenda_date(&day_path);
         assert_eq!(date.to_string(), "2026-10-09");
-        let mut notes = AgendaNotes::new(vault, &day_path, day_contents);
+        let mut notes =
+            AgendaNotes::new(vault, &day_path, day_contents, Tz::UTC);
         let listed: Vec<_> = found
             .entries
             .iter()
@@ -2825,7 +3023,7 @@ mod tests {
         let next_line = next_future_pomodoro(&found).map(|entry| entry.line);
         let date = agenda_date(&day_path);
         let listed: Vec<_> = found.entries.to_vec();
-        let mut notes = AgendaNotes::new(&vault, &day_path, day);
+        let mut notes = AgendaNotes::new(&vault, &day_path, day, Tz::UTC);
         let built = agenda_entries(
             &mut notes, day, &listed, next_line, date, &day_path, None, false,
         );
@@ -2879,7 +3077,7 @@ mod tests {
             .filter(|entry| entry.state == PomodoroState::Open)
             .cloned()
             .collect();
-        let mut notes = AgendaNotes::new(&vault, &day_path, &day);
+        let mut notes = AgendaNotes::new(&vault, &day_path, &day, Tz::UTC);
         let built = agenda_entries(
             &mut notes, &day, &listed, next_line, date, &day_path, None, false,
         );
@@ -2931,7 +3129,7 @@ mod tests {
             .filter(|entry| entry.state == PomodoroState::Open)
             .cloned()
             .collect();
-        let mut notes = AgendaNotes::new(&vault, &day_path, &day);
+        let mut notes = AgendaNotes::new(&vault, &day_path, &day, Tz::UTC);
         let built = agenda_entries(
             &mut notes, &day, &listed, next_line, date, &day_path, None, false,
         );

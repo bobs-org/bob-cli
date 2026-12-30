@@ -355,11 +355,19 @@ pub(crate) enum AgentOrigin {
 }
 
 impl AgentOrigin {
+    pub(crate) const ALL: [Self; 2] = [Self::Bind, Self::Dispatch];
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Bind => "bind",
             Self::Dispatch => "dispatch",
         }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|origin| origin.as_str() == text.trim())
     }
 }
 
