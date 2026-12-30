@@ -314,6 +314,7 @@ nav:
               - "bob plugins": reference/cli/plugins.md
           - "Capture protocol":
               - "bob capture-complete": reference/cli/capture-complete.md
+              - "bob capture-draft": reference/cli/capture-draft.md
               - "bob capture-drawers": reference/cli/capture-drawers.md
               - "bob capture-lexicon": reference/cli/capture-lexicon.md
               - "bob capture-parse": reference/cli/capture-parse.md

@@ -280,6 +280,28 @@ fn capture_task_id_help_lists_options_alphabetically() {
 }
 
 #[test]
+fn capture_draft_help_lists_options_alphabetically() {
+    let output = bob_command()
+        .args(["capture-draft", "--help"])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(help.contains("one-based") && help.contains("stdin"));
+    assert_text_order(
+        &help,
+        &[
+            "-b, --bob-dir",
+            "-f, --format",
+            "-h, --help",
+            "-l, --line",
+            "-n, --note",
+        ],
+    );
+    assert_stdout_has_no_ansi(&output);
+}
+
+#[test]
 fn capture_drawers_help_lists_options_alphabetically() {
     let output = bob_command()
         .arg("capture-drawers")

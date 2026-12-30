@@ -5,17 +5,16 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-On success, `bob capture -f json` returns the first item at top level.
-For batches, `captures[]` includes it again.
+`bob capture -f json` returns the first item both at top level and in batch `captures[]`.
 
 ## Capture and protocol helpers
 
-Parse, complete and rewrite never submit drafts. `capture-rewrite -C` can save a clip.
-ID and name helpers can write notes. `-d` previews their changes.
+Parse, complete and rewrite never submit. `capture-rewrite -C` can save clips.
+Preview ID and name writes with `-d`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
+| `bob clipboard` | `-f json` | Read-only selection and provider diagnostics without clipboard text (`would_succeed`, ages or refusal `code` and message) | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results), [Question results](#question-results), [Agent TODO results](#agent-todo-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 65`; SASE payload byte ranges and source mapping; SASE machine spans; optional [`todo_marks`](../capture.md#parse-todo-marks); always [`spelling.words`](../capture.md#parse-spelling-words), last. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 65`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads, and picks before one leave it alone; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
@@ -27,21 +26,21 @@ ID and name helpers can write notes. `-d` previews their changes.
 | `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row, optional `sase_project`); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
 | `bob capture-task-id` | `-f json` | ID write (or `-d` plan) plus `note_path` and picker `*_replacement` strings; notebook notes add `item_kind: "note"` and `parent_replacement: "@nb+ID"` | `schema_version: 1` | [Capture](../capture.md) |
+| `bob capture-draft` | `-f json` | [Task draft](#capture-draft) | `schema_version: 1` | [Capture draft](../capture.md#bob-capture-draft) |
 | `bob capture-drawers` | `-f json` | Whole-bold direct-child drawers plus catalog recents; rows include `marker` (`bold`) and project-note sections use `section` | `schema_version: 1` | [Task drawers](../task-drawers.md) |
-| `bob capture-tasks` | `-f json` | Open tasks of one note with block IDs and status names | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
+| `bob capture-tasks` | `-f json` | Note’s open tasks, block IDs and statuses | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
 | `bob capture-templates list` | `-f json` | Saved-template shelf entries | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates save` | `-f json` | Saved definition plus shelf position | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates show` | `-f json` | One saved definition | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
-`preview_rows[]` gives `text`, `depth` and `role` for new blocks. A new
-heading and its blank line have role `section`. Edits use `task_blocks`,
-`pomodoro_blocks` or `section_blocks`.
+`preview_rows[]` give `text`, `depth` and `role` (`section` for headings
+and their blank lines). Edits use `task_blocks`, `pomodoro_blocks` or `section_blocks`.
 
 [`todo_marks`](../capture.md#preview-todos) locates [TODOs](../task-todos.md)
-per preview or task block line. `todo` summarizes the task once, on its
-own line. Tasks without preview rows use `task_line_todo_marks` and `todo`.
+by preview or task block line. The task line carries `todo` and, without
+preview rows, `task_line_todo_marks`.
 Requirement rows in `task_blocks`, `capture-pomodoros --tasks` and
 `pull_in.groups[].rows[]` include [`req.created_at`](../task-instants.md#requirement-readers)
 only for valid timestamps (`YYYY-MM-DDTHH:MM`).
@@ -61,6 +60,33 @@ both nullable keys stay. `moved[]` carries `from`, `at`, `text`,
 `line`, `start`, `end`, `minutes`, and `open`. Line numbers reflect final
 block ordering, including dry runs.
 Body-free Gmail previews follow the [Gmail-link contract](../capture.md#gmail-links).
+
+### Capture draft
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "grammar": 65,
+  "line": 12,
+  "text": "Fix the parser\n- [ ] Handle CRLF\n- **Test ideas**\n  - Try an empty file",
+  "left_out": [{ "kind": "subtask", "count": 1 }],
+  "raised": 0
+}
+```
+
+Refusals exit nonzero without `text`.
+
+```json
+{
+  "ok": false,
+  "schema_version": 1,
+  "grammar": 65,
+  "line": 12,
+  "code": "draft_not_exact",
+  "message": "Line 12 · Would close a Pomodoro."
+}
+```
 
 ### Capture snooze {#capture-snooze}
 

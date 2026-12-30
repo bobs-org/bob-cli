@@ -6,8 +6,9 @@ use super::types::{DroppedKind, DroppedPart};
 use crate::native::{
     capture::list_item_body,
     collect_done::trailing_block_id_in_line,
+    daily_headline::markdown_link_span,
     note_tasks::NoteTask,
-    task_dependencies::inline_code_spans,
+    task_dependencies::{inline_code_spans, opened_wikilink_spans},
     task_fields::{all_inline_fields, InlineField},
 };
 
@@ -47,13 +48,18 @@ pub(super) fn task_words(
 ) -> TaskWords {
     let body = list_item_body(line).map_or(line, after_checkbox);
     let body = without_trailing_id(body);
-    let code: Vec<Range<usize>> = inline_code_spans(body)
-        .into_iter()
-        .map(|span| span.start..span.end)
-        .collect();
+    let mut protected = inline_code_spans(body);
+    protected.extend(
+        opened_wikilink_spans(body)
+            .into_iter()
+            .map(|s| s.open..s.end),
+    );
+    protected.extend(body.match_indices('[').filter_map(|(start, _)| {
+        markdown_link_span(body, start).map(|(_, end)| start..end)
+    }));
     let fields: Vec<InlineField> = all_inline_fields(body)
         .into_iter()
-        .filter(|field| is_task_field(body, field, &code))
+        .filter(|field| is_task_field(body, field, &protected))
         .collect();
     let mut dropped: Vec<DroppedPart> =
         fields.iter().filter_map(dropped_field).collect();
@@ -69,7 +75,7 @@ pub(super) fn task_words(
     let mut cuts: Vec<Range<usize>> = fields
         .iter()
         .map(|field| spaces_before(body, field.start)..field.end)
-        .chain(filter_cuts(body, global_filter, &code))
+        .chain(filter_cuts(body, global_filter, &protected))
         .collect();
     cuts.sort_by_key(|cut| cut.start);
     let mut title = String::with_capacity(body.len());

@@ -508,6 +508,16 @@ const TABLE: &[Entry] = &[
         arg: "input",
         kind: Kind::Files(None),
     },
+    Entry {
+        path: &["capture-draft"],
+        arg: "line",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["capture-draft"],
+        arg: "note",
+        kind: Kind::VaultNote,
+    },
     // One id, two meanings: a _new_ ID here ...
     Entry {
         path: &["capture-task-id"],

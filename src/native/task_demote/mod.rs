@@ -26,6 +26,15 @@ mod tests;
 
 pub(crate) use command::{build_cli, run, subject_prefix};
 use plan::plan_task_demote;
+
+/// The authored title before a caller applies its own tag policy.
+pub(crate) fn task_title(
+    line: &str,
+    task: &super::note_tasks::NoteTask,
+    filter: &str,
+) -> String {
+    row::task_words(line, task, filter).title
+}
 #[cfg(test)]
 use types::DemoteError;
 use types::{DemoteContext, DemotePlan, DemoteRequest, DemoteTarget};

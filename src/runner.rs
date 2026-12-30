@@ -2094,6 +2094,15 @@ const SUBCOMMANDS: &[Subcommand] = &[
         }),
     },
     Subcommand {
+        name: "capture-draft",
+        about: "Turn one task from stdin into a reusable capture draft",
+        section: Section::CaptureProtocol,
+        target: Target::Leaf(Leaf {
+            native_command: NativeCommand::CaptureDraft,
+            script_command: None,
+        }),
+    },
+    Subcommand {
         name: "capture-drawers",
         about: "List a task's drawers and project-note sections",
         section: Section::CaptureProtocol,
@@ -3523,6 +3532,7 @@ mod tests {
             NativeCommand::BankSubscriptions,
             NativeCommand::Capture,
             NativeCommand::CaptureComplete,
+            NativeCommand::CaptureDraft,
             NativeCommand::CaptureLexicon,
             NativeCommand::CaptureParse,
             NativeCommand::CapturePomodoroName,

@@ -219,6 +219,14 @@ use task_toggle::*;
 use todo_rows::*;
 
 pub(crate) use agent_needs::tags_agent;
+
+/// Render a proved clip-free item with the actual new-task child writer.
+pub(crate) fn draft_child_rows(
+    parsed: &capture_language::ParsedCaptureText,
+) -> Result<Vec<String>, CaptureError> {
+    debug_assert!(!parsed.has_clip_site());
+    clip_sites::child_row_texts(parsed, |_, _, _| Vec::new())
+}
 pub(crate) use batch::{CaptureBatchPlanner, StagedTextFile};
 pub(crate) use block_diff::block_depths;
 pub(crate) use close_after::prepare_close_after;

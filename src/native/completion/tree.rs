@@ -141,6 +141,9 @@ impl NativeCommand {
             NativeCommand::CaptureTaskId => {
                 crate::native::capture_task_id::build_cli()
             }
+            NativeCommand::CaptureDraft => {
+                crate::native::capture_draft::build_cli()
+            }
             NativeCommand::CaptureDrawers => {
                 crate::native::capture_drawers::build_cli()
             }

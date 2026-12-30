@@ -93,6 +93,7 @@ workflow guide.
 - [`bob capture-rewrite`](#bob-capture-rewrite)
 - [`bob capture-complete`](#bob-capture-complete)
 - [Task picker scope](#task-picker-scope)
+- [`bob capture-draft`](#bob-capture-draft)
 - [Discovery commands](#discovery-commands)
 - [`bob capture-templates`](#bob-capture-templates)
 - [`bob capture-task-id`](#bob-capture-task-id)
@@ -14486,6 +14487,47 @@ missing note behind a resolved route or link target is not an error; it returns
 an empty candidate list. Discovery failures never fall back to a default route
 or an empty result silently; they return the same actionable error in human and
 JSON forms as the underlying scan would.
+
+## `bob capture-draft`
+
+Turn a task into editable text for a **new task**. In Obsidian, press
+`Cmd+Y` then `D`, paste into Capture and add the route or schedule you want.
+From the terminal, pass the complete Markdown note on stdin and the one-based
+line of the task checkbox. Closed and archived tasks work too. No ID is required.
+
+```bash
+bob capture-draft -l 12 -n projects/work.md < projects/work.md
+bob capture-draft -l 12 -n projects/work.md -b ~/bob -f json < projects/work.md
+```
+
+`-n` / `--note` gives the vault-relative source path. With it, `[[#^fix]]`
+becomes `[[projects/work#^fix]]`. Heading links, aliases and embeds keep their
+targets too. Omit the path to leave same-note links as written. Bob reads
+task settings under `-b` / `--bob-dir` and never writes notes or touches the clipboard.
+
+The draft keeps words, links, images, inline code, personal tags outside
+Bob's catalog, notes and named drawers. Wrapped lines join their bullet.
+Requirements marked `[ ]`, `[x]` or `[X]` start open. Checklists inside notes
+or drawers become plain bullets. Capture files loose notes under **Notes**
+when a task has requirements. Ordinary bullets have two levels. Requirements
+can nest 16 deep with two more levels of notes below them.
+
+Bob removes task metadata, IDs, agent links and canonical note timestamps
+including their signers. Dates in prose stay. Managed links, mail wires,
+answers, warnings, logs and SASE blocks stay behind with their children.
+Bob reports skipped subtasks, dropped or carried requirements, other code
+blocks, empty drawers and bullets moved up to fit the depth limit.
+
+The editor and execution parsers must agree on one plain task. Bob may quote
+punctuation with a backslash, as in `Call Bob \@work`. If the text would
+still change, combine drawers or trigger another action, Bob refuses the
+copy. Human output sends only the draft to stdout and details to stderr.
+
+In [JSON output](reference/json-capture.md#capture-draft), copy only `text`.
+`line` is one-based. `raised` counts bullets moved up. `left_out` counts
+omitted roots by kind (`subtask`, `dropped_req`, `carried_req`, `code_block`,
+`empty_drawer`). On failure, read `message` and `code` (`not_a_task`,
+`task_has_no_text`, `draft_not_exact` or `read_failed`).
 
 ## Discovery commands
 
