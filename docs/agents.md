@@ -324,12 +324,12 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents capacity [-r]` | Read-only. Queries every configured machine's gateway in parallel and reports free agent room ([capacity](#capacity)) |
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
 | `bob agents drop -a STEM --log [--keep-recipe]` | Files a run that is over in its task's Agent Log ([log a run](#drop-log)). Agents are refused |
-| `bob agents list` | Read-only. Every agent note, newest `state_since` first |
+| `bob agents list` | Read-only. Every agent note, newest `state_since` first; shows `@<owner>` after the project for dispatch notes when at least two machines are configured |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [owner-checked](#writer-pin) ([refuse](#refuse)) |
 | `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
 | `bob agents requests [-s \| -t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, with `-s` also the untagged ones that own a `sase` block, or one task ([requests](#requests)) |
-| `bob agents show -a STEM` | Read-only. One agent note |
+| `bob agents show -a STEM` | Read-only. One agent note, with an `owner` row for dispatch notes |
 | `bob agents today [-w] [-t LOCATOR]` | Shows the tasks agents picked up today and whether today's note has them; `-w` adds the missing links ([today links](#today)). Agents cannot use `-w` |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
@@ -1597,7 +1597,7 @@ have no such key otherwise.
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
 | `bob agents capacity` | `now`, `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
-| `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
+| `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes or invalid machine routing |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, `todos[]`, and `logged_runs[]`), `warnings[]` |
@@ -1614,25 +1614,31 @@ bob agents list -f json
 ```
 
 ```text { .no-copy title="Output (one row)" }
-{"ok":true,"schema_version":1,"folder":"agents","count":1,"agents":[{"stem":"bob-cli-k3","path":"agents/2026/bob-cli-k3.md","agent":"bob-cli-k3","run":"run-7f3a","state":"running","state_since":"2026-12-14T18:33:00-05:00","terminal":false,"task":"[[work#^gkeep-images]]","project":"bob-cli","host":"athena","mode":"manual","origin":"bind","outcome":null,"evidence":0}],"warnings":[]}
+{"ok":true,"schema_version":1,"folder":"agents","count":1,"agents":[{"stem":"bob-cli-k3","path":"agents/2026/bob-cli-k3.md","agent":"bob-cli-k3","run":"run-7f3a","state":"running","state_since":"2026-12-14T18:33:00-05:00","terminal":false,"task":"[[work#^gkeep-images]]","project":"bob-cli","host":"athena","owner":null,"owned":false,"mode":"manual","origin":"bind","outcome":null,"evidence":0}],"warnings":[]}
 ```
 
 A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
-`terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`,
-`evidence`, and the sparse dispatch keys (`request`, `bead`, `reason`,
-`observed_at`, `host_outcome`, `host_commits`, `host_artifacts`, `size`,
-`visibility`, `next`, `change_request`, `progress`, `report_artifact`,
-`gate_id`, `task_changes_sent`, `task_changes_at`, `task_changes_read_at`,
-`task_changes_state`, `task_changes_missed`, `task_changes_reason`,
-`task_block_changed`, `for_bead`, `for_bead_state`, `recipe`, `logged_at`,
-`logged_state`, `log_settled_at`), null when unset.
+`terminal`, `task`, `project`, `host`, `owner`, `owned`, `mode`, `origin`,
+`outcome`, `evidence`, and the sparse dispatch keys (`request`, `bead`,
+`reason`, `observed_at`, `host_outcome`, `host_commits`, `host_artifacts`,
+`size`, `visibility`, `next`, `change_request`, `progress`,
+`report_artifact`, `gate_id`, `task_changes_sent`, `task_changes_at`,
+`task_changes_read_at`, `task_changes_state`, `task_changes_missed`,
+`task_changes_reason`, `task_block_changed`, `for_bead`, `for_bead_state`,
+`recipe`, `logged_at`, `logged_state`, `log_settled_at`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
-fact plus `stem`, `path`, `terminal`, `evidence_reported`,
+fact plus `stem`, `path`, `terminal`, `owner`, `owned`, `evidence_reported`,
 `evidence_items[]`, `evidence_links[]` (`{index, status, url, label, project}`
 for items with a renderer suffix), `no_evidence` (the reason string, or null),
 `saved_recipe` (the [saved block](#saved-block) as `{text, revision, machine}`, or null), and
-`timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. Unknown facts
+`timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. In both views,
+`host` stays the actual hostname, `owner` is the machine that owns the run
+(the machine in `dispatch_host` while configured, else the default machine,
+or null when unset or routing is invalid), and `owned` is whether this host
+may write dispatch updates to the note (`true` on success, `false` for
+`not_writer` or `wrong_machine`, or null when routing is invalid; invalid
+routing also adds one warning to `list`). Unknown facts
 are null. Agent-authored strings come back exactly as stored, already
 inert. `changed: false` means the file was left byte-identical;
 `stale_run: true` means the update came from an older run and only

@@ -540,12 +540,13 @@ fn progress_and_report_artifact_stay_sparse_and_round_trip_through_show_and_list
         relative: "agents/2026/sase-k3.md".to_owned(),
         absolute: std::path::PathBuf::new(),
     };
+    let routing = super::ownership::MachineRouting::default();
     let initial = parse_note(&claimed()).expect("parse").note;
     assert_eq!(initial.facts.progress, None);
     assert_eq!(initial.facts.report_artifact, None);
     for view in [
-        note_json(&located, &initial),
-        list_row_json(&located, &initial),
+        note_json(&located, &initial, &routing),
+        list_row_json(&located, &initial, &routing),
     ] {
         assert_eq!(view["progress"], serde_json::Value::Null);
         assert_eq!(view["report_artifact"], serde_json::Value::Null);
@@ -572,7 +573,10 @@ fn progress_and_report_artifact_stay_sparse_and_round_trip_through_show_and_list
     );
     assert!(updated.contains("progress: Epic · 2/5\n"));
     assert!(updated.contains(&format!("report_artifact: {report_artifact}\n")));
-    for view in [note_json(&located, &note), list_row_json(&located, &note)] {
+    for view in [
+        note_json(&located, &note, &routing),
+        list_row_json(&located, &note, &routing),
+    ] {
         assert_eq!(view["progress"], progress);
         assert_eq!(view["report_artifact"], report_artifact);
     }
@@ -612,7 +616,10 @@ fn progress_and_report_artifact_stay_sparse_and_round_trip_through_show_and_list
     let note = parse_note(&cleared).expect("parse").note;
     assert_eq!(note.facts.progress, None);
     assert_eq!(note.facts.report_artifact, None);
-    for view in [note_json(&located, &note), list_row_json(&located, &note)] {
+    for view in [
+        note_json(&located, &note, &routing),
+        list_row_json(&located, &note, &routing),
+    ] {
         assert_eq!(view["progress"], serde_json::Value::Null);
         assert_eq!(view["report_artifact"], serde_json::Value::Null);
     }
@@ -655,10 +662,11 @@ fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
     };
     let claimed = claimed();
     assert_eq!(facts(&claimed).gate_id, None);
+    let routing = super::ownership::MachineRouting::default();
     let claimed_note = parse_note(&claimed).expect("parse").note;
     for view in [
-        note_json(&located, &claimed_note),
-        list_row_json(&located, &claimed_note),
+        note_json(&located, &claimed_note, &routing),
+        list_row_json(&located, &claimed_note, &routing),
     ] {
         assert_eq!(view["gate_id"], serde_json::Value::Null);
     }
@@ -692,8 +700,8 @@ fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
         set.text
     );
     for view in [
-        note_json(&located, &set.note),
-        list_row_json(&located, &set.note),
+        note_json(&located, &set.note, &routing),
+        list_row_json(&located, &set.note, &routing),
     ] {
         assert_eq!(view["gate_id"], gate_id);
     }
@@ -735,8 +743,8 @@ fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
     assert_eq!(cleared.events_added, 0);
     assert_eq!(cleared.note.facts.gate_id, None);
     for view in [
-        note_json(&located, &cleared.note),
-        list_row_json(&located, &cleared.note),
+        note_json(&located, &cleared.note, &routing),
+        list_row_json(&located, &cleared.note, &routing),
     ] {
         assert_eq!(view["gate_id"], serde_json::Value::Null);
     }

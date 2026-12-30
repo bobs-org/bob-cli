@@ -20,9 +20,10 @@ use crate::native::{
     note_queue::projection::Projection,
     ob,
     vault_rewrite::{self, TxnFailure},
+    vault_sync::hostname_slug,
 };
 
-use super::{note::Clock, requests::Notes};
+use super::{note::Clock, ownership::MachineRouting, requests::Notes};
 
 /// How long a write waits for the shared vault-maintenance lock.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
@@ -100,6 +101,7 @@ pub(crate) struct AgentsVault {
     pub(crate) folder: String,
     pub(crate) evidence_link_hosts: Vec<String>,
     pub(crate) machines: MachinesPin,
+    pub(crate) routing: MachineRouting,
     /// `agents.run_log`: whether runs may be filed in Agent Logs.
     pub(crate) run_log: bool,
     /// What is queued for the notes, once [`AgentsVault::with_queue`] has
@@ -114,11 +116,13 @@ impl AgentsVault {
             .map_err(|error| {
                 AgentsError::refused("config_invalid", error.to_string())
             })?;
+        let routing = MachineRouting::from_config(&settings, hostname_slug());
         Ok(Self {
             root: bob_dir,
             folder: settings.folder,
             evidence_link_hosts: settings.evidence_link_hosts,
             machines: settings.machines,
+            routing,
             run_log: settings.run_log,
             queued: None,
         })
@@ -184,6 +188,7 @@ impl AgentsVault {
                     .map(|host| (*host).to_owned())
                     .collect(),
             machines: MachinesPin::Unset,
+            routing: MachineRouting::default(),
             run_log: false,
             queued: None,
         }

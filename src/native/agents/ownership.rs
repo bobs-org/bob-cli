@@ -180,9 +180,10 @@ impl MachineRouting {
             ));
         }
         if !self.machines_are_set {
-            return writer_pin::check_writer(
+            return writer_pin::check_writer_on(
                 "agents.writer",
                 self.record.default.as_deref(),
+                &self.record.current_host,
             )
             .map_err(|refusal| {
                 AgentsError::refused("not_writer", refusal.message())
@@ -235,18 +236,50 @@ impl MachineRouting {
         self.require_owner(assignment.owner.as_deref())
     }
 
+    /// Configuration error on `agents.writer` or `agents.machines`, if any.
+    pub(crate) fn config_error(&self) -> Option<&str> {
+        self.config_error.as_deref()
+    }
+
+    /// Whether routing is valid and at least two machines are configured.
+    pub(crate) fn has_multiple_machines(&self) -> bool {
+        self.config_error.is_none() && self.record.configured.len() >= 2
+    }
+
     /// The machine that owns the run of a note with this `dispatch_host`:
-    /// that one while it is configured, else the default one.
+    /// that one while it is configured, else the default one, or `None` when
+    /// routing is invalid or no machine applies.
     pub(crate) fn note_owner(
         &self,
         dispatch_host: Option<&str>,
     ) -> Option<String> {
+        if self.config_error.is_some() {
+            return None;
+        }
         dispatch_host
             .map(|host| self.name_of(host).to_owned())
             .filter(|name| {
                 self.record.configured.iter().any(|item| item == name)
             })
             .or_else(|| self.record.default.clone())
+    }
+
+    /// Whether this host may write dispatch updates for a note with this
+    /// `dispatch_host`: `Some(true)` on success, `Some(false)` for
+    /// `not_writer` or `wrong_machine`, and `None` for invalid routing.
+    pub(crate) fn note_owned(
+        &self,
+        dispatch_host: Option<&str>,
+    ) -> Option<bool> {
+        match self.require_note_owner(dispatch_host) {
+            Ok(()) => Some(true),
+            Err(error)
+                if matches!(error.code, "not_writer" | "wrong_machine") =>
+            {
+                Some(false)
+            }
+            Err(_) => None,
+        }
     }
 
     pub(crate) fn require_note_owner(
@@ -438,5 +471,94 @@ mod tests {
             unset.require_owner(Some("athena")).unwrap_err().code,
             "not_writer"
         );
+    }
+
+    #[test]
+    fn note_owner_and_owned_follow_routing_and_go_null_when_invalid() {
+        let valid = config(WriterPin::Host("athena".to_owned()));
+        let athena = MachineRouting::from_config(&valid, "athena".to_owned());
+        let apollo =
+            MachineRouting::from_config(&valid, "rendezvous-local".to_owned());
+        let outsider = MachineRouting::from_config(&valid, "zeus".to_owned());
+
+        assert!(athena.has_multiple_machines());
+        assert_eq!(athena.config_error(), None);
+        assert_eq!(
+            athena.note_owner(Some("athena")).as_deref(),
+            Some("athena")
+        );
+        assert_eq!(athena.note_owned(Some("athena")), Some(true));
+        assert_eq!(
+            athena.note_owner(Some("apollo")).as_deref(),
+            Some("apollo")
+        );
+        assert_eq!(athena.note_owned(Some("apollo")), Some(false));
+        assert_eq!(
+            apollo.note_owner(Some("Rendezvous.local")).as_deref(),
+            Some("apollo")
+        );
+        assert_eq!(apollo.note_owned(Some("Rendezvous.local")), Some(true));
+        assert_eq!(athena.note_owner(Some("zeus")).as_deref(), Some("athena"));
+        assert_eq!(athena.note_owned(Some("zeus")), Some(true));
+        assert_eq!(apollo.note_owned(Some("zeus")), Some(false));
+        assert_eq!(athena.note_owner(None).as_deref(), Some("athena"));
+        assert_eq!(athena.note_owned(None), Some(true));
+        assert_eq!(
+            outsider.note_owner(Some("athena")).as_deref(),
+            Some("athena")
+        );
+        assert_eq!(outsider.note_owned(Some("athena")), Some(false));
+
+        // Legacy writer-only config (no machines list).
+        let writer_only = AgentsConfig {
+            writer: WriterPin::Host("athena".to_owned()),
+            machines: MachinesPin::Unset,
+            ..AgentsConfig::default()
+        };
+        let on_writer =
+            MachineRouting::from_config(&writer_only, "athena".to_owned());
+        let off_writer =
+            MachineRouting::from_config(&writer_only, "apollo".to_owned());
+        assert!(!on_writer.has_multiple_machines());
+        assert_eq!(on_writer.note_owner(None).as_deref(), Some("athena"));
+        assert_eq!(on_writer.note_owned(None), Some(true));
+        assert_eq!(off_writer.note_owner(None).as_deref(), Some("athena"));
+        assert_eq!(off_writer.note_owned(None), Some(false));
+
+        // Unset writer: owned is false (not_writer), never null.
+        let unset_with_machines = MachineRouting::from_config(
+            &config(WriterPin::Unset),
+            "athena".to_owned(),
+        );
+        assert_eq!(
+            unset_with_machines.note_owner(Some("athena")).as_deref(),
+            Some("athena")
+        );
+        assert_eq!(unset_with_machines.note_owned(Some("athena")), Some(false));
+        assert_eq!(unset_with_machines.note_owner(None), None);
+        assert_eq!(unset_with_machines.note_owned(None), Some(false));
+
+        // Invalid machines or invalid writer: both owner and owned are null.
+        let invalid_machines = MachineRouting::from_config(
+            &AgentsConfig {
+                writer: WriterPin::Host("athena".to_owned()),
+                machines: MachinesPin::Invalid("bad machines".to_owned()),
+                ..AgentsConfig::default()
+            },
+            "athena".to_owned(),
+        );
+        assert!(!invalid_machines.has_multiple_machines());
+        assert_eq!(invalid_machines.config_error(), Some("bad machines"));
+        assert_eq!(invalid_machines.note_owner(Some("athena")), None);
+        assert_eq!(invalid_machines.note_owned(Some("athena")), None);
+
+        let invalid_writer = MachineRouting::from_config(
+            &config(WriterPin::Invalid("bad writer".to_owned())),
+            "athena".to_owned(),
+        );
+        assert!(!invalid_writer.has_multiple_machines());
+        assert_eq!(invalid_writer.config_error(), Some("bad writer"));
+        assert_eq!(invalid_writer.note_owner(Some("athena")), None);
+        assert_eq!(invalid_writer.note_owned(Some("athena")), None);
     }
 }

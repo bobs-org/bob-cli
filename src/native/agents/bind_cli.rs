@@ -310,21 +310,15 @@ fn execute_bind(matches: &ArgMatches) -> i32 {
         Ok(plan) => plan,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
     };
-    if input.claim.is_some() {
-        let routing = match MachineRouting::load() {
-            Ok(routing) => routing,
-            Err(error) => {
-                return report_error(COMMAND_BIND, format, None, &error)
-            }
-        };
-        if let Err(error) = require_task_owner(
-            &routing,
+    if input.claim.is_some()
+        && let Err(error) = require_task_owner(
+            &vault.routing,
             &plan.residence.1,
             plan.report.line,
             &settings,
-        ) {
-            return report_error(COMMAND_BIND, format, None, &error);
-        }
+        )
+    {
+        return report_error(COMMAND_BIND, format, None, &error);
     }
     let queued = match carry_out(&vault, &settings, &plan, &input, now) {
         Ok(queued) => queued,
@@ -340,7 +334,8 @@ fn execute_bind(matches: &ArgMatches) -> i32 {
     plan.report.line =
         vault.file_line(&plan.report.residence, plan.report.line);
     if format == OutputFormat::Json {
-        let agent_note = bound_note_json(&vault.root, &plan.report);
+        let agent_note =
+            bound_note_json(&vault.root, &plan.report, &vault.routing);
         println!("{}", report_json(&plan.report, agent_note, queued));
     } else {
         let styler = Styler::detect();
@@ -509,6 +504,7 @@ fn report_json(
 fn bound_note_json(
     root: &Path,
     report: &BindReport,
+    routing: &MachineRouting,
 ) -> Option<serde_json::Value> {
     let located = Located {
         stem: report.stem.clone(),
@@ -517,7 +513,7 @@ fn bound_note_json(
     };
     let text = read_note(&located).ok()?;
     let parsed = parse_note(&text).ok()?;
-    Some(note_json(&located, &parsed.note))
+    Some(note_json(&located, &parsed.note, routing))
 }
 
 fn report_text(report: &BindReport, styler: &Styler) -> String {

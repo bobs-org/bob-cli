@@ -14,6 +14,7 @@ use super::{
         report_error, OutputFormat, ENVIRONMENT_HELP,
     },
     model::{AgentState, SCHEMA_VERSION},
+    ownership::MachineRouting,
     store::{clock_now, AgentsError},
 };
 use crate::native::style::Styler;
@@ -87,7 +88,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         Ok(report) => report,
         Err(error) => return fail(&error),
     };
-    print_settle(format, &report, "accepted")
+    print_settle(format, &report, &vault.routing, "accepted")
 }
 
 pub(super) fn expect_state(matches: &ArgMatches) -> Option<AgentState> {
@@ -99,6 +100,7 @@ pub(super) fn expect_state(matches: &ArgMatches) -> Option<AgentState> {
 pub(super) fn print_settle(
     format: OutputFormat,
     report: &AcceptReport,
+    routing: &MachineRouting,
     done_word: &str,
 ) -> i32 {
     let path = report.located.relative.clone();
@@ -111,7 +113,7 @@ pub(super) fn print_settle(
             "state_before": report.state_before.as_str(),
             "state": report.note.facts.state.as_str(),
             "task_changed": report.task_changed,
-            "agent_note": note_json(&report.located, &report.note),
+            "agent_note": note_json(&report.located, &report.note, routing),
         });
         if let Some(kind) = report.task_left_open {
             payload["task_left_open"] = json!(kind);

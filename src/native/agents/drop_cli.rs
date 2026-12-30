@@ -120,7 +120,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             keep_recipe: matches.get_flag("keep-recipe"),
         };
         return match execute_log(matches, input) {
-            Ok(report) => print_log(format, &report),
+            Ok((report, routing)) => print_log(format, &report, &routing),
             Err(error) => fail(&error),
         };
     }
@@ -177,10 +177,14 @@ fn execute(matches: &ArgMatches) -> i32 {
         task_left_open: None,
         close_after: None,
     };
-    print_drop(format, &report)
+    print_drop(format, &report, &vault.routing)
 }
 
-fn print_drop(format: OutputFormat, report: &AcceptReport) -> i32 {
+fn print_drop(
+    format: OutputFormat,
+    report: &AcceptReport,
+    routing: &MachineRouting,
+) -> i32 {
     let path = report.located.relative.clone();
     if format == OutputFormat::Json {
         println!(
@@ -192,7 +196,7 @@ fn print_drop(format: OutputFormat, report: &AcceptReport) -> i32 {
                 "changed": report.changed,
                 "state_before": report.state_before.as_str(),
                 "state": report.note.facts.state.as_str(),
-                "agent_note": note_json(&report.located, &report.note),
+                "agent_note": note_json(&report.located, &report.note, routing),
             })
         );
         return 0;
@@ -215,15 +219,19 @@ fn print_drop(format: OutputFormat, report: &AcceptReport) -> i32 {
 fn execute_log(
     matches: &ArgMatches,
     input: LogInput<'_>,
-) -> Result<LogReport, AgentsError> {
-    let routing = MachineRouting::load()?;
+) -> Result<(LogReport, MachineRouting), AgentsError> {
     let (vault, _lock) = open_for_writing(matches)?;
-    log_run(&vault, &routing, input, &clock_now())
+    let report = log_run(&vault, &vault.routing, input, &clock_now())?;
+    Ok((report, vault.routing))
 }
 
-fn print_log(format: OutputFormat, report: &LogReport) -> i32 {
+fn print_log(
+    format: OutputFormat,
+    report: &LogReport,
+    routing: &MachineRouting,
+) -> i32 {
     if format == OutputFormat::Json {
-        println!("{}", log_json(report));
+        println!("{}", log_json(report, routing));
     } else {
         print!("{}", log_text(report, &Styler::detect()));
     }
@@ -231,7 +239,7 @@ fn print_log(format: OutputFormat, report: &LogReport) -> i32 {
 }
 
 /// The drop payload plus `log`.
-fn log_json(report: &LogReport) -> serde_json::Value {
+fn log_json(report: &LogReport, routing: &MachineRouting) -> serde_json::Value {
     json!({
         "ok": true,
         "schema_version": SCHEMA_VERSION,
@@ -250,7 +258,7 @@ fn log_json(report: &LogReport) -> serde_json::Value {
             "may_be_running": report.may_be_running,
             "owner": report.owner,
         },
-        "agent_note": note_json(&report.located, &report.note),
+        "agent_note": note_json(&report.located, &report.note, routing),
     })
 }
 

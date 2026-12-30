@@ -184,7 +184,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                     "requested_at": change.requested_at,
                     "feedback": change.feedback,
                 })),
-                "agent_note": note_json(&located, &outcome.note),
+                "agent_note": note_json(&located, &outcome.note, &vault.routing),
             })
         );
         return 0;

@@ -2770,3 +2770,710 @@ fn a_malformed_writer_refuses_dispatch_but_not_manual_binds() {
     assert_success(&list);
     assert_eq!(json(&list)["count"], 1);
 }
+
+const TWO_MACHINES: &str = "\
+agents:
+  writer: athena
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      key: t
+    - name: apollo
+      hosts: [rendezvous-local, mac]
+      label: rendezvous server
+      color: orange
+      key: p
+";
+
+const ONE_MACHINE: &str = "\
+agents:
+  writer: athena
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      key: t
+";
+
+const UNSET_WRITER_WITH_MACHINES: &str = "\
+agents:
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      key: t
+    - name: apollo
+      hosts: [rendezvous-local, mac]
+      label: rendezvous server
+      color: orange
+      key: p
+";
+
+const INVALID_MACHINES: &str = "\
+agents:
+  writer: athena
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+    - name: athena
+      label: duplicate
+      color: orange
+";
+
+fn dispatch_note(
+    stem: &str,
+    run: &str,
+    host: &str,
+    dispatch_host: Option<&str>,
+    state_since: &str,
+) -> String {
+    let dispatch_line = dispatch_host
+        .map(|value| format!("dispatch_host: {value}\n"))
+        .unwrap_or_default();
+    let minute = format!("{} {}", &state_since[..10], &state_since[11..16]);
+    format!(
+        "---
+parent: \"[[work]]\"
+agent: {stem}
+run: {run}
+task: \"[[work#^{stem}]]\"
+project: bob-cli
+mode: direct
+origin: dispatch
+state: running
+state_since: \"{state_since}\"
+model: opus
+host: {host}
+launched_at: \"{state_since}\"
+ended_at:
+outcome:
+summary:
+verify:
+evidence: 0
+content: agent-authored
+request: {run}
+{dispatch_line}bead: {stem}
+---
+<!-- bob:agent:begin v1 -->
+> [!info] ● Running · since {minute}
+
+**Timeline**
+
+- *{minute}* — running
+<!-- bob:agent:end -->
+
+## Notes
+"
+    )
+}
+
+fn owner_vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-owner-{tag}"));
+    write_note(
+        vault.path(),
+        "agents/2026/run-athena.md",
+        &dispatch_note(
+            "run-athena",
+            "req-athena",
+            "athena",
+            Some("athena"),
+            "2026-12-14T18:36:00+00:00",
+        ),
+    );
+    write_note(
+        vault.path(),
+        "agents/2026/run-apollo.md",
+        &dispatch_note(
+            "run-apollo",
+            "req-apollo",
+            "rendezvous-local",
+            Some("apollo"),
+            "2026-12-14T18:35:00+00:00",
+        ),
+    );
+    write_note(
+        vault.path(),
+        "agents/2026/run-old-name.md",
+        &dispatch_note(
+            "run-old-name",
+            "req-old",
+            "rendezvous-local",
+            Some("mac"),
+            "2026-12-14T18:34:00+00:00",
+        ),
+    );
+    write_note(
+        vault.path(),
+        "agents/2026/run-retired.md",
+        &dispatch_note(
+            "run-retired",
+            "req-retired",
+            "zeus",
+            Some("zeus"),
+            "2026-12-14T18:33:00+00:00",
+        ),
+    );
+    write_note(
+        vault.path(),
+        "agents/2026/run-legacy.md",
+        &dispatch_note(
+            "run-legacy",
+            "req-legacy",
+            "athena",
+            None,
+            "2026-12-14T18:32:00+00:00",
+        ),
+    );
+    write_note(
+        vault.path(),
+        "agents/2026/manual-bind.md",
+        &RUNNING
+            .replace("agent: bob-cli-k3", "agent: manual-bind")
+            .replace("host: athena", "host: apollo")
+            .replace("2026-12-14T18:33:00+00:00", "2026-12-14T18:31:00+00:00")
+            .replace("2026-12-14 18:33", "2026-12-14 18:31"),
+    );
+    vault
+}
+
+#[test]
+fn list_and_show_report_owner_and_owned_matching_dispatch_update() {
+    let vault = owner_vault("matrix");
+    let notes = [
+        ("run-athena", "req-athena", Some("req-athena"), "athena"),
+        (
+            "run-apollo",
+            "req-apollo",
+            Some("req-apollo"),
+            "rendezvous-local",
+        ),
+        (
+            "run-old-name",
+            "req-old",
+            Some("req-old"),
+            "rendezvous-local",
+        ),
+        ("run-retired", "req-retired", Some("req-retired"), "zeus"),
+        ("run-legacy", "req-legacy", Some("req-legacy"), "athena"),
+        ("manual-bind", "run-7f3a", None, "apollo"),
+    ];
+
+    type Expectations<'a> = [(&'a str, Option<&'a str>, Option<bool>); 6];
+    let cases: [(&str, &str, &str, usize, Expectations<'_>); 8] = [
+        (
+            "athena on two machines",
+            "athena",
+            TWO_MACHINES,
+            0,
+            [
+                ("run-athena", Some("athena"), Some(true)),
+                ("run-apollo", Some("apollo"), Some(false)),
+                ("run-old-name", Some("apollo"), Some(false)),
+                ("run-retired", Some("athena"), Some(true)),
+                ("run-legacy", Some("athena"), Some(true)),
+                ("manual-bind", Some("athena"), Some(true)),
+            ],
+        ),
+        (
+            "apollo on two machines",
+            "apollo",
+            TWO_MACHINES,
+            0,
+            [
+                ("run-athena", Some("athena"), Some(false)),
+                ("run-apollo", Some("apollo"), Some(true)),
+                ("run-old-name", Some("apollo"), Some(true)),
+                ("run-retired", Some("athena"), Some(false)),
+                ("run-legacy", Some("athena"), Some(false)),
+                ("manual-bind", Some("athena"), Some(false)),
+            ],
+        ),
+        (
+            "apollo via hostname in hosts",
+            "rendezvous-local",
+            TWO_MACHINES,
+            0,
+            [
+                ("run-athena", Some("athena"), Some(false)),
+                ("run-apollo", Some("apollo"), Some(true)),
+                ("run-old-name", Some("apollo"), Some(true)),
+                ("run-retired", Some("athena"), Some(false)),
+                ("run-legacy", Some("athena"), Some(false)),
+                ("manual-bind", Some("athena"), Some(false)),
+            ],
+        ),
+        (
+            "unlisted host on two machines",
+            "outsider",
+            TWO_MACHINES,
+            0,
+            [
+                ("run-athena", Some("athena"), Some(false)),
+                ("run-apollo", Some("apollo"), Some(false)),
+                ("run-old-name", Some("apollo"), Some(false)),
+                ("run-retired", Some("athena"), Some(false)),
+                ("run-legacy", Some("athena"), Some(false)),
+                ("manual-bind", Some("athena"), Some(false)),
+            ],
+        ),
+        (
+            "unset writer and no machines",
+            "athena",
+            "agents: {}\n",
+            0,
+            [
+                ("run-athena", None, Some(false)),
+                ("run-apollo", None, Some(false)),
+                ("run-old-name", None, Some(false)),
+                ("run-retired", None, Some(false)),
+                ("run-legacy", None, Some(false)),
+                ("manual-bind", None, Some(false)),
+            ],
+        ),
+        (
+            "unset writer with configured machines",
+            "athena",
+            UNSET_WRITER_WITH_MACHINES,
+            0,
+            [
+                ("run-athena", Some("athena"), Some(false)),
+                ("run-apollo", Some("apollo"), Some(false)),
+                ("run-old-name", Some("apollo"), Some(false)),
+                ("run-retired", None, Some(false)),
+                ("run-legacy", None, Some(false)),
+                ("manual-bind", None, Some(false)),
+            ],
+        ),
+        (
+            "invalid machines list",
+            "athena",
+            INVALID_MACHINES,
+            1,
+            [
+                ("run-athena", None, None),
+                ("run-apollo", None, None),
+                ("run-old-name", None, None),
+                ("run-retired", None, None),
+                ("run-legacy", None, None),
+                ("manual-bind", None, None),
+            ],
+        ),
+        (
+            "invalid writer",
+            "athena",
+            "agents:\n  writer: [athena]\n",
+            1,
+            [
+                ("run-athena", None, None),
+                ("run-apollo", None, None),
+                ("run-old-name", None, None),
+                ("run-retired", None, None),
+                ("run-legacy", None, None),
+                ("manual-bind", None, None),
+            ],
+        ),
+    ];
+
+    for (label, host, config, warning_count, expected) in cases {
+        let listed =
+            agents_on(vault.path(), host, config, &[], &["list", "-f", "json"]);
+        assert_success(&listed);
+        let list_report = json(&listed);
+        let warnings = list_report["warnings"].as_array().expect("warnings");
+        assert_eq!(warnings.len(), warning_count, "{label}: {warnings:?}");
+        let rows = list_report["agents"].as_array().expect("rows");
+        assert_eq!(rows.len(), notes.len(), "{label}");
+
+        for (stem, expected_owner, expected_owned) in expected {
+            let (_, run, request, expected_host) = notes
+                .iter()
+                .find(|(name, ..)| *name == stem)
+                .expect("note metadata");
+            let row = rows
+                .iter()
+                .find(|row| row["stem"] == stem)
+                .expect("list row");
+            let expected_owner_json = expected_owner
+                .map_or(Value::Null, |value| Value::String(value.to_owned()));
+            let expected_owned_json =
+                expected_owned.map_or(Value::Null, Value::Bool);
+
+            assert_eq!(row["host"], *expected_host, "{label} / {stem}");
+            assert_eq!(row["owner"], expected_owner_json, "{label} / {stem}");
+            assert_eq!(row["owned"], expected_owned_json, "{label} / {stem}");
+
+            let shown = agents_on(
+                vault.path(),
+                host,
+                config,
+                &[],
+                &["show", "-a", stem, "-f", "json"],
+            );
+            assert_success(&shown);
+            let note = &json(&shown)["agent_note"];
+            assert_eq!(note["host"], *expected_host, "{label} / {stem}");
+            assert_eq!(note["owner"], expected_owner_json, "{label} / {stem}");
+            assert_eq!(note["owned"], expected_owned_json, "{label} / {stem}");
+
+            // Dispatch update without any facts must agree with `owned`.
+            let mut probe_args = vec![
+                "update", "-a", stem, "-r", run, "-O", "dispatch", "-f", "json",
+            ];
+            if let Some(req) = request {
+                probe_args.extend(["-q", req]);
+            }
+            let probe = agents_on(vault.path(), host, config, &[], &probe_args);
+            let probe_json = json(&probe);
+            match expected_owned {
+                Some(true) => {
+                    assert_success(&probe);
+                    assert_eq!(
+                        probe_json["changed"], false,
+                        "{label} / {stem}"
+                    );
+                    assert_eq!(
+                        probe_json["agent_note"]["owner"], expected_owner_json,
+                        "{label} / {stem}"
+                    );
+                    assert_eq!(
+                        probe_json["agent_note"]["owned"], true,
+                        "{label} / {stem}"
+                    );
+                }
+                Some(false) => {
+                    assert_eq!(
+                        probe.status.code(),
+                        Some(2),
+                        "{label} / {stem}: {}",
+                        format_output(&probe)
+                    );
+                    let code = probe_json["error"]["code"]
+                        .as_str()
+                        .expect("error code");
+                    assert!(
+                        matches!(code, "not_writer" | "wrong_machine"),
+                        "{label} / {stem}: got {code}"
+                    );
+                }
+                None => {
+                    assert_eq!(
+                        probe.status.code(),
+                        Some(2),
+                        "{label} / {stem}: {}",
+                        format_output(&probe)
+                    );
+                    assert_eq!(
+                        probe_json["error"]["code"], "config_invalid",
+                        "{label} / {stem}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Config that AgentsVault::open cannot read still fails with config_invalid.
+    for args in [
+        &["list", "-f", "json"][..],
+        &["show", "-a", "run-athena", "-f", "json"],
+    ] {
+        let broken =
+            agents_on(vault.path(), "athena", "agents: [1]\n", &[], args);
+        assert_eq!(broken.status.code(), Some(2), "{args:?}");
+        assert_eq!(json(&broken)["error"]["code"], "config_invalid");
+    }
+}
+
+#[test]
+fn list_and_show_text_name_dispatch_owners_only() {
+    let vault = owner_vault("text");
+
+    // Two machines: list adds @<owner> after project for dispatch notes only.
+    let list_two = agents_on(
+        vault.path(),
+        "athena",
+        TWO_MACHINES,
+        &[("COLUMNS", "120")],
+        &["list"],
+    );
+    assert_success(&list_two);
+    let text = stdout(&list_two);
+    assert!(
+        text.contains("run-athena")
+            && text.contains("bob-cli · @athena · [[work#^run-athena]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("run-apollo")
+            && text.contains("bob-cli · @apollo · [[work#^run-apollo]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("run-old-name")
+            && text.contains("bob-cli · @apollo · [[work#^run-old-name]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("run-retired")
+            && text.contains("bob-cli · @athena · [[work#^run-retired]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("run-legacy")
+            && text.contains("bob-cli · @athena · [[work#^run-legacy]]"),
+        "{text}"
+    );
+    let manual_line = text
+        .lines()
+        .find(|line| line.contains("manual-bind"))
+        .expect("manual row");
+    assert!(
+        manual_line.contains("bob-cli · [[work#^gkeep-images]]"),
+        "{manual_line}"
+    );
+    assert!(!manual_line.contains('@'), "{manual_line}");
+
+    // One machine or writer-only: list omits @<owner>, show still prints owner for dispatch.
+    for config in [ONE_MACHINE, "agents:\n  writer: athena\n"] {
+        let list_one =
+            agents_on(vault.path(), "athena", config, &[], &["list"]);
+        assert_success(&list_one);
+        assert!(!stdout(&list_one).contains('@'), "{}", stdout(&list_one));
+
+        let show_dispatch = agents_on(
+            vault.path(),
+            "athena",
+            config,
+            &[],
+            &["show", "-a", "run-athena"],
+        );
+        assert_success(&show_dispatch);
+        assert!(
+            stdout(&show_dispatch).contains("  owner     athena\n"),
+            "{}",
+            stdout(&show_dispatch)
+        );
+    }
+
+    // Show on a dispatch note on apollo keeps host as hostname and names owner.
+    let show_apollo = agents_on(
+        vault.path(),
+        "athena",
+        TWO_MACHINES,
+        &[],
+        &["show", "-a", "run-apollo"],
+    );
+    assert_success(&show_apollo);
+    let apollo_text = stdout(&show_apollo);
+    assert!(
+        apollo_text.contains("  host      rendezvous-local\n"),
+        "{apollo_text}"
+    );
+    assert!(
+        apollo_text.contains("  owner     apollo\n"),
+        "{apollo_text}"
+    );
+
+    // Show on a manual bind prints no owner row.
+    let show_manual = agents_on(
+        vault.path(),
+        "athena",
+        TWO_MACHINES,
+        &[],
+        &["show", "-a", "manual-bind"],
+    );
+    assert_success(&show_manual);
+    assert!(
+        !stdout(&show_manual).contains("  owner "),
+        "{}",
+        stdout(&show_manual)
+    );
+
+    // Invalid routing: no @<owner>, one warning in list, no owner row in show.
+    let list_bad =
+        agents_on(vault.path(), "athena", INVALID_MACHINES, &[], &["list"]);
+    assert_success(&list_bad);
+    let bad_text = stdout(&list_bad);
+    assert!(!bad_text.contains('@'), "{bad_text}");
+    assert_eq!(
+        bad_text
+            .lines()
+            .filter(|line| line.starts_with("warning: "))
+            .count(),
+        1,
+        "{bad_text}"
+    );
+    let show_bad = agents_on(
+        vault.path(),
+        "athena",
+        INVALID_MACHINES,
+        &[],
+        &["show", "-a", "run-athena"],
+    );
+    assert_success(&show_bad);
+    assert!(
+        !stdout(&show_bad).contains("  owner "),
+        "{}",
+        stdout(&show_bad)
+    );
+}
+
+#[test]
+fn bind_accept_drop_and_redo_share_owner_and_owned_in_agent_note() {
+    let vault = TempDir::new("bob-cli-agents-owner-shared");
+    write_note(
+        vault.path(),
+        "work.md",
+        "- [ ] #task Fix the owner view #agent ^owner-view\n  ```sase @apollo\n  #plan\n  ```\n",
+    );
+    let config = format!("{TWO_MACHINES}  run_log: true\n");
+
+    // Claim on apollo -> owner apollo, owned true on apollo.
+    let claim = agents_on(
+        vault.path(),
+        "apollo",
+        &config,
+        &[],
+        &[
+            "bind",
+            "-t",
+            "work:owner-view",
+            "-a",
+            "sase-ov",
+            "-s",
+            "claimed",
+            "-o",
+            "dispatch",
+            "-q",
+            "req-ov",
+            "-B",
+            "sase-ov",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&claim);
+    let claim_note = &json(&claim)["agent_note"];
+    assert_eq!(claim_note["owner"], "apollo");
+    assert_eq!(claim_note["owned"], true);
+
+    // Move to review via update on apollo.
+    let review = agents_on(
+        vault.path(),
+        "apollo",
+        &config,
+        &[],
+        &[
+            "update", "-a", "sase-ov", "-r", "req-ov", "-O", "dispatch", "-q",
+            "req-ov", "-s", "review", "-o", "done", "-f", "json",
+        ],
+    );
+    assert_success(&review);
+    assert_eq!(json(&review)["agent_note"]["owner"], "apollo");
+    assert_eq!(json(&review)["agent_note"]["owned"], true);
+
+    // Redo on athena -> owner apollo, owned false.
+    let feedback = vault.path().join("feedback.txt");
+    fs::write(&feedback, "Add a test for old names\n").expect("feedback");
+    let redo = agents_on(
+        vault.path(),
+        "athena",
+        &config,
+        &[],
+        &[
+            "redo",
+            "-a",
+            "sase-ov",
+            "-F",
+            feedback.to_str().expect("utf8"),
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&redo);
+    assert_eq!(json(&redo)["agent_note"]["owner"], "apollo");
+    assert_eq!(json(&redo)["agent_note"]["owned"], false);
+
+    // Accept on athena -> owner apollo, owned false.
+    let accept = agents_on(
+        vault.path(),
+        "athena",
+        &config,
+        &[],
+        &["accept", "-a", "sase-ov", "-f", "json"],
+    );
+    assert_success(&accept);
+    assert_eq!(json(&accept)["agent_note"]["owner"], "apollo");
+    assert_eq!(json(&accept)["agent_note"]["owned"], false);
+
+    // Second task for drop --log and plain drop.
+    write_note(
+        vault.path(),
+        "work2.md",
+        "- [ ] #task Drop test #agent ^drop-test\n  ```sase @apollo\n  #plan\n  ```\n",
+    );
+    assert_success(&agents_on(
+        vault.path(),
+        "apollo",
+        &config,
+        &[],
+        &[
+            "bind",
+            "-t",
+            "work2:drop-test",
+            "-a",
+            "sase-drop",
+            "-s",
+            "claimed",
+            "-o",
+            "dispatch",
+            "-q",
+            "req-drop",
+            "-B",
+            "sase-drop",
+        ],
+    ));
+    assert_success(&agents_on(
+        vault.path(),
+        "apollo",
+        &config,
+        &[],
+        &[
+            "update",
+            "-a",
+            "sase-drop",
+            "-r",
+            "req-drop",
+            "-O",
+            "dispatch",
+            "-q",
+            "req-drop",
+            "-s",
+            "failed",
+        ],
+    ));
+    let logged = agents_on(
+        vault.path(),
+        "athena",
+        &config,
+        &[],
+        &["drop", "-a", "sase-drop", "--log", "-f", "json"],
+    );
+    assert_success(&logged);
+    let logged_json = json(&logged);
+    assert_eq!(logged_json["log"]["owner"], "apollo");
+    assert_eq!(logged_json["agent_note"]["owner"], "apollo");
+    assert_eq!(logged_json["agent_note"]["owned"], false);
+
+    let dropped = agents_on(
+        vault.path(),
+        "apollo",
+        &config,
+        &[],
+        &["drop", "-a", "sase-drop", "-f", "json"],
+    );
+    assert_success(&dropped);
+    assert_eq!(json(&dropped)["agent_note"]["owner"], "apollo");
+    assert_eq!(json(&dropped)["agent_note"]["owned"], true);
+}

@@ -786,6 +786,9 @@ fn execute_list(matches: &ArgMatches) -> i32 {
     };
     let mut rows = Vec::new();
     let mut warnings = Vec::new();
+    if let Some(error) = vault.routing.config_error() {
+        warnings.push(error.to_owned());
+    }
     for located in notes {
         let text = match fs::read_to_string(&located.absolute) {
             Ok(text) => text,
@@ -814,7 +817,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
     if format == OutputFormat::Json {
         let agents: Vec<Value> = rows
             .iter()
-            .map(|row| list_row_json(&row.located, &row.note))
+            .map(|row| list_row_json(&row.located, &row.note, &vault.routing))
             .collect();
         println!(
             "{}",
@@ -831,12 +834,22 @@ fn execute_list(matches: &ArgMatches) -> i32 {
     }
     print!(
         "{}",
-        list_text(&vault.folder, &rows, &warnings, &Styler::detect())
+        list_text(
+            &vault.folder,
+            &rows,
+            &vault.routing,
+            &warnings,
+            &Styler::detect()
+        )
     );
     0
 }
 
-pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
+pub(super) fn list_row_json(
+    located: &Located,
+    note: &AgentNote,
+    routing: &MachineRouting,
+) -> Value {
     let facts = &note.facts;
     let view = json!({
         "stem": located.stem,
@@ -870,12 +883,17 @@ pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "for_bead": facts.for_bead,
         "for_bead_state": facts.for_bead_state,
     });
-    with_log(with_task_changes(view, facts), facts)
+    with_owner(
+        with_log(with_task_changes(view, facts), facts),
+        facts,
+        routing,
+    )
 }
 
 fn list_text(
     folder: &str,
     rows: &[ListRow],
+    routing: &MachineRouting,
     warnings: &[String],
     styler: &Styler,
 ) -> String {
@@ -883,6 +901,7 @@ fn list_text(
     if rows.is_empty() {
         out.push_str(&format!("No agent notes under {folder}/.\n"));
     } else {
+        let show_owner = routing.has_multiple_machines();
         let state_width = rows
             .iter()
             .map(|row| state_label(row.note.facts.state).chars().count())
@@ -907,6 +926,9 @@ fn list_text(
             if let Some(project) = &facts.project {
                 detail.push(project.clone());
             }
+            if show_owner && let Some(owner) = dispatch_owner(facts, routing) {
+                detail.push(format!("@{owner}"));
+            }
             if let Some(task) = &facts.task {
                 detail.push(task.clone());
             }
@@ -930,9 +952,11 @@ fn list_text(
 fn execute_show(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let stem = agent_stem(matches);
-    let located = match open_settled(matches)
-        .and_then(|vault| vault.locate(&stem))
-    {
+    let vault = match open_settled(matches) {
+        Ok(vault) => vault,
+        Err(error) => return report_error(COMMAND_SHOW, format, None, &error),
+    };
+    let located = match vault.locate(&stem) {
         Ok(located) => located,
         Err(error) => return report_error(COMMAND_SHOW, format, None, &error),
     };
@@ -964,17 +988,25 @@ fn execute_show(matches: &ArgMatches) -> i32 {
             json!({
                 "ok": true,
                 "schema_version": SCHEMA_VERSION,
-                "agent_note": note_json(&located, &note),
+                "agent_note": note_json(&located, &note, &vault.routing),
             })
         );
     } else {
-        print!("{}", show_text(&located, &note, &Styler::detect()));
+        print!(
+            "{}",
+            show_text(&located, &note, &vault.routing, &Styler::detect())
+        );
     }
     0
 }
 
-/// The full JSON view of one note, shared by `show` and `update`.
-pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
+/// The full JSON view of one note, shared by `show`, `update`, `bind`,
+/// `accept`, `drop`, and `redo`.
+pub(super) fn note_json(
+    located: &Located,
+    note: &AgentNote,
+    routing: &MachineRouting,
+) -> Value {
     let facts = &note.facts;
     let (items, no_evidence) = match &note.evidence {
         Evidence::Unreported => (Vec::new(), None),
@@ -1049,12 +1081,27 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "no_evidence": no_evidence,
         "timeline": timeline,
     });
-    let mut view = with_log(with_task_changes(view, facts), facts);
+    let mut view = with_owner(
+        with_log(with_task_changes(view, facts), facts),
+        facts,
+        routing,
+    );
     view["saved_recipe"] = json!(note.saved_recipe().map(|recipe| json!({
         "text": recipe.text,
         "revision": recipe.revision(),
         "machine": recipe.machine,
     })));
+    view
+}
+
+/// Add `owner` and `owned` from machine routing to a view of a note.
+fn with_owner(
+    mut view: Value,
+    facts: &AgentFacts,
+    routing: &MachineRouting,
+) -> Value {
+    view["owner"] = json!(routing.note_owner(facts.dispatch_host.as_deref()));
+    view["owned"] = json!(routing.note_owned(facts.dispatch_host.as_deref()));
     view
 }
 
@@ -1130,7 +1177,25 @@ fn logged_text(facts: &AgentFacts) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
+/// The owning machine to display in text views: only for dispatch notes,
+/// since a manual bind's `owner` is only the default machine.
+fn dispatch_owner(
+    facts: &AgentFacts,
+    routing: &MachineRouting,
+) -> Option<String> {
+    if facts.origin.as_deref() == Some(AgentOrigin::Dispatch.as_str()) {
+        routing.note_owner(facts.dispatch_host.as_deref())
+    } else {
+        None
+    }
+}
+
+fn show_text(
+    located: &Located,
+    note: &AgentNote,
+    routing: &MachineRouting,
+    styler: &Styler,
+) -> String {
     let facts = &note.facts;
     let mut out = format!("{}\n", styler.bold(&located.relative));
     let state = match facts.state_since.as_deref() {
@@ -1169,6 +1234,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("origin", facts.origin.clone()),
         ("model", facts.model.clone()),
         ("host", facts.host.clone()),
+        ("owner", dispatch_owner(facts, routing)),
         ("launched", facts.launched_at.as_deref().map(short_instant)),
         ("ended", facts.ended_at.as_deref().map(short_instant)),
         (
@@ -1297,17 +1363,6 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         }
     };
     if request.dispatch {
-        let routing = match MachineRouting::load() {
-            Ok(routing) => routing,
-            Err(error) => {
-                return report_error(
-                    COMMAND_UPDATE,
-                    format,
-                    Some(&path),
-                    &error,
-                )
-            }
-        };
         let parsed = match parse_note(&text) {
             Ok(parsed) => parsed,
             Err(damage) => {
@@ -1319,7 +1374,8 @@ fn execute_update(matches: &ArgMatches) -> i32 {
                 )
             }
         };
-        if let Err(error) = routing
+        if let Err(error) = vault
+            .routing
             .require_note_owner(parsed.note.facts.dispatch_host.as_deref())
         {
             return report_error(COMMAND_UPDATE, format, Some(&path), &error);
@@ -1365,7 +1421,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
                     .evidence
                     .as_ref()
                     .map_or_else(Vec::new, |evidence| evidence.warnings.clone()),
-                "agent_note": note_json(&located, &outcome.note),
+                "agent_note": note_json(&located, &outcome.note, &vault.routing),
             })
         );
         return 0;
