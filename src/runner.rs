@@ -2175,6 +2175,15 @@ const SUBCOMMANDS: &[Subcommand] = &[
         }),
     },
     Subcommand {
+        name: "capture-split",
+        about: "Take the capture at the cursor off a bulk draft",
+        section: Section::CaptureProtocol,
+        target: Target::Leaf(Leaf {
+            native_command: NativeCommand::CaptureSplit,
+            script_command: None,
+        }),
+    },
+    Subcommand {
         name: "capture-targets",
         about: "List capture routes for inbox, area, project, and record notes",
         section: Section::CaptureProtocol,
@@ -3540,6 +3549,7 @@ mod tests {
             NativeCommand::CaptureRelated,
             NativeCommand::CaptureRewrite,
             NativeCommand::CaptureSections,
+            NativeCommand::CaptureSplit,
             NativeCommand::CaptureTargets,
             NativeCommand::CaptureTaskId,
             NativeCommand::CaptureDrawers,

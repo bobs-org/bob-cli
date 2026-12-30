@@ -603,9 +603,9 @@ fn safe_rows_only_omit_missing_ids() {
 }
 
 #[test]
-fn capture_parse_and_rewrite_share_the_text_slot() {
+fn commands_that_take_a_draft_share_the_text_slot() {
     let fixture = fixture();
-    for command in ["capture-parse", "capture-rewrite"] {
+    for command in ["capture-parse", "capture-rewrite", "capture-split"] {
         let output =
             complete(&fixture, &["bob", command, "fix", "it", "@dev:"]);
         assert_success(&output);

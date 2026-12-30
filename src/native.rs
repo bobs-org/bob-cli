@@ -58,6 +58,7 @@ mod capture_rewrite;
 mod capture_schedule_log;
 mod capture_sections;
 mod capture_shape;
+mod capture_split;
 mod capture_targets;
 mod capture_task_id;
 mod capture_task_toggle;
@@ -303,6 +304,7 @@ pub(crate) enum NativeCommand {
     CaptureRelated,
     CaptureRewrite,
     CaptureSections,
+    CaptureSplit,
     CaptureTargets,
     CaptureTaskId,
     CaptureDrawers,
@@ -471,6 +473,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::CaptureRelated => capture_related::run(args),
         NativeCommand::CaptureRewrite => capture_rewrite::run(args),
         NativeCommand::CaptureSections => capture_sections::run(args),
+        NativeCommand::CaptureSplit => capture_split::run(args),
         NativeCommand::CaptureTargets => capture_targets::run(args),
         NativeCommand::CaptureTaskId => capture_task_id::run(args),
         NativeCommand::CaptureDraft => capture_draft::run(args),

@@ -205,6 +205,20 @@ fn capture_rewrite_unknown_long_flag_is_rejected_with_json() {
 }
 
 #[test]
+fn capture_split_unknown_long_flag_is_rejected_with_json() {
+    let output = bob_command()
+        .args(["capture-split", "-c", "0", "-f", "json", "--bogus", "hi"])
+        .output()
+        .expect("run capture-split with unknown flag");
+
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .expect("guard rejection should be JSON");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["error"], "unexpected argument '--bogus' found");
+}
+
+#[test]
 fn capture_templates_save_guard_json_carries_a_stable_code() {
     let output = bob_command()
         .arg("capture-templates")

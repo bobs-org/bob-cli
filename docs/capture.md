@@ -94,6 +94,7 @@ workflow guide.
 - [`bob capture-complete`](#bob-capture-complete)
 - [Task picker scope](#task-picker-scope)
 - [`bob capture-draft`](#bob-capture-draft)
+- [`bob capture-split`](#bob-capture-split)
 - [Discovery commands](#discovery-commands)
 - [`bob capture-templates`](#bob-capture-templates)
 - [`bob capture-task-id`](#bob-capture-task-id)
@@ -13381,8 +13382,8 @@ shares the phase-grammar tokenizer and `@token` classification with
 `bob capture-parse`, so a completion can never disagree with the marker
 highlighting derived from that command; it never independently reparses marker
 prefixes. Shell completion is another thin client of this service: `TEXT` on
-`capture`, `capture-parse`, and `capture-rewrite` completes markers through
-the same extraction (see `docs/completion.md` Capture markers). `--cursor`/`-c` is required and must be a UTF-8 byte offset on a
+`capture`, `capture-parse`, `capture-rewrite`, and `capture-split` completes
+markers through the same extraction (see `docs/completion.md` Capture markers). `--cursor`/`-c` is required and must be a UTF-8 byte offset on a
 character boundary within `TEXT`. It is not the same flag as `bob capture -c` /
 `--clip`. A missing `TEXT` defaults to an empty draft rather than an error,
 since cursor `0` against an empty draft is an ordinary interactive state, not a
@@ -14571,6 +14572,82 @@ In [JSON output](reference/json-capture.md#capture-draft), copy only `text`.
 omitted roots by kind (`subtask`, `dropped_req`, `carried_req`, `code_block`,
 `empty_drawer`). On failure, read `message` and `code` (`not_a_task`,
 `task_has_no_text`, `draft_not_exact` or `read_failed`).
+
+## `bob capture-split`
+
+Take one capture off a bulk draft and keep the rest. Bob returns two drafts
+that each work on their own. It never writes notes or reads the clipboard.
+
+```bash
+bob capture-split -c BYTE [-b|--bob-dir DIR] [-f|--format human|json] [TEXT]...
+printf 'Buy milk\n\nCall the bank @cash\n' | bob capture-split -c 12
+```
+
+`-c` / `--cursor` is a zero-based UTF-8 byte offset in TEXT or stdin. It
+selects the capture at that position.
+
+- On a blank line, that is the capture above, or the first one when nothing is
+  above.
+- Between session operators or template values on one line, the caret selects
+  the one to its left. At the next token's start, it selects that token.
+- A `@@route` line, a list's `@file` line and a `%t` template are shared, so a
+  cursor there picks nothing. A lone `@file` line is a capture.
+
+Each draft gets the shared lines it needs.
+
+| Capture | It leaves with | The rest |
+| --- | --- | --- |
+| Set apart by blank lines | Its own lines | Closes up by one run of blank lines |
+| Under a `@@route` line elsewhere | A leading `@@route` line | Keeps its `@@route` line |
+| With `@@route` on its own lines | Its own lines | Gets a leading `@@route` line |
+| A bullet under `@file` or `@file#section` | The `@file` line | Drops the `@file` line when no bullet is left |
+| One link of a list, or one operator of `+2 x` | The link or operator | Keeps the others |
+| A row of a `%t` template | The template | Keeps the template and the other rows |
+
+Bob changes no other byte. SASE blocks, and tasks sent to several routes, stay
+whole. A draft with one capture comes back as typed with no rest.
+
+### When a capture can't leave alone
+
+Bob reads both drafts again before it answers. If the split could change what a
+capture means, Bob exits with status 1 and explains why.
+
+| Code | Why |
+| --- | --- |
+| `split_no_item` | The cursor is on a shared line, or the draft has no capture yet |
+| `split_linked` | One capture names the other, as with `&-`, `*-`, `~-`, `&^id`, or a task or note that the draft itself creates |
+| `split_order` | Sending this item first could change today's Pomodoros, reorder a task edit and a use of that task, or pull tasks before another item files them. A run of `x=` sessions stays together |
+| `split_not_exact` | A draft would change meaning on its own, or the capture wraps around another one, as in `x =` with Work Log bullets |
+
+Unfinished captures split too. Until Bob can read one, it assumes the capture
+may change today's Pomodoros.
+
+Bob checks what each draft means at parse time. Sending captures separately can
+change their order in a note. If a later capture finishes a task, a backlink
+and ID can remain that a single submission would have omitted.
+
+### Split JSON {#capture-split-json}
+
+In [JSON output](reference/json-capture.md#capture-split), `item.text` and
+`rest.text` are the two drafts.
+
+- `count` and `index` count captures as typed, from one. A template counts its
+  rows, and a line sent to several routes counts once.
+- `range` is where the capture lies in the input. Offsets are zero-based UTF-8
+  bytes, and ranges exclude their end.
+- For a bulk draft, `item.text` is `context` bytes of shared lines, then exactly
+  the bytes of `range`.
+- Each `cursor` is relative to its own `text`. `item.cursor` keeps the caret
+  where it was in the capture. `rest.cursor` is the end of the next capture, or
+  of the one above when the last one left.
+- With one capture, even on a header, `item.text` and `item.cursor` pass through
+  unchanged, `context` is zero and `rest` is `null`. The range still covers just
+  the item.
+
+A refusal exits with status 1. It has a `code` from the table above and a
+`message` short enough to show as is. Its `item` has only `index` and `range`,
+or is `null` when the cursor picks no capture. A cursor inside a character or
+past the end exits with status 2 and returns only `ok` and `error`.
 
 ## Discovery commands
 

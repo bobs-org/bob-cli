@@ -135,6 +135,9 @@ impl NativeCommand {
             NativeCommand::CaptureSections => {
                 crate::native::capture_sections::build_cli()
             }
+            NativeCommand::CaptureSplit => {
+                crate::native::capture_split::build_cli()
+            }
             NativeCommand::CaptureTargets => {
                 crate::native::capture_targets::build_cli()
             }

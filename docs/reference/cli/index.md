@@ -201,6 +201,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob capture-related`](capture-related.md) | List existing tasks and record notes a new capture may duplicate |
 | [`bob capture-rewrite`](capture-rewrite.md) | Apply the capture grammar's automatic draft rewrites |
 | [`bob capture-sections`](capture-sections.md) | List the non-Tasks sections of a capture note |
+| [`bob capture-split`](capture-split.md) | Take the capture at the cursor off a bulk draft |
 | [`bob capture-targets`](capture-targets.md) | List capture routes for inbox, area, project, and record notes |
 | [`bob capture-task-id`](capture-task-id.md) | Write a block ID onto an open capture task |
 | [`bob capture-tasks`](capture-tasks.md) | List the open tasks of a capture note |
@@ -295,6 +296,7 @@ Capture protocol:
                          duplicate
   capture-rewrite        Apply the capture grammar's automatic draft rewrites
   capture-sections       List the non-Tasks sections of a capture note
+  capture-split          Take the capture at the cursor off a bulk draft
   capture-targets        List capture routes for inbox, area, project, and
                          record notes
   capture-task-id        Write a block ID onto an open capture task

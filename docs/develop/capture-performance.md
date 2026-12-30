@@ -1044,6 +1044,50 @@ and Athena were not measured.
 On a host with a large live cache, set `XDG_CACHE_HOME` to an empty folder first:
 `bench_capture` copies the whole Bob cache for each binary.
 
+## Splitting off one capture {#capture-split-cost}
+
+`bob capture-split` shares the policy code of `capture-parse`, so that refactor could slow
+every keystroke. The panel only asks for a split when you press Ctrl-G Return.
+
+On 2026-12-30 the first implementation (grammar 65) was measured against `9567cb60e`
+on Apollo, using release binaries and a static copy of the real vault. Each binary and
+a second copy of the baseline as a control ran 60 times in random order after 3 warmups,
+with private caches. The host was busy. Output stayed byte-identical in every lane.
+
+| Lane | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| `rewrite-alias` | 8.7 / 11.6 | 11.3 | 8.7 / 11.6 | 10.7 → 11.0 |
+| `parse-plain` | 14.8 / 19.2 | 21.1 | 15.8 / 21.1 | 18.4 → 19.8 |
+| `parse-typed` | 19.1 / 27.0 | 24.7 | 18.6 / 24.2 | 25.7 → 23.2 |
+| `parse-link` | 15.2 / 20.3 | 21.4 | 14.9 / 20.5 | 19.6 → 19.8 |
+| `parse-transfer` | 15.3 / 19.4 | 21.3 | 15.2 / 19.7 | 18.8 → 19.0 |
+| `parse-long` | 23.5 / 32.1 | 33.1 | 24.1 / 31.7 | 31.3 → 30.7 |
+| `complete-hash` | 23.7 / 30.4 | 33.1 | 24.2 / 31.7 | 29.8 → 29.8 |
+| `complete-eq` | 20.5 / 30.4 | 28.2 | 20.8 / 27.7 | 28.3 → 27.2 |
+| `dry-run-plain` | 25.5 / 33.5 | 37.1 | 27.1 / 36.1 | 32.7 → 35.2 |
+
+**The 20% gate passes.** The largest p95 rise is 10%, for `parse-plain`, where the control
+rose as much.
+
+A split parses the draft, then both results. Each command ran 60 times on the same
+drafts. These measurements predate the switch to comparing typed parse results in
+grammar 66.
+
+| Draft | `capture-parse` p50 / p95 (ms) | `capture-split` p50 / p95 (ms) |
+| --- | ---: | ---: |
+| 3 captures | 16.4 / 22.3 | 18.6 / 24.4 |
+| List of 3 | 18.1 / 29.1 | 19.7 / 25.1 |
+| Template with 2 rows | 16.1 / 19.9 | 24.0 / 31.8 |
+| 20 captures with notes | 24.3 / 33.7 | 50.1 / 62.3 |
+
+With grammar 66 and typed comparisons, a separate **debug build** on Apollo split
+three captures in 53.9 / 62.3 ms (p50 / p95), a list of three in 52.0 / 61.5 ms,
+a two-row template in 57.0 / 70.0 ms and 20 captures with notes in 250.7 / 289.9 ms.
+Each case used an empty vault, 2 warmups and 20 runs. The build and vault differ
+from the release comparison above.
+
+The Mac and Athena were not measured.
+
 ## Agent IDs on task rows {#agent-ids}
 
 Every task picker sends and searches [agent IDs](../agents.md#find-task). A request that

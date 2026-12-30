@@ -282,6 +282,29 @@ impl<'a> EditorParseOptions<'a> {
         }
     }
 
+    /// The same policies for a strict parse, as an unforced `bob capture`
+    /// would build them.
+    pub(crate) fn unforced_capture(&self) -> CaptureParseOptions<'a> {
+        CaptureParseOptions {
+            url_routing: self.url_routing,
+            record_policy: self.record_policy,
+            question_policy: self.question_policy,
+            notebook_policy: self.notebook_policy,
+            explicit_destination: false,
+            recognize_lists: true,
+            has_global_destination: false,
+            global_route: None,
+            forced_task: None,
+            forced_drawer: None,
+            priority_level_count: self.priority_level_count,
+            route_scopes: self.route_scopes,
+            task_tags: self.task_tags,
+            machines: self.machines,
+            sase_blocks: self.sase_blocks,
+            allow_empty_sase_preload: false,
+        }
+    }
+
     /// The task-tag catalog to resolve against: the configured one, or
     /// the built-in default.
     pub(crate) fn task_tag_catalog(

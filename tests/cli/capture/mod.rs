@@ -159,6 +159,7 @@ mod sase_shortcut;
 mod section_create;
 mod sections;
 mod snooze;
+mod split;
 mod start_now;
 mod sub_bullet;
 mod successor_compatibility;

@@ -24,6 +24,7 @@ Preview ID and name writes with `-d`.
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
+| `bob capture-split` | `-f json` | [Split](#capture-split) | `schema_version: 1` | [Capture](../capture.md#bob-capture-split) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row, optional `sase_project`); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
 | `bob capture-task-id` | `-f json` | ID write (or `-d` plan) plus `note_path` and picker `*_replacement` strings; notebook notes add `item_kind: "note"` and `parent_replacement: "@nb+ID"` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-draft` | `-f json` | [Task draft](#capture-draft) | `schema_version: 1` | [Capture draft](../capture.md#bob-capture-draft) |
@@ -85,6 +86,43 @@ Refusals exit nonzero without `text`.
   "line": 12,
   "code": "draft_not_exact",
   "message": "Line 12 · Would close a Pomodoro."
+}
+```
+
+### Capture split
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "grammar": 66,
+  "count": 3,
+  "item": {
+    "index": 2,
+    "range": { "start": 19, "end": 59 },
+    "context": 0,
+    "text": "Call the bank @cash\n- ask for the number",
+    "cursor": 10
+  },
+  "rest": {
+    "text": "Buy milk @errands\n\nFix the bike @+",
+    "cursor": 34,
+    "count": 2
+  }
+}
+```
+
+[Fields and refusals](../capture.md#capture-split-json):
+
+```json
+{
+  "ok": false,
+  "schema_version": 1,
+  "grammar": 66,
+  "count": 2,
+  "item": { "index": 1, "range": { "start": 0, "end": 12 } },
+  "code": "split_linked",
+  "message": "“Fix the bike” waits on this one (&-). Capture both together."
 }
 ```
 

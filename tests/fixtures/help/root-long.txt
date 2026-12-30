@@ -79,6 +79,7 @@ Capture protocol:
                          duplicate
   capture-rewrite        Apply the capture grammar's automatic draft rewrites
   capture-sections       List the non-Tasks sections of a capture note
+  capture-split          Take the capture at the cursor off a bulk draft
   capture-targets        List capture routes for inbox, area, project, and
                          record notes
   capture-task-id        Write a block ID onto an open capture task

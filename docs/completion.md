@@ -419,8 +419,8 @@ back to filenames).
 
 ## Capture markers
 
-`TEXT` on `capture`, `capture-parse`, and `capture-rewrite` completes the
-capture marker at the end of the active word through an in-process
+`TEXT` on `capture`, `capture-parse`, `capture-rewrite`, and `capture-split`
+completes the capture marker at the end of the active word through an in-process
 `capture_complete` extraction, so shell completion can never disagree with
 the marker highlighting `bob capture-parse` derives. Shell completion is
 another thin client of that service (see `docs/capture.md`

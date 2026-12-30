@@ -190,6 +190,7 @@ impl<'a> Walk<'a> {
                     | "capture-parse"
                     | "capture-related"
                     | "capture-rewrite"
+                    | "capture-split"
             )
         )
     }

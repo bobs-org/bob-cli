@@ -353,6 +353,7 @@ The path above is illustrative; use the actual note path Bob reports.
 | `query`, `plan`, `ready`, `freshness list`, `stats`, capture discovery, `capture-complete`, `projects list` | Read local vault state |
 | `capture-parse` | Classify the draft read-only, consulting local notebook, record, Gmail, and type metadata as needed. `--no-ref` disables URL routing only; a successful parse does not guarantee a successful write |
 | `capture-rewrite` | Suggest edits without submitting the draft. Some rules read config or note metadata. With `-C` and a cursor just after `%c*`, Bob reads the clipboard and may [save a clip](capture.md#saved-clips) outside the vault |
+| `capture-split` | Return one capture of a bulk draft and the rest as two drafts, read-only. It consults the same local metadata as `capture-parse` |
 | `ref find`, `ref list`, `ref show`, `ref today --dry-run`, `ref jobs [list]`, `ref migrate-tasks`, `ref migrate-zorg` without `--write` | Inspect local references, jobs, or a migration plan without vault writes |
 | `capture`, `capture-task-id`, `capture-pomodoro-name`, `projects sync`, `task reconcile`, `freshness seed`, `ref today` | Write vault notes. `URL @route` queues a reference job. `capture --dry-run` previews offline. |
 | `questions answer`, `questions file` | `answer` adds or replaces an answer on an open question. `file` saves it as a record. Both leave the checkbox alone. [Closing with `!note:id`](questions.md#closing) can file and finish in one write |

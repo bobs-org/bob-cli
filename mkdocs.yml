@@ -323,6 +323,7 @@ nav:
               - "bob capture-related": reference/cli/capture-related.md
               - "bob capture-rewrite": reference/cli/capture-rewrite.md
               - "bob capture-sections": reference/cli/capture-sections.md
+              - "bob capture-split": reference/cli/capture-split.md
               - "bob capture-targets": reference/cli/capture-targets.md
               - "bob capture-task-id": reference/cli/capture-task-id.md
               - "bob capture-tasks": reference/cli/capture-tasks.md

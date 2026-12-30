@@ -78,25 +78,7 @@ impl EditorPolicies {
     /// The same policies for a strict parse, as an unforced `bob capture` of
     /// the draft would build them.
     pub(crate) fn capture_options(&self) -> CaptureParseOptions<'_> {
-        let options = self.options();
-        CaptureParseOptions {
-            url_routing: options.url_routing,
-            record_policy: options.record_policy,
-            question_policy: options.question_policy,
-            notebook_policy: options.notebook_policy,
-            explicit_destination: false,
-            recognize_lists: true,
-            has_global_destination: false,
-            global_route: None,
-            forced_task: None,
-            forced_drawer: None,
-            priority_level_count: options.priority_level_count,
-            route_scopes: options.route_scopes,
-            task_tags: options.task_tags,
-            machines: options.machines,
-            sase_blocks: options.sase_blocks,
-            allow_empty_sase_preload: false,
-        }
+        self.options().unforced_capture()
     }
 
     pub(crate) fn options(&self) -> EditorParseOptions<'_> {

@@ -1,9 +1,12 @@
+pub(crate) mod remap;
+
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::OsString,
     io::{self, IsTerminal, Read},
     iter,
     path::Path,
+    rc::Rc,
 };
 
 use clap::{
@@ -19,15 +22,19 @@ use super::{
     capture_language::{
         self, resolve_exact_type_name, row_ids, scan_line,
         spelling::DraftSpelling, unmatched_type_display, AuthoredSubBullet,
-        CloseSize, DependencyEntry, DependencyTarget, Diagnostic,
-        DiagnosticRewrite, EditorGlobalDestination, EditorItemParse,
-        EditorMode, EditorParseOptions, EditorTarget, ListContext, MoveBullet,
-        MoveChoiceBullet, Need, NewlineEdit, PomodoroAdjustSpec,
-        PomodoroCloseSpec, PomodoroMergeSpec, PomodoroPastSpec,
-        PomodoroShiftSpec, PomodoroSplitSpec, PomodoroStartSpec, ProjectTaskId,
-        RelationDirection, RelationEntry, ResolvedTypeName, Severity, Span,
+        CaptureParseOptions, CloseSize, DependencyEntry, DependencyTarget,
+        Diagnostic, DiagnosticRewrite, EditorGlobalDestination,
+        EditorItemParse, EditorMode, EditorParseOptions, EditorTarget,
+        ListContext, MoveBullet, MoveChoiceBullet, Need, NewlineEdit,
+        PomodoroAdjustSpec, PomodoroCloseSpec, PomodoroMergeSpec,
+        PomodoroPastSpec, PomodoroShiftSpec, PomodoroSplitSpec,
+        PomodoroStartSpec, ProjectTaskId, RelationDirection, RelationEntry,
+        ResolvedTypeName, Severity, Span,
     },
     capture_links, capture_task_wikilinks,
+    config::{
+        agents::AgentsConfig, capture::RouteScopesConfig, TaskTagsConfig,
+    },
     pomodoro_themes::{ThemeLookup as ThemeCatalog, ThemeRef},
     style::Styler,
     task_todos::display::TodoMark,
@@ -191,55 +198,12 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     // reuse it.
     let _request_scope = super::capture::request_context::RequestScope::enter();
 
-    // A config error stays silent here and keeps parse JSON
-    // unchanged: routing turns off and the URL stays a task.
-    let no_ref = matches.get_flag("no-ref");
-    let policy = load_parse_routing(no_ref);
-    // Route scopes and `capture.tags` share one config read; each loads
-    // independently of sibling keys, and their warnings go to stderr,
-    // never into the JSON.
-    let (route_scopes, task_tags) =
-        crate::native::config::load_route_scopes_and_task_tags(
-            &crate::native::config::config_path(),
-        );
-    let agents_config = crate::native::config::load_agents_config(
-        &crate::native::config::config_path(),
-    )
-    .ok();
-    let machines = agents_config.as_ref().map(|agents| &agents.machines);
-    // One memoized record route policy per invocation; ordinary drafts
-    // skip config and filesystem reads via lexical preflight.
-    let record_policy = super::capture_record::record_policy_for_draft(
-        &super::env::bob_dir(),
-        &raw_text,
-    );
     let bob_dir = super::env::bob_dir();
-    let notebook_policy = super::capture_notebooks::notebook_policy_for_draft(
-        &bob_dir, &raw_text,
-    );
-    let known_drawer_keys = super::capture_drawers::known_drawer_keys_for_draft(
-        &bob_dir, &raw_text,
-    );
-    let question_policy =
-        super::questions::draft::question_policy_for_draft(&bob_dir, &raw_text);
-    let options = EditorParseOptions {
-        url_routing: policy.as_ref(),
-        has_global_destination: false,
-        record_policy: Some(&record_policy),
-        question_policy: Some(&question_policy),
-        notebook_policy: Some(&notebook_policy),
-        known_drawer_keys: known_drawer_keys.as_ref(),
-        global_route: None,
-        priority_level_count:
-            crate::native::config::loaded_priority_level_count(),
-        route_scopes: Some(&route_scopes.scopes),
-        task_tags: Some(&task_tags.catalog),
-        machines,
-        sase_blocks: true,
-    };
+    let config = ParseConfig::load(matches.get_flag("no-ref"));
+    let policies = config.for_draft(&bob_dir, &raw_text);
     let mut result = CaptureParseResult::with_vault(
         raw_text,
-        &options,
+        &policies.options(),
         VaultFacts::all(&bob_dir),
     );
     attach_gmail_spans(&mut result);
@@ -252,20 +216,237 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             ThemeCatalog::load_for_theme_keys(&bob_dir, today, &theme_keys)
         {
             attach_theme_refs(&mut result, &catalog);
-            attach_edge_tag_teaching(&mut result, &catalog, &task_tags.catalog);
+            attach_edge_tag_teaching(
+                &mut result,
+                &catalog,
+                &config.task_tags.catalog,
+            );
         }
     }
     for warning in load_close_policy().warnings {
         eprintln!("{COMMAND_NAME}: {warning}");
     }
-    for warning in route_scopes.warnings {
-        eprintln!("{COMMAND_NAME}: {warning}");
-    }
-    for warning in &task_tags.warnings {
-        eprintln!("{COMMAND_NAME}: {warning}");
-    }
+    config.print_warnings(COMMAND_NAME);
     print_success(&result, output_format);
     0
+}
+
+/// The config that `capture-parse` and `capture-split` read drafts with.
+/// One command loads it once, however many drafts it reads.
+pub(crate) struct ParseConfig {
+    url_routing: Option<UrlRoutingPolicy>,
+    route_scopes: RouteScopesConfig,
+    task_tags: TaskTagsConfig,
+    agents: Option<AgentsConfig>,
+    priority_level_count: Option<u32>,
+}
+
+impl ParseConfig {
+    pub(crate) fn load(no_ref: bool) -> Self {
+        // A config error stays silent here and keeps parse JSON
+        // unchanged: routing turns off and the URL stays a task.
+        let url_routing = load_parse_routing(no_ref);
+        // Route scopes and `capture.tags` share one config read; each loads
+        // independently of sibling keys, and their warnings go to stderr,
+        // never into the JSON.
+        let config_path = crate::native::config::config_path();
+        let (route_scopes, task_tags) =
+            crate::native::config::load_route_scopes_and_task_tags(
+                &config_path,
+            );
+        Self {
+            url_routing,
+            route_scopes,
+            task_tags,
+            agents: crate::native::config::load_agents_config(&config_path)
+                .ok(),
+            priority_level_count:
+                crate::native::config::loaded_priority_level_count(),
+        }
+    }
+
+    /// The routes and tasks that `raw_text` names, looked up under `bob_dir`.
+    /// Ordinary drafts skip these filesystem reads via lexical preflight.
+    pub(crate) fn for_draft(
+        &self,
+        bob_dir: &Path,
+        raw_text: &str,
+    ) -> ParsePolicies<'_> {
+        ParsePolicies {
+            config: self,
+            record: super::capture_record::record_policy_for_draft(
+                bob_dir, raw_text,
+            ),
+            notebook: super::capture_notebooks::notebook_policy_for_draft(
+                bob_dir, raw_text,
+            ),
+            known_drawer_keys:
+                super::capture_drawers::known_drawer_keys_for_draft(
+                    bob_dir, raw_text,
+                ),
+            questions: super::questions::draft::question_policy_for_draft(
+                bob_dir, raw_text,
+            ),
+        }
+    }
+
+    /// Bob's own defaults, whatever this machine's config says.
+    #[cfg(test)]
+    pub(crate) fn built_in() -> Self {
+        Self {
+            url_routing: Some(UrlRoutingPolicy::default()),
+            route_scopes: RouteScopesConfig::default(),
+            task_tags: TaskTagsConfig {
+                catalog: super::task_tags::TaskTagCatalog::builtin(),
+                warnings: Vec::new(),
+                key_present: false,
+            },
+            agents: None,
+            priority_level_count: None,
+        }
+    }
+
+    pub(crate) fn print_warnings(&self, command: &str) {
+        for warning in self
+            .route_scopes
+            .warnings
+            .iter()
+            .chain(&self.task_tags.warnings)
+        {
+            eprintln!("{command}: {warning}");
+        }
+    }
+}
+
+/// Everything that one draft is parsed with.
+pub(crate) struct ParsePolicies<'a> {
+    config: &'a ParseConfig,
+    record: capture_language::RecordRoutePolicy,
+    notebook: capture_language::NotebookRoutePolicy,
+    known_drawer_keys: Option<HashSet<String>>,
+    questions: capture_language::question_answer::QuestionPolicy,
+}
+
+impl ParsePolicies<'_> {
+    fn options(&self) -> EditorParseOptions<'_> {
+        let config = self.config;
+        EditorParseOptions {
+            url_routing: config.url_routing.as_ref(),
+            has_global_destination: false,
+            record_policy: Some(&self.record),
+            question_policy: Some(&self.questions),
+            notebook_policy: Some(&self.notebook),
+            known_drawer_keys: self.known_drawer_keys.as_ref(),
+            global_route: None,
+            priority_level_count: config.priority_level_count,
+            route_scopes: Some(&config.route_scopes.scopes),
+            task_tags: Some(&config.task_tags.catalog),
+            machines: config.agents.as_ref().map(|agents| &agents.machines),
+            sase_blocks: true,
+        }
+    }
+
+    /// The same policies for a strict parse, as an unforced `bob capture` of
+    /// the draft would build them.
+    fn capture_options(&self) -> CaptureParseOptions<'_> {
+        self.options().unforced_capture()
+    }
+}
+
+/// One source item, with the text that its byte ranges index.
+pub(crate) struct SourceItem {
+    pub(crate) parse: EditorItemParse,
+    pub(crate) text: Rc<str>,
+}
+
+/// One draft as both parsers read it, for a caller that compares drafts.
+pub(crate) struct DraftReading {
+    pub(crate) result: CaptureParseResult,
+    /// One entry per source item. A template draft has one per row instead,
+    /// and `None` for a row that cannot be expanded.
+    pub(crate) items: Vec<Option<SourceItem>>,
+    /// `items[]` as `capture-parse` reports it, kept for a lone item too. A
+    /// template draft starts with the template itself.
+    pub(crate) wire_items: Vec<CaptureParseItem>,
+    /// `None` when `bob capture` would refuse the draft.
+    pub(crate) strict: Option<capture_language::ParsedCaptureDraft>,
+}
+
+impl DraftReading {
+    pub(crate) fn new(
+        raw_text: &str,
+        config: &ParseConfig,
+        bob_dir: &Path,
+    ) -> Self {
+        let policies = config.for_draft(bob_dir, raw_text);
+        let options = policies.options();
+        let result = CaptureParseResult::with_vault(
+            raw_text.to_string(),
+            &options,
+            VaultFacts::all(bob_dir),
+        );
+        let (items, wire_items) = if result.template.is_some() {
+            let analysis = capture_language::template::analyze_for_capture(
+                raw_text,
+                options.record_policy,
+            );
+            let rows = capture_language::template::expand_rows_for_editor(
+                raw_text, &analysis,
+            );
+            let items = rows
+                .into_iter()
+                .map(|row| {
+                    let text = row?.text;
+                    let parse = capture_language::parse_for_editor_with(
+                        &text, &options,
+                    );
+                    let parse = parse.items.into_iter().next()?;
+                    Some(SourceItem {
+                        parse,
+                        text: text.into(),
+                    })
+                })
+                .collect();
+            (items, result.items.clone())
+        } else {
+            let parse =
+                capture_language::parse_for_editor_with(raw_text, &options);
+            let records = super::capture_record::resolve_record_intents(
+                &parse.record_intents,
+                options.record_policy,
+            );
+            let wire_items = parse
+                .items
+                .iter()
+                .map(|item| wire_item(item, &parse.transfers, &records))
+                .collect();
+            let text: Rc<str> = raw_text.into();
+            let items = parse
+                .items
+                .into_iter()
+                .map(|parse| {
+                    Some(SourceItem {
+                        parse,
+                        text: Rc::clone(&text),
+                    })
+                })
+                .collect();
+            (items, wire_items)
+        };
+        let strict = capture_language::parse_capture_draft_with_options_coded(
+            raw_text,
+            None,
+            None,
+            &policies.capture_options(),
+        )
+        .ok();
+        Self {
+            result,
+            items,
+            wire_items,
+            strict,
+        }
+    }
 }
 
 /// Load the URL routing policy for `capture-parse`. `-R` disables
@@ -715,7 +896,7 @@ fn help_arg() -> Arg {
         .help("Show help")
 }
 
-fn text_arg() -> Arg {
+pub(crate) fn text_arg() -> Arg {
     Arg::new("text")
         .value_name("TEXT")
         .num_args(0..)
@@ -752,7 +933,9 @@ impl OutputFormat {
 /// or read the complete piped stdin stream when TEXT is omitted, so a
 /// multi-line authored-bullet draft survives a pipe exactly like it does as
 /// a single argv value.
-fn raw_text_from_matches(matches: &ArgMatches) -> Result<String, String> {
+pub(crate) fn raw_text_from_matches(
+    matches: &ArgMatches,
+) -> Result<String, String> {
     if let Some(values) = matches.get_many::<OsString>("text") {
         return Ok(values
             .map(|value| value.to_string_lossy().into_owned())
@@ -773,13 +956,13 @@ fn raw_text_from_matches(matches: &ArgMatches) -> Result<String, String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct CaptureParseResult {
+pub(crate) struct CaptureParseResult {
     ok: bool,
     schema_version: u32,
     grammar: u32,
     input: String,
     body: String,
-    mode: EditorMode,
+    pub(crate) mode: EditorMode,
     route: Option<String>,
     section: Option<String>,
     block_id: Option<String>,
@@ -807,13 +990,13 @@ struct CaptureParseResult {
     /// older input keeps its exact JSON shape.
     #[serde(default, skip_serializing_if = "is_false")]
     ref_listen: bool,
-    spans: Vec<CaptureParseSpan>,
+    pub(crate) spans: Vec<CaptureParseSpan>,
     /// Every unfinished TODO in the draft, on the bytes of `input`. A layer
     /// of its own: marks may cross `spans` and never change them. Omitted
     /// when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     todo_marks: Vec<TodoMark>,
-    diagnostics: Vec<Diagnostic>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
     /// Normalized authored-child bodies (source list marker and capture
     /// markers already removed) of every valid later physical line, in
     /// source order. Additive to schema version 1: omitted when empty, so
@@ -851,9 +1034,9 @@ struct CaptureParseResult {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     items: Vec<CaptureParseItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    template: Option<TemplateParse>,
+    pub(crate) template: Option<TemplateParse>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    global_destination: Option<GlobalDestinationParse>,
+    pub(crate) global_destination: Option<GlobalDestinationParse>,
     /// Validated additive `@<route>:<block-id>[#<name>]=<X>` start suffix:
     /// the raw `<X>` text plus 5-minute duration, earlier, and later units. Omitted
     /// for every older marker shape, so schema version 1 is unchanged for
@@ -1025,8 +1208,8 @@ struct ParseTaskComplete {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct GlobalDestinationParse {
-    range: SourceRange,
+pub(crate) struct GlobalDestinationParse {
+    pub(crate) range: SourceRange,
     line: usize,
     route: Option<String>,
     needs: Vec<Need>,
@@ -1043,7 +1226,7 @@ struct RefParentParse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct CaptureParseItem {
+pub(crate) struct CaptureParseItem {
     index: usize,
     range: SourceRange,
     line_start: usize,
@@ -1054,7 +1237,7 @@ struct CaptureParseItem {
     section: Option<String>,
     block_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    transfer: Option<capture_language::EditorTransfer>,
+    pub(crate) transfer: Option<capture_language::EditorTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     merge_in: Option<capture_language::EditorMergeIn>,
     needs: Vec<Need>,
@@ -1111,7 +1294,7 @@ struct CaptureParseItem {
     targets: Vec<ParseTarget>,
     /// Additive record creation metadata for this item, when claimed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    record: Option<ParseRecord>,
+    pub(crate) record: Option<ParseRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1124,7 +1307,7 @@ struct ParseAlbumMeta {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct ParseRecord {
+pub(crate) struct ParseRecord {
     action: &'static str,
     #[serde(rename = "type")]
     record_type: String,
@@ -1132,7 +1315,7 @@ struct ParseRecord {
     emoji: Option<String>,
     dir: String,
     path: Option<String>,
-    stem: Option<String>,
+    pub(crate) stem: Option<String>,
     stem_source: Option<&'static str>,
     title: String,
     missing: Vec<String>,
@@ -1728,13 +1911,13 @@ fn theme_name_content(raw: &str, span_start: usize) -> (&str, usize) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct TemplateParse {
+pub(crate) struct TemplateParse {
     directive: TemplateDirectiveParse,
-    range: SourceRange,
-    line_start: usize,
-    line_end: usize,
+    pub(crate) range: SourceRange,
+    pub(crate) line_start: usize,
+    pub(crate) line_end: usize,
     field_count: usize,
-    rows: Vec<TemplateRowParse>,
+    pub(crate) rows: Vec<TemplateRowParse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1744,10 +1927,10 @@ struct TemplateDirectiveParse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct TemplateRowParse {
+pub(crate) struct TemplateRowParse {
     row: usize,
-    line: usize,
-    range: SourceRange,
+    pub(crate) line: usize,
+    pub(crate) range: SourceRange,
     #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<EditorMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1767,9 +1950,9 @@ struct TemplateFieldParse {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-struct SourceRange {
-    start: usize,
-    end: usize,
+pub(crate) struct SourceRange {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 /// The vault that each kind of lookup may read. A lookup without one finds

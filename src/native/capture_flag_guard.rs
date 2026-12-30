@@ -161,6 +161,17 @@ pub(crate) fn capture_rewrite_spec() -> GuardSpec {
     }
 }
 
+/// Declared options of `bob capture-split`.
+pub(crate) fn capture_split_spec() -> GuardSpec {
+    static LONGS: &[LongFlag] = &[BOB_DIR, long("cursor", true), FORMAT, HELP];
+    GuardSpec {
+        longs: LONGS,
+        short_values: "bcf",
+        short_flags: "h",
+        equals_only_shorts: "",
+    }
+}
+
 /// Declared options of `bob capture-templates save`, the only
 /// capture-templates command with a capture-style TEXT positional. `list`,
 /// `show`, `delete`, and `clear` take no TEXT (their template positionals
@@ -353,7 +364,7 @@ mod tests {
     use super::*;
     use crate::native::{
         capture, capture_complete, capture_parse, capture_rewrite,
-        capture_templates,
+        capture_split, capture_templates,
     };
 
     fn args(words: &[&str]) -> Vec<OsString> {
@@ -454,6 +465,7 @@ mod tests {
         let cases = [
             (capture_complete_spec(), vec!["-a", "hello"]),
             (capture_parse_spec(), vec!["-R", "hello"]),
+            (capture_split_spec(), vec!["-c", "2", "hello"]),
             (capture_rewrite_spec(), vec!["-c", "1", "hello"]),
             (capture_rewrite_spec(), vec!["-Cc", "3", "%c*"]),
             (
@@ -550,6 +562,11 @@ mod tests {
             "capture-rewrite",
             &capture_rewrite::build_cli(),
             &capture_rewrite_spec(),
+        );
+        assert_spec_matches(
+            "capture-split",
+            &capture_split::build_cli(),
+            &capture_split_spec(),
         );
         assert_spec_matches(
             "capture-templates save",

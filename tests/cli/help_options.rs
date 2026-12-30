@@ -228,6 +228,31 @@ fn capture_complete_help_lists_options_alphabetically() {
 }
 
 #[test]
+fn capture_split_help_lists_options_alphabetically() {
+    let output = bob_command()
+        .args(["capture-split", "--help"])
+        .output()
+        .expect("run bob capture-split --help");
+
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(
+        help.contains("Read-only: it never writes the vault"),
+        "expected capture-split long help:\n{help}"
+    );
+    assert_text_order(
+        &help,
+        &[
+            "-b, --bob-dir",
+            "-c, --cursor",
+            "-f, --format",
+            "-h, --help",
+        ],
+    );
+    assert_stdout_has_no_ansi(&output);
+}
+
+#[test]
 fn capture_sections_help_lists_options_alphabetically() {
     let output = bob_command()
         .arg("capture-sections")

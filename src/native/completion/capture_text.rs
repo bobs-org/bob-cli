@@ -1,5 +1,5 @@
 //! Capture-marker slot for shell completion: TEXT on `capture`,
-//! `capture-parse`, and `capture-rewrite`.
+//! `capture-parse`, `capture-rewrite`, and `capture-split`.
 //!
 //! The slot builds `raw_text` from the TEXT words before the cursor (joined
 //! with single spaces, mirroring `bob capture`'s convention) plus the cursor
