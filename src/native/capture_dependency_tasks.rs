@@ -26,17 +26,19 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    block_links, capture_block_ids, capture_tasks,
+    agents::links::{configured_folder, strip_agent_links},
+    block_links, capture_block_ids, capture_link_tasks, capture_tasks,
     is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
+    task_agent_ids::{self, AgentLinkFact, TaskScore},
     task_complete, task_dependencies, task_fields, task_instants,
     task_relations, vault_cache,
     vault_links::NoteIndex,
 };
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
-const DEPENDENCY_TASK_SCHEMA: u32 = 3;
-const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v3";
+const DEPENDENCY_TASK_SCHEMA: u32 = 4;
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v4";
 
 #[cfg(test)]
 thread_local! {
@@ -100,6 +102,11 @@ pub(crate) struct DependencyTask {
     /// Note-local values consumed by the `!` picker.
     pub(crate) scheduled: Option<String>,
     pub(crate) recurring: bool,
+    /// The agent links on the task line, cached with the note-local row.
+    pub(crate) agent_links: Vec<AgentLinkFact>,
+    /// See `task_agent_ids`. Filled only by [`discover_for_search`] and
+    /// [`discover_open_only_for_search`], because it reads agent notes.
+    pub(crate) agent_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -176,6 +183,8 @@ struct DependencyTaskFact {
     malformed_relation_links: bool,
     scheduled: Option<String>,
     recurring: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    agent_links: Vec<AgentLinkFact>,
 }
 
 /// Scan every task-bearing vault note for prerequisite candidates.
@@ -197,6 +206,25 @@ pub(crate) fn vault_note_paths(bob_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
     vault_note_paths_with_archive_policy(bob_dir, true)
 }
 
+/// The [`vault_note_paths`] whose name `keep` accepts. Dropping the rest
+/// during the walk skips most of its cost, which is sorting paths.
+pub(crate) fn vault_note_paths_named(
+    bob_dir: &Path,
+    keep: &dyn Fn(&OsStr) -> bool,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    collect_note_paths(
+        bob_dir,
+        bob_dir,
+        true,
+        keep,
+        &mut paths,
+        &mut Vec::new(),
+    );
+    paths.sort();
+    paths
+}
+
 fn vault_note_paths_with_archive_policy(
     bob_dir: &Path,
     include_archives: bool,
@@ -207,6 +235,7 @@ fn vault_note_paths_with_archive_policy(
         bob_dir,
         bob_dir,
         include_archives,
+        &|_| true,
         &mut relative_paths,
         &mut warnings,
     );
@@ -225,6 +254,41 @@ pub(crate) fn discover_open_only(bob_dir: &Path) -> DependencyTaskResult {
     discover_with_archive_policy(bob_dir, false)
 }
 
+/// [`discover`] with every task's agent IDs, for the pickers that search
+/// them.
+pub(crate) fn discover_for_search(bob_dir: &Path) -> DependencyTaskResult {
+    let mut discovered = discover(bob_dir);
+    let DependencyTaskResult { tasks, index, .. } = &mut discovered;
+    attach_agent_ids(bob_dir, tasks, Some(index));
+    discovered
+}
+
+/// [`discover_open_only`] with every task's agent IDs.
+pub(crate) fn discover_open_only_for_search(
+    bob_dir: &Path,
+) -> DependencyTaskResult {
+    let mut discovered = discover_open_only(bob_dir);
+    // This index leaves out `done/`, so it cannot say which names are shared.
+    attach_agent_ids(bob_dir, &mut discovered.tasks, None);
+    discovered
+}
+
+fn attach_agent_ids(
+    bob_dir: &Path,
+    tasks: &mut [DependencyTask],
+    vault: Option<&NoteIndex>,
+) {
+    let agents = task_agent_ids::shared(bob_dir);
+    for task in tasks {
+        task.agent_ids = agents.ids_for(
+            &task.note_path,
+            task.block_id.as_deref(),
+            &task.agent_links,
+            vault,
+        );
+    }
+}
+
 fn discover_with_archive_policy(
     bob_dir: &Path,
     include_archives: bool,
@@ -237,6 +301,7 @@ fn discover_with_archive_policy(
     let settings = note_tasks::read_settings(bob_dir);
     let mut input_fingerprint = DEPENDENCY_TASK_INPUT.to_vec();
     input_fingerprint.extend_from_slice(format!("{settings:?}").as_bytes());
+    input_fingerprint.extend_from_slice(configured_folder().as_bytes());
     let absolute_paths = relative_paths
         .iter()
         .map(|relative| bob_dir.join(relative))
@@ -306,6 +371,8 @@ fn discover_with_archive_policy(
             malformed_relation_links: task.malformed_relation_links,
             scheduled: task.scheduled,
             recurring: task.recurring,
+            agent_links: task.agent_links,
+            agent_ids: Vec::new(),
         }));
     }
     let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
@@ -452,6 +519,7 @@ fn parse_dependency_task_file(
                             .map(|_| field.value.clone())
                     }),
                 recurring: task_complete::is_recurring_task_line(raw_line),
+                agent_links: task_agent_ids::line_links(raw_line),
             }
         })
         .collect();
@@ -469,13 +537,19 @@ fn collect_note_paths(
     root: &Path,
     directory: &Path,
     include_archives: bool,
+    keep: &dyn Fn(&OsStr) -> bool,
     paths: &mut Vec<PathBuf>,
     warnings: &mut Vec<String>,
 ) {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => {
-            let mut entries =
-                entries.filter_map(Result::ok).collect::<Vec<_>>();
+            let mut entries = entries
+                .filter_map(Result::ok)
+                .filter(|entry| {
+                    !entry.file_type().is_ok_and(|kind| kind.is_file())
+                        || keep(&entry.file_name())
+                })
+                .collect::<Vec<_>>();
             entries.sort_by_cached_key(|entry| entry.file_name());
             entries
         }
@@ -526,7 +600,14 @@ fn collect_note_paths(
             {
                 continue;
             }
-            collect_note_paths(root, &path, include_archives, paths, warnings);
+            collect_note_paths(
+                root,
+                &path,
+                include_archives,
+                keep,
+                paths,
+                warnings,
+            );
         } else if file_type.is_file()
             && path
                 .extension()
@@ -841,17 +922,33 @@ fn no_such_note(
     format!("no such note: {typed}")
 }
 
-/// Raw searchable fields for a dependency task: cleaned description,
+/// How well a task answers a picker query, or `None` for a miss.
+pub(crate) fn match_task(
+    task: &DependencyTask,
+    query: &str,
+) -> Option<TaskScore> {
+    if query.is_empty() {
+        return Some(TaskScore::default());
+    }
+    capture_link_tasks::match_task(
+        &dependency_search_fields(task),
+        &task.agent_ids,
+        query,
+    )
+}
+
+/// Raw searchable fields for a dependency task: cleaned description
+/// without its agent links,
 /// `locator:block-id` and block ID (identified tasks only), locator,
 /// full note path, and section heading. The shared tiered matcher
 /// scores these exactly like the `:` picker's fields.
-pub(crate) fn dependency_search_fields(task: &DependencyTask) -> Vec<String> {
+fn dependency_search_fields(task: &DependencyTask) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(block_id) = &task.block_id {
         fields.push(format!("{}:{block_id}", task.locator));
         fields.push(block_id.clone());
     }
-    fields.push(task.text.clone());
+    fields.push(strip_agent_links(&task.text));
     fields.push(task.locator.clone());
     fields.push(task.note_path.clone());
     if let Some(section) = &task.section {
@@ -925,15 +1022,9 @@ pub(crate) fn order_for_picker<'a>(
     query: &str,
     owner_note: Option<&str>,
 ) -> Vec<&'a DependencyTask> {
-    let mut scored: Vec<(&'a DependencyTask, u32)> = tasks
+    let mut scored: Vec<(&'a DependencyTask, TaskScore)> = tasks
         .iter()
-        .filter_map(|task| {
-            super::capture_link_tasks::match_score(
-                &dependency_search_fields(task),
-                query,
-            )
-            .map(|score| (task, score))
-        })
+        .filter_map(|task| match_task(task, query).map(|score| (task, score)))
         .collect();
     // Score dominates; the canonical key breaks ties, and its first
     // component sends completed history (section 4) behind open
@@ -985,16 +1076,10 @@ pub(crate) fn order_closed_for_picker<'a>(
     tasks: &'a [DependencyTask],
     query: &str,
 ) -> Vec<&'a DependencyTask> {
-    let mut scored: Vec<(&'a DependencyTask, u32)> = tasks
+    let mut scored: Vec<(&'a DependencyTask, TaskScore)> = tasks
         .iter()
         .filter(|task| is_closed_or_archived(task))
-        .filter_map(|task| {
-            super::capture_link_tasks::match_score(
-                &dependency_search_fields(task),
-                query,
-            )
-            .map(|score| (task, score))
-        })
+        .filter_map(|task| match_task(task, query).map(|score| (task, score)))
         .collect();
     scored.sort_by(|left, right| {
         let (left_task, left_score) = left;
@@ -1589,7 +1674,14 @@ mod tests {
         let root = temp.path();
         let mut paths = Vec::new();
         let mut warnings = Vec::new();
-        collect_note_paths(root, root, true, &mut paths, &mut warnings);
+        collect_note_paths(
+            root,
+            root,
+            true,
+            &|_| true,
+            &mut paths,
+            &mut warnings,
+        );
         assert!(warnings.is_empty(), "{warnings:?}");
         let mut sorted = paths.clone();
         sorted.sort();
@@ -1767,6 +1859,8 @@ mod tests {
             malformed_relation_links: false,
             scheduled: None,
             recurring: false,
+            agent_links: Vec::new(),
+            agent_ids: Vec::new(),
         }
     }
 

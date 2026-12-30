@@ -58,6 +58,11 @@ pub(crate) fn enter_completion_read_only() -> CompletionReadOnlyGuard {
     CompletionReadOnlyGuard { _private: () }
 }
 
+/// Whether a `bob __complete` request is running, which must not write caches.
+pub(crate) fn completion_is_read_only() -> bool {
+    COMPLETION_READ_ONLY.load(Ordering::SeqCst) > 0
+}
+
 /// Admission held for the full duration of a cache persistence operation.
 /// Maintenance lock acquisition takes the same mutex around the OS-lock
 /// attempt and ownership mark, making the two transitions mutually exclusive.
@@ -66,7 +71,7 @@ pub(crate) struct CacheWriteAdmission {
 }
 
 pub(crate) fn try_admit_cache_write() -> Option<CacheWriteAdmission> {
-    if COMPLETION_READ_ONLY.load(Ordering::SeqCst) > 0 {
+    if completion_is_read_only() {
         return None;
     }
     let state = match CACHE_WRITE_STATE.get_or_init(|| Mutex::new(0)).try_lock()

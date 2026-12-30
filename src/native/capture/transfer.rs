@@ -1112,6 +1112,7 @@ pub(super) fn plan_explicit_merge(
         .iter()
         .flat_map(|record| {
             super::relations_merge::offer_rows_for_record(
+                &request.bob_dir,
                 record,
                 snapshot,
                 &after,

@@ -1,6 +1,7 @@
 pub(crate) mod sase_blocks;
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fmt,
     path::Path,
@@ -266,10 +267,34 @@ pub(crate) fn read_settings(bob_dir: &Path) -> NoteTaskSettings {
     // The task classifier stays pure by receiving the configured mail folder
     // as data. A Gmail setup error must not disable unrelated task readers, so
     // keep the default folder when Gmail config cannot be resolved.
-    if let Some(folder) = resolved_gmail_folder() {
+    if let Some(folder) = request_gmail_folder() {
         settings.gmail_folder = folder;
     }
     settings
+}
+
+thread_local! {
+    /// The configured mail folder, held only inside a `RequestScope`: one
+    /// request reads these settings several times.
+    static REQUEST_GMAIL_FOLDER: RefCell<Option<Option<String>>> =
+        const { RefCell::new(None) };
+}
+
+/// Forget the request's mail folder. Called when a request scope opens or
+/// closes.
+pub(crate) fn clear_request_gmail_folder() {
+    REQUEST_GMAIL_FOLDER.set(None);
+}
+
+fn request_gmail_folder() -> Option<String> {
+    if !super::request_scope::is_active() {
+        return resolved_gmail_folder();
+    }
+    REQUEST_GMAIL_FOLDER.with(|slot| {
+        slot.borrow_mut()
+            .get_or_insert_with(resolved_gmail_folder)
+            .clone()
+    })
 }
 
 #[cfg(not(test))]

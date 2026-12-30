@@ -16,6 +16,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
+    agents::links::strip_agent_links,
     capture::line_spans,
     capture_dependency_tasks::{self, DependencyTaskResult},
     capture_language::claimed_task_complete_tokens,
@@ -27,7 +28,9 @@ use super::{
     capture_pomodoros::{self, PomodoroState},
     capture_task_toggle, markdown,
     note_tasks::TaskStatusType,
-    pomodoro, task_complete, task_dependencies,
+    pomodoro,
+    task_agent_ids::TaskScore,
+    task_complete, task_dependencies,
     vault_links::{NoteIndex, VaultLinkResolver},
 };
 
@@ -130,6 +133,8 @@ pub(crate) struct CompletableTask {
     pub(crate) status_name: String,
     pub(crate) status_type: TaskStatusType,
     pub(crate) text: String,
+    /// See `task_agent_ids`.
+    pub(crate) agent_ids: Vec<String>,
     pub(crate) section: Option<String>,
     pub(crate) depth: usize,
     pub(crate) line: usize,
@@ -214,6 +219,7 @@ pub(crate) fn discover(
             status_name: task.status_name.clone(),
             status_type: task.status_type,
             text: task.text.clone(),
+            agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             depth: task.depth,
             line: task.line,
@@ -437,12 +443,12 @@ fn role_of(link: &SightedLink) -> TodayRole {
 }
 
 /// Raw searchable fields for a completable task: the cleaned
-/// description, locator, `locator:block-id` and block ID (identified
-/// tasks only), full note path, section, and today Pomodoro name. The
-/// shared tiered matcher scores these exactly like the `:` picker's
+/// description without its agent links, locator, `locator:block-id` and
+/// block ID (identified tasks only), full note path, section, and today
+/// Pomodoro name. The shared tiered matcher scores these exactly like the `:` picker's
 /// fields.
 pub(crate) fn completable_search_fields(task: &CompletableTask) -> Vec<String> {
-    let mut fields = vec![task.text.clone(), task.locator.clone()];
+    let mut fields = vec![strip_agent_links(&task.text), task.locator.clone()];
     if let Some(block_id) = &task.block_id {
         fields.push(format!("{}:{block_id}", task.locator));
         fields.push(block_id.clone());
@@ -507,9 +513,9 @@ fn canonical_key(
 }
 
 /// Order completable tasks for the picker: query matches first
-/// (today matches by score, then all other matches by score, ties
-/// keep canonical order), or the plain canonical order for an empty
-/// query. Every whitespace-separated term must match.
+/// (strong agent ID matches, then today matches by score, then all other
+/// matches by score, ties keep canonical order), or the plain canonical
+/// order for an empty query. Every whitespace-separated term must match.
 pub(crate) fn order_for_picker<'a>(
     tasks: &'a [CompletableTask],
     query: &str,
@@ -521,17 +527,19 @@ pub(crate) fn order_for_picker<'a>(
         });
         return ordered;
     }
-    let mut scored: Vec<(&'a CompletableTask, u32)> = tasks
+    let mut scored: Vec<(&'a CompletableTask, TaskScore)> = tasks
         .iter()
         .filter_map(|task| {
-            capture_link_tasks::match_score(
+            capture_link_tasks::match_task(
                 &completable_search_fields(task),
+                &task.agent_ids,
                 query,
             )
             .map(|score| (task, score))
         })
         .collect();
-    // Today matches stay on top at any score; inside each partition
+    // A task whose agent the query names leads, wherever it is planned.
+    // Otherwise today matches stay on top at any score; inside each partition
     // the score dominates and the canonical key breaks ties. The
     // sort is stable, so full ties keep catalog (path/line) order.
     scored.sort_by(|left, right| {
@@ -539,8 +547,10 @@ pub(crate) fn order_for_picker<'a>(
         let (right_task, right_score) = right;
         let left_today = u8::from(left_task.group != CompletableGroup::Today);
         let right_today = u8::from(right_task.group != CompletableGroup::Today);
-        left_today
-            .cmp(&right_today)
+        right_score
+            .strong_id()
+            .cmp(&left_score.strong_id())
+            .then_with(|| left_today.cmp(&right_today))
             .then_with(|| right_score.cmp(left_score))
             .then_with(|| {
                 canonical_key(left_task).cmp(&canonical_key(right_task))

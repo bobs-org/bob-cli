@@ -177,19 +177,55 @@ struct RawAgentsRoot {
 pub(crate) fn load_agents_config(
     path: &Path,
 ) -> Result<AgentsConfig, ConfigError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(AgentsConfig::default());
-        }
-        Err(error) => {
-            return Err(ConfigError::Read(format!(
-                "read {}: {error}",
-                path.display()
-            )));
-        }
+    match read_config_text(path)? {
+        Some(text) => parse_agents_config(&text, path),
+        None => Ok(AgentsConfig::default()),
+    }
+}
+
+/// [`load_agents_config`] for readers that run on every keystroke. It parses
+/// only the lines of the `agents:` block when it can, because the rest of
+/// the file takes most of a millisecond, so it does not notice an error
+/// elsewhere in the file.
+pub(crate) fn load_agents_block(
+    path: &Path,
+) -> Result<AgentsConfig, ConfigError> {
+    let Some(text) = read_config_text(path)? else {
+        return Ok(AgentsConfig::default());
     };
-    parse_agents_config(&text, path)
+    agents_block(&text)
+        .and_then(|block| parse_agents_config(block, path).ok())
+        .map_or_else(|| parse_agents_config(&text, path), Ok)
+}
+
+/// The top-level `agents:` line and the indented, blank, and comment lines
+/// under it.
+fn agents_block(text: &str) -> Option<&str> {
+    let start = if text.starts_with("agents:") {
+        0
+    } else {
+        text.find("\nagents:")? + 1
+    };
+    let mut end = start;
+    for (index, line) in text[start..].split_inclusive('\n').enumerate() {
+        if index > 0 && !line.starts_with([' ', '\t', '#', '\r', '\n']) {
+            break;
+        }
+        end += line.len();
+    }
+    Some(&text[start..end])
+}
+
+/// The config file's text, or `None` when there is no file.
+fn read_config_text(path: &Path) -> Result<Option<String>, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ConfigError::Read(format!(
+            "read {}: {error}",
+            path.display()
+        ))),
+    }
 }
 
 pub(crate) fn parse_agents_config(
@@ -613,6 +649,42 @@ fn is_plain_relative_folder(folder: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_block_loader_agrees_with_the_whole_config() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("config.yml");
+        assert_eq!(
+            load_agents_block(&path).expect("no file"),
+            AgentsConfig::default()
+        );
+        for (text, folder) in [
+            ("vault: ~/bob\n", DEFAULT_AGENTS_FOLDER),
+            ("agents:\n  folder: runs\n", "runs"),
+            (
+                "vault: ~/bob\nagents: # where runs live\n  # a note\n\n# another\n  \
+                 folder: runs/bots\ngcal:\n  folder: other\n",
+                "runs/bots",
+            ),
+            ("agents: {folder: runs}\ngcal: {}\n", "runs"),
+            ("\"agents\":\n  folder: runs\n", "runs"),
+            ("base: &base runs\nagents:\n  folder: *base\n", "runs"),
+            ("agents:\ngcal:\n  folder: other\n", DEFAULT_AGENTS_FOLDER),
+            (
+                "agents:\n  writer: athena\n  machines:\n    - name: athena\n\
+                 vault: ~/bob\n",
+                DEFAULT_AGENTS_FOLDER,
+            ),
+        ] {
+            std::fs::write(&path, text).expect("config");
+            let block = load_agents_block(&path).expect(text);
+            assert_eq!(block.folder, folder, "{text}");
+            assert_eq!(block, load_agents_config(&path).expect(text), "{text}");
+        }
+        std::fs::write(&path, "agents:\n  folder: ../up\n").expect("config");
+        assert!(load_agents_block(&path).is_err());
+        assert!(load_agents_config(&path).is_err());
+    }
     use crate::native::pomodoro_homes::Hue;
 
     fn parse(text: &str) -> Result<AgentsConfig, ConfigError> {

@@ -263,6 +263,7 @@ pub(super) fn plan_relation_merges(
                 CloseEffect::Merge,
             );
             reports.offer_rows.extend(offer_rows_for_record(
+                &request.bob_dir,
                 record,
                 &before,
                 &snapshot,
@@ -384,6 +385,7 @@ fn merge_conflict_markers(
 }
 
 pub(super) fn offer_rows_for_record(
+    bob_dir: &Path,
     record: &MergeRecord,
     before: &VaultSnapshot,
     after: &VaultSnapshot,
@@ -416,12 +418,15 @@ pub(super) fn offer_rows_for_record(
         .offers
         .iter()
         .map(|offer| {
-            merge_offer_row(record, offer, previous, current, daily_path)
+            merge_offer_row(
+                bob_dir, record, offer, previous, current, daily_path,
+            )
         })
         .collect()
 }
 
 fn merge_offer_row(
+    bob_dir: &Path,
     record: &MergeRecord,
     offer: &MergeOffer,
     previous: &note_tasks::NoteTask,
@@ -442,6 +447,13 @@ fn merge_offer_row(
         block_id: record.target.block_id.clone().unwrap_or_default(),
         line: current.line_index + 1,
         text: current.description.clone(),
+        agent_ids: crate::native::task_agent_ids::row_ids(
+            bob_dir,
+            &target_path,
+            record.target.block_id.as_deref().unwrap_or_default(),
+            &current.description,
+            None,
+        ),
         previous_status_symbol: previous.status_symbol,
         previous_status_name: previous.status_name.clone(),
         status_symbol: current.status_symbol,

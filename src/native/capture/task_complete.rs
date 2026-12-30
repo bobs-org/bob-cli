@@ -880,6 +880,13 @@ pub(super) fn complete_existing_task(
             block_id: blocked.block_id.clone(),
             line: blocked.line,
             text: clean_row_text(&blocked.text, &blocked.block_id),
+            agent_ids: crate::native::task_agent_ids::row_ids(
+                bob_dir,
+                &display_relative(&blocked.note_path),
+                &blocked.block_id,
+                &clean_row_text(&blocked.text, &blocked.block_id),
+                None,
+            ),
             status_symbol: blocked.status_symbol,
             status_name: status_name_for(bob_dir, blocked.status_symbol),
             reason: blocked.reason,

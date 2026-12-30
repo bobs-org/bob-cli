@@ -17,6 +17,7 @@ use super::model::{
     TaskParentCandidate,
 };
 use crate::native::{
+    agents::links::strip_agent_links,
     capture, capture_active_tasks, capture_block_ids,
     capture_completable_tasks, capture_dependency_tasks,
     capture_language::{
@@ -30,6 +31,7 @@ use crate::native::{
         label_description, load_prefs, relation_label_key, Catalog,
         HiddenFilter, Standing,
     },
+    task_agent_ids::{self, LineAgentIds, TaskScore, WholeQueryMatch},
     task_complete, task_fields, task_move,
     task_relations::label::{
         collapse_label_text, inverse_phrase, normalize_relation_label,
@@ -1380,12 +1382,6 @@ pub(super) enum TaskSearch {
     MultiField,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MatchKind {
-    Prefix,
-    Substring,
-}
-
 pub(super) fn task_candidates(
     bob_dir: &Path,
     route: &str,
@@ -1401,8 +1397,18 @@ pub(super) fn task_candidates(
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-    let ranked =
-        rank_open_tasks(scan.open_tasks(), query, include_missing, search);
+    let mut agent_ids = task_agent_ids::shared(bob_dir).ids_by_line(
+        &capture::route_label(route),
+        &contents,
+        &scan,
+    );
+    let ranked = rank_open_tasks(
+        scan.open_tasks(),
+        &agent_ids,
+        query,
+        include_missing,
+        search,
+    );
 
     Ok(Candidates::Task(
         ranked
@@ -1431,6 +1437,9 @@ pub(super) fn task_candidates(
                         task.status_type,
                     ),
                     text: task.description.clone(),
+                    agent_ids: agent_ids
+                        .remove(&task.line_index)
+                        .unwrap_or_default(),
                     disabled_reason: None,
                     consequence: None,
                     detail: None,
@@ -1530,6 +1539,7 @@ pub(super) fn notebook_note_candidates(
                 status_name: "Note".to_string(),
                 status_type: "NOTE",
                 text: bullet.text.clone(),
+                agent_ids: Vec::new(),
                 disabled_reason,
                 consequence: None,
                 detail: None,
@@ -1616,6 +1626,8 @@ pub(super) fn project_task_move_candidates(
         }
     }
 
+    let mut agent_ids =
+        task_agent_ids::shared(bob_dir).ids_by_line(&parent, &contents, &scan);
     let mut ranked = Vec::new();
     let mut open_count = 0;
     for (document_order, root) in roots.iter().enumerate() {
@@ -1729,6 +1741,7 @@ pub(super) fn project_task_move_candidates(
             status_name: task.status_name.clone(),
             status_type: capture_tasks::status_type_label(task.status_type),
             text: task.description.clone(),
+            agent_ids: agent_ids.remove(&task.line_index).unwrap_or_default(),
             disabled_reason,
             section: task.section.clone(),
             depth: capture_tasks::indentation_depth(&task.indentation),
@@ -1815,50 +1828,49 @@ fn project_move_consequence(
     text
 }
 
+/// Rank a move row for `query`, or `None` for a miss: 0 for a block ID
+/// prefix, 1 for a word prefix, 2 for a substring, and 3 for an in-order
+/// subsequence. These run opposite to the shared tiers, so an agent ID score
+/// of 3 joins rank 0 and a score of 1 joins rank 2.
 fn project_move_match_rank(
     row: &ProjectTaskMoveCandidate,
     query: &str,
-) -> Option<u8> {
+) -> Option<WholeQueryMatch> {
     if query.is_empty() {
-        return Some(0);
+        return Some(WholeQueryMatch::ANY);
     }
-    let query = query.to_lowercase();
-    if row
-        .block_id
-        .as_deref()
-        .is_some_and(|id| id.to_lowercase().starts_with(&query))
-    {
-        return Some(0);
-    }
+    let title = strip_agent_links(&row.text);
+    let block_id = row.block_id.as_deref().unwrap_or_default().to_lowercase();
     let fields = [
-        row.block_id.as_deref().unwrap_or_default(),
-        row.text.as_str(),
-        row.section.as_deref().unwrap_or_default(),
-        row.status_name.as_str(),
+        block_id.clone(),
+        title.to_lowercase(),
+        row.section.as_deref().unwrap_or_default().to_lowercase(),
+        row.status_name.to_lowercase(),
     ];
-    if fields.iter().any(|field| {
-        field
-            .split(|character: char| !character.is_alphanumeric())
-            .any(|word| word.to_lowercase().starts_with(&query))
-    }) {
-        return Some(1);
-    }
-    if fields
-        .iter()
-        .any(|field| field.to_lowercase().contains(&query))
-    {
-        return Some(2);
-    }
-    if fields.iter().any(|field| {
-        let lowered = field.to_lowercase();
-        let mut chars = lowered.chars();
-        query
-            .chars()
-            .all(|needle| chars.any(|candidate| candidate == needle))
-    }) {
-        return Some(3);
-    }
-    None
+    let rank = |text: &str| {
+        if block_id.starts_with(text) {
+            return Some(0);
+        }
+        if fields.iter().any(|field| {
+            field
+                .split(|character: char| !character.is_alphanumeric())
+                .any(|word| word.starts_with(text))
+        }) {
+            return Some(1);
+        }
+        if fields.iter().any(|field| field.contains(text)) {
+            return Some(2);
+        }
+        let subsequence = fields.iter().any(|field| {
+            let mut chars = field.chars();
+            text.chars()
+                .all(|needle| chars.any(|candidate| candidate == needle))
+        });
+        subsequence.then_some(3)
+    };
+    task_agent_ids::match_whole_query(query, &row.agent_ids, rank, |score| {
+        3 - score
+    })
 }
 
 /// Link-only candidates for `pomodoro_block_id` with `link` intent:
@@ -1877,8 +1889,17 @@ pub(super) fn link_candidates(
         task.block_id.is_some()
             && capture_link_tasks::is_linkable_status(task.status_symbol)
     });
-    let ranked =
-        rank_task_group(linkable.collect(), query, TaskSearch::BlockIdOnly);
+    let mut agent_ids = task_agent_ids::shared(bob_dir).ids_by_line(
+        &capture::route_label(route),
+        &contents,
+        &scan,
+    );
+    let ranked = rank_task_group(
+        linkable.collect(),
+        &agent_ids,
+        query,
+        TaskSearch::BlockIdOnly,
+    );
     let day_file = pomodoro::day_file_for(bob_dir);
     let mut warnings = Vec::new();
     let ledger = capture_active_tasks::read_ledger(&day_file, &mut warnings);
@@ -1907,6 +1928,9 @@ pub(super) fn link_candidates(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.description.clone(),
+                agent_ids: agent_ids
+                    .remove(&task.line_index)
+                    .unwrap_or_default(),
                 disabled_reason: None,
                 consequence: None,
                 detail: None,
@@ -1925,70 +1949,64 @@ pub(super) fn link_candidates(
 
 pub(super) fn rank_open_tasks<'a>(
     tasks: impl Iterator<Item = &'a note_tasks::NoteTask>,
+    agent_ids: &LineAgentIds,
     query: &str,
     include_missing: bool,
     search: TaskSearch,
 ) -> Vec<&'a note_tasks::NoteTask> {
-    let mut identified = Vec::new();
-    let mut unidentified = Vec::new();
-    for task in tasks {
-        if task.block_id.is_some() {
-            identified.push(task);
-        } else if include_missing {
-            unidentified.push(task);
-        }
+    let (identified, unidentified): (Vec<_>, Vec<_>) =
+        tasks.partition(|task| task.block_id.is_some());
+    let mut ranked = rank_matches(identified, agent_ids, query, search);
+    if include_missing {
+        ranked.extend(rank_matches(unidentified, agent_ids, query, search));
     }
-
-    let mut ranked = rank_task_group(identified, query, search);
-    ranked.extend(rank_task_group(unidentified, query, search));
-    ranked
+    // A task whose agent the query names leads, with or without an ID. The
+    // sort is stable, so every other match keeps its group.
+    ranked.sort_by_key(|(rank, _)| rank.strong_id);
+    ranked.into_iter().map(|(_, task)| task).collect()
 }
 
 pub(super) fn rank_task_group<'a>(
     tasks: Vec<&'a note_tasks::NoteTask>,
+    agent_ids: &LineAgentIds,
     query: &str,
     search: TaskSearch,
 ) -> Vec<&'a note_tasks::NoteTask> {
-    if query.is_empty() {
-        return tasks;
-    }
-
-    let query = query.to_lowercase();
-    let mut prefix_matches = Vec::new();
-    let mut substring_matches = Vec::new();
-    for task in tasks {
-        match task_match_kind(task, &query, search) {
-            Some(MatchKind::Prefix) => prefix_matches.push(task),
-            Some(MatchKind::Substring) => substring_matches.push(task),
-            None => {}
-        }
-    }
-    prefix_matches.extend(substring_matches);
-    prefix_matches
+    rank_matches(tasks, agent_ids, query, search)
+        .into_iter()
+        .map(|(_, task)| task)
+        .collect()
 }
 
-pub(super) fn task_match_kind(
-    task: &note_tasks::NoteTask,
+/// The tasks that match `query`, prefix matches before substring matches. A
+/// strong agent ID match leads them, and a weak one joins the prefix
+/// matches.
+fn rank_matches<'a>(
+    tasks: Vec<&'a note_tasks::NoteTask>,
+    agent_ids: &LineAgentIds,
     query: &str,
     search: TaskSearch,
-) -> Option<MatchKind> {
-    let mut prefix = false;
-    let mut substring = false;
-    for field in task_search_fields(task, search) {
-        let value = field.to_lowercase();
-        if value.starts_with(query) {
-            prefix = true;
-        } else if value.contains(query) {
-            substring = true;
-        }
+) -> Vec<(WholeQueryMatch, &'a note_tasks::NoteTask)> {
+    if query.is_empty() {
+        return tasks
+            .into_iter()
+            .map(|task| (WholeQueryMatch::ANY, task))
+            .collect();
     }
-    if prefix {
-        Some(MatchKind::Prefix)
-    } else if substring {
-        Some(MatchKind::Substring)
-    } else {
-        None
-    }
+    let mut ranked: Vec<_> = tasks
+        .into_iter()
+        .filter_map(|task| {
+            let ids = agent_ids.get(&task.line_index);
+            task_agent_ids::match_prefix_or_substring(
+                query,
+                ids.map_or(&[], Vec::as_slice),
+                &task_search_fields(task, search),
+            )
+            .map(|rank| (rank, task))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
 }
 
 /// Active-task candidates for a solo leading `^` token: In Progress and
@@ -2012,6 +2030,7 @@ pub(super) fn active_task_candidates(
             status_name: task.status_name.clone(),
             status_type: task.status_type,
             text: task.text.clone(),
+            agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
                 ActiveTaskPomodoroCandidate {
@@ -2053,6 +2072,7 @@ pub(super) fn task_link_candidates(
             status_name: task.status_name.clone(),
             status_type: task.status_type,
             text: task.text.clone(),
+            agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             depth: task.depth,
             line: task.line,
@@ -2085,7 +2105,7 @@ pub(super) fn task_link_candidates(
 /// Behind `closed_tasks`, the context lists closed rows from the
 /// vault-wide catalog instead of the open rows, with the same filtering,
 /// ordering, and row shape described today: filtered by the query with the
-/// same `match_score` matcher, ordered newest close date first (undated
+/// same `match_task` matcher, ordered newest close date first (undated
 /// last, ties by `note_path` then `line`; for a non-empty query score
 /// comes first). Closed rows carry `group: "completed"`, a `locator`
 /// route, no `note_kind`, no `scheduled`/`pomodoro`, and an optional
@@ -2114,6 +2134,7 @@ pub(super) fn task_goto_candidates(
                 status_name: task.status_name.clone(),
                 status_type: task.status_type,
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
@@ -2189,20 +2210,19 @@ fn closed_task_goto_candidates(
     bob_dir: &Path,
     query: &str,
 ) -> (Candidates, Vec<String>) {
-    let vault = capture_dependency_tasks::discover(bob_dir);
-    let mut scored: Vec<(&capture_dependency_tasks::DependencyTask, u32)> =
-        vault
-            .tasks
-            .iter()
-            .filter(|task| !task.open)
-            .filter_map(|task| {
-                capture_link_tasks::match_score(
-                    &capture_dependency_tasks::dependency_search_fields(task),
-                    query,
-                )
+    let vault = capture_dependency_tasks::discover_for_search(bob_dir);
+    let mut scored: Vec<(
+        &capture_dependency_tasks::DependencyTask,
+        TaskScore,
+    )> = vault
+        .tasks
+        .iter()
+        .filter(|task| !task.open)
+        .filter_map(|task| {
+            capture_dependency_tasks::match_task(task, query)
                 .map(|score| (task, score))
-            })
-            .collect();
+        })
+        .collect();
     scored.sort_by(|left, right| {
         let (left_task, left_score) = left;
         let (right_task, right_score) = right;
@@ -2225,6 +2245,7 @@ fn closed_task_goto_candidates(
             status_name: task.status_name.clone(),
             status_type: capture_tasks::status_type_label(task.status_type),
             text: task.text.clone(),
+            agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             depth: task.depth,
             line: task.line,
@@ -2268,6 +2289,7 @@ pub(super) fn task_parent_candidates(
                 status_name: task.status_name.clone(),
                 status_type: task.status_type,
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 disabled_reason: None,
                 consequence: None,
                 detail: None,
@@ -2652,7 +2674,7 @@ pub(super) fn dependency_candidates(
     open_first: bool,
     closed_tasks: bool,
 ) -> (Candidates, Vec<String>, Option<usize>) {
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_for_search(bob_dir);
     dependency_candidates_with_discovered(
         bob_dir,
         &discovered,
@@ -2789,6 +2811,7 @@ pub(super) fn dependency_candidates_with_discovered(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
@@ -2818,7 +2841,8 @@ pub(super) fn blocked_task_candidates(
     typed_dependencies: &[(String, String)],
     typed_blocked: &[(String, String)],
 ) -> (Candidates, Vec<String>) {
-    let discovered = capture_dependency_tasks::discover_open_only(bob_dir);
+    let discovered =
+        capture_dependency_tasks::discover_open_only_for_search(bob_dir);
     blocked_task_candidates_with_discovered(
         bob_dir,
         &discovered,
@@ -2901,19 +2925,18 @@ pub(super) fn blocked_task_candidates_with_discovered(
     // `plain_link` row below.
     let (links, _, _) = task_links_catalog(discovered);
 
-    let mut ordered: Vec<(&capture_dependency_tasks::DependencyTask, u32)> =
-        discovered
-            .tasks
-            .iter()
-            .filter(|task| is_editable_open_task(task))
-            .filter_map(|task| {
-                capture_link_tasks::match_score(
-                    &capture_dependency_tasks::dependency_search_fields(task),
-                    query,
-                )
+    let mut ordered: Vec<(
+        &capture_dependency_tasks::DependencyTask,
+        TaskScore,
+    )> = discovered
+        .tasks
+        .iter()
+        .filter(|task| is_editable_open_task(task))
+        .filter_map(|task| {
+            capture_dependency_tasks::match_task(task, query)
                 .map(|score| (task, score))
-            })
-            .collect();
+        })
+        .collect();
     ordered.sort_by(|(left, left_score), (right, right_score)| {
         right_score.cmp(left_score).then_with(|| {
             blocked_task_order_key(left, &ledger, &owner_path_display).cmp(
@@ -3000,6 +3023,7 @@ pub(super) fn blocked_task_candidates_with_discovered(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
@@ -3025,7 +3049,7 @@ pub(super) fn relation_candidates(
     open_first: bool,
     closed_tasks: bool,
 ) -> (Candidates, Vec<String>, Option<usize>) {
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_for_search(bob_dir);
     relation_candidates_with_discovered(
         bob_dir,
         &discovered,
@@ -3276,6 +3300,7 @@ pub(super) fn relation_candidates_with_discovered(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
@@ -3398,11 +3423,8 @@ fn relation_picker_order<'a>(
                 || is_relation_source_read_only(bob_dir, task)
         })
         .filter_map(|task| {
-            capture_link_tasks::match_score(
-                &capture_dependency_tasks::dependency_search_fields(task),
-                query,
-            )
-            .map(|score| (task, score))
+            capture_dependency_tasks::match_task(task, query)
+                .map(|score| (task, score))
         })
         .collect::<Vec<_>>();
     scored.sort_by(|(left, left_score), (right, right_score)| {
@@ -3887,7 +3909,8 @@ pub(super) fn task_complete_candidates(
     cursor: usize,
 ) -> (Candidates, Vec<String>) {
     use std::path::Path as StdPath;
-    let discovered = capture_dependency_tasks::discover_open_only(bob_dir);
+    let discovered =
+        capture_dependency_tasks::discover_open_only_for_search(bob_dir);
     let day_file = pomodoro::day_file_for(bob_dir);
     let catalog =
         capture_completable_tasks::discover(bob_dir, &discovered, &day_file);
@@ -3945,6 +3968,7 @@ pub(super) fn task_complete_candidates(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
@@ -3968,7 +3992,7 @@ pub(super) fn task_search_fields(
             if let Some(block_id) = &task.block_id {
                 fields.push(block_id.clone());
             }
-            fields.push(task.description.clone());
+            fields.push(strip_agent_links(&task.description));
             if let Some(section) = &task.section {
                 fields.push(section.clone());
             }

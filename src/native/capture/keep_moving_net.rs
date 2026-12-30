@@ -571,6 +571,7 @@ mod tests {
             block_id: "a".to_string(),
             line: 1,
             text: String::new(),
+            agent_ids: Vec::new(),
             previous_status_symbol: ' ',
             previous_status_name: String::new(),
             status_symbol: ' ',

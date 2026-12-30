@@ -1,17 +1,17 @@
 //! One shared lazy request context for `capture --dry-run`.
 //!
 //! A single preview shares one Tasks-plugin settings read, one theme
-//! `Catalog`, one note catalog walk, one link-resolver basename index, and
-//! one record-note agent signer across the planner and the budget's
-//! before/after close vaults. The
-//! sharing is per-thread and per-batch: `plan_capture_batch` holds a
-//! [`RequestScope`] for exactly one batch, which clears every slot on
-//! entry and on drop. `capture-parse` and `capture-complete` hold the
-//! same guard for one invocation so typed parse and `#`/`=` complete
-//! still share one catalog. Nested or re-entrant batches increment the
-//! same thread-local depth and leave the outer scope's facts in place.
+//! `Catalog`, one note catalog walk, one link-resolver basename index, one
+//! record-note agent signer, and one index of agent notes across the
+//! planner and the budget's before/after close vaults. The sharing is
+//! per-thread and per-batch: `plan_capture_batch` holds a [`RequestScope`]
+//! for exactly one batch, which clears every slot on entry and on drop.
+//! `capture-parse` and `capture-complete` hold the same guard for one
+//! invocation so typed parse and `#`/`=` complete still share one catalog.
+//! Nested or re-entrant batches increment the same thread-local depth and
+//! leave the outer scope's facts in place.
 //!
-//! Outside a live scope the three caches build per caller and store
+//! Outside a live scope the caches build per caller and store
 //! nothing, matching pre-`4bba3521` behavior.
 //!
 //! All cached values are disk-only. Staged-batch overlays stay in the
@@ -53,7 +53,9 @@ impl Drop for RequestScope {
 /// never reuses a previous request's values.
 fn clear() {
     crate::native::task_status_hooks::clear_request_settings_cache();
+    crate::native::note_tasks::clear_request_gmail_folder();
     crate::native::pomodoro_themes::clear_request_catalog_cache();
     crate::native::vault_links::clear_request_resolver_index();
     crate::native::agent_signature::clear_request_agent_cache();
+    crate::native::task_agent_ids::clear_request_index();
 }

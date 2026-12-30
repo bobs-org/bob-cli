@@ -1,0 +1,1020 @@
+{
+  "about": "The contract is \"Find a task by its agent\" in docs/agents.md. `ids`: the vault files under test and each task's agent IDs, best first. `ranks`: how well one term names one ID, or null for a miss. `orders`: rows in the order a picker lists them before a search, and the keys of the matches in result order.",
+  "ids": [
+    {
+      "name": "a normal run",
+      "folder": "agents",
+      "files": {
+        "sase.md": "# Sase\n\n- [ ] #task Cap the queue [[agents/2026/sase-281|🤖 sase-281]] ^cap\n- [ ] #task Nobody works on this ^idle\n",
+        "agents/2026/sase-281.md": "---\ntype: agent\nagent: sase-281\nbead: sase-281\nstate: running\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 3,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "path": "sase.md",
+          "line": 4,
+          "block_id": "idle",
+          "agent_ids": []
+        }
+      ]
+    },
+    {
+      "name": "a bead that differs from the agent name",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/k3|🤖 k3]] ^cap\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nbead: sase-281\nstate: done\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281",
+            "k3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a run launched for a bead",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/1mx--code|🤖 1mx--code]] ^cap\n",
+        "agents/2026/1mx--code.md": "---\ntype: agent\nagent: 1mx--code\nfor_bead: sase-281\nstate: done\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "1mx--code",
+            "sase-281"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two tasks that share one for_bead",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task One [[agents/2026/k3|🤖 k3]] ^one\n- [ ] #task Two [[agents/2026/k4|🤖 k4]] ^two\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nfor_bead: sase-281\nstate: done\ntask: \"[[sase#^one]]\"\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nfor_bead: sase-281\nstate: done\ntask: \"[[sase#^two]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "one",
+          "agent_ids": [
+            "k3",
+            "sase-281"
+          ]
+        },
+        {
+          "path": "sase.md",
+          "line": 2,
+          "block_id": "two",
+          "agent_ids": [
+            "k4",
+            "sase-281"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a logged run follows the live one, newest first, undated last",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/sase-300|🤖 sase-300]] ^cap\n",
+        "agents/2026/sase-300.md": "---\ntype: agent\nagent: sase-300\nbead: sase-300\nstate: running\nstate_since: \"2026-12-03T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/sase-281.md": "---\ntype: agent\nagent: sase-281\nbead: sase-281\nstate: done\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/sase-290.md": "---\ntype: agent\nagent: sase-290\nbead: sase-290\nstate: done\nstate_since: \"2026-12-02T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/a-undated.md": "---\ntype: agent\nagent: a-undated\nstate: done\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-300",
+            "sase-290",
+            "sase-281",
+            "a-undated"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "runs that changed state together are in path order",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap ^cap\n",
+        "agents/2026/b2.md": "---\ntype: agent\nagent: b2\nstate: done\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/b1.md": "---\ntype: agent\nagent: b1\nstate: done\nstate_since: \"2026-12-01T15:00:00Z\"\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "b1",
+            "b2"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a dropped run on a cancelled task",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [-] #task Cap ^cap\n",
+        "agents/2026/sase-281.md": "---\ntype: agent\nagent: sase-281\nbead: sase-281\nstate: dropped\nstate_since: \"2026-12-01T10:00:00-05:00\"\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a task in done/",
+      "folder": "agents",
+      "files": {
+        "sase.md": "# Sase\n",
+        "done/sase_done.md": "- [x] #task Cap ^cap\n- [x] #task Uncap ^uncap\n",
+        "agents/2026/sase-281.md": "---\ntype: agent\nagent: sase-281\nbead: sase-281\nstate: done\ntask: \"[[done/sase_done#^cap]]\"\n---\n",
+        "agents/2026/sase-282.md": "---\ntype: agent\nagent: sase-282\nbead: sase-282\nstate: done\ntask: \"[[sase_done#^uncap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "done/sase_done.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "path": "done/sase_done.md",
+          "line": 2,
+          "block_id": "uncap",
+          "agent_ids": [
+            "sase-282"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a missing agent note leaves the line's own names",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/sase-281-2|🤖 sase-281]] ^cap\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281",
+            "sase-281-2"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a damaged agent note loses only its own facts",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/k3|🤖 k3]] ^cap\n- [ ] #task Two ^two\n",
+        "agents/2026/k3.md": "---\nagent: k3\nbead: [sase-281\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nbead: sase-282\nstate: done\ntask: \"[[sase#^two]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "k3"
+          ]
+        },
+        {
+          "path": "sase.md",
+          "line": 2,
+          "block_id": "two",
+          "agent_ids": [
+            "sase-282",
+            "k4"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link in a code span and an embed are not agent links",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap `[[agents/2026/k3|🤖 k3]]` ^cap\n- [ ] #task Two ![[agents/2026/k4|🤖 k4]] ^two\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nbead: sase-281\nstate: done\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nbead: sase-282\nstate: done\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": []
+        },
+        {
+          "path": "sase.md",
+          "line": 2,
+          "block_id": "two",
+          "agent_ids": []
+        }
+      ]
+    },
+    {
+      "name": "a custom agent folder",
+      "folder": "runs/bots",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[runs/bots/2026/k3|🤖 k3]] ^cap\n- [ ] #task Two [[agents/2026/k4|🤖 k4]] ^two\n",
+        "runs/bots/2026/k3.md": "---\ntype: agent\nagent: k3\nbead: sase-281\nstate: done\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nbead: sase-282\nstate: done\ntask: \"[[sase#^two]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281",
+            "k3"
+          ]
+        },
+        {
+          "path": "sase.md",
+          "line": 2,
+          "block_id": "two",
+          "agent_ids": []
+        }
+      ]
+    },
+    {
+      "name": "notes that share a basename and a block ID stay apart",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Living ^cap\n",
+        "old/sase.md": "- [x] #task Archived ^cap\n",
+        "a/plan.md": "- [ ] #task A ^step\n",
+        "b/plan.md": "- [ ] #task B ^step\n",
+        "agents/2026/sase-281.md": "---\ntype: agent\nagent: sase-281\nbead: sase-281\nstate: done\ntask: \"[[sase#^cap]]\"\n---\n",
+        "agents/2026/sase-150.md": "---\ntype: agent\nagent: sase-150\nbead: sase-150\nstate: done\ntask: \"[[old/sase#^cap]]\"\n---\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nstate: done\ntask: \"[[plan#^step]]\"\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nstate: done\ntask: \"[[b/plan#^step]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "path": "old/sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "sase-150"
+          ]
+        },
+        {
+          "path": "a/plan.md",
+          "line": 1,
+          "block_id": "step",
+          "agent_ids": []
+        },
+        {
+          "path": "b/plan.md",
+          "line": 1,
+          "block_id": "step",
+          "agent_ids": [
+            "k4"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a task without a block ID has only its line's links",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/k3|🤖 k3]]\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nbead: sase-281\nstate: done\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nbead: sase-282\nstate: done\ntask: \"[[sase#^cap]]\"\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": null,
+          "agent_ids": [
+            "sase-281",
+            "k3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "several links keep line order and repeats differ by more than case",
+      "folder": "agents",
+      "files": {
+        "sase.md": "- [ ] #task Cap [[agents/2026/k4|🤖 K4]] [[agents/2026/k3|🤖 k3]] ^cap\n",
+        "agents/2026/k3.md": "---\ntype: agent\nagent: k3\nbead: sase-281\nstate: done\n---\n",
+        "agents/2026/k4.md": "---\ntype: agent\nagent: k4\nbead: SASE-281\nstate: done\n---\n"
+      },
+      "tasks": [
+        {
+          "path": "sase.md",
+          "line": 1,
+          "block_id": "cap",
+          "agent_ids": [
+            "SASE-281",
+            "K4",
+            "k3"
+          ]
+        }
+      ]
+    }
+  ],
+  "ranks": [
+    {
+      "id": "sase-281",
+      "term": "sase-281",
+      "score": 6
+    },
+    {
+      "id": "sase-281",
+      "term": "SASE-281",
+      "score": 6
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281.",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281.1.3",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281-",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--r",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--re",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--rev",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--revi",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--revie",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281--review",
+      "score": 5
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-28",
+      "score": 4
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-2",
+      "score": 4
+    },
+    {
+      "id": "sase-281",
+      "term": "281",
+      "score": 3
+    },
+    {
+      "id": "sase-281",
+      "term": "28",
+      "score": 2
+    },
+    {
+      "id": "sase-281",
+      "term": "2",
+      "score": 2
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-",
+      "score": 1
+    },
+    {
+      "id": "sase-281",
+      "term": "sase",
+      "score": 1
+    },
+    {
+      "id": "sase-281",
+      "term": "Sa",
+      "score": 1
+    },
+    {
+      "id": "sase-281",
+      "term": "s",
+      "score": 1
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-281-x",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-2810",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "sase-282",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "81",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "se-281",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "sase281",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "s281",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "-281",
+      "score": null
+    },
+    {
+      "id": "sase-281",
+      "term": "281.1",
+      "score": null
+    },
+    {
+      "id": "sase-2810",
+      "term": "sase-281",
+      "score": 4
+    },
+    {
+      "id": "sase-2810",
+      "term": "sase-2810",
+      "score": 6
+    },
+    {
+      "id": "sase-2810",
+      "term": "281",
+      "score": 2
+    },
+    {
+      "id": "sase-278",
+      "term": "sase-28",
+      "score": null
+    },
+    {
+      "id": "sase-278",
+      "term": "28",
+      "score": null
+    },
+    {
+      "id": "sase-278",
+      "term": "sase-27",
+      "score": 4
+    },
+    {
+      "id": "SASE-281",
+      "term": "sase-281",
+      "score": 6
+    },
+    {
+      "id": "SASE-281",
+      "term": "sase-28",
+      "score": 4
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-cli-1ax",
+      "score": 6
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-cli-1ax.1.3",
+      "score": 5
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-cli-1",
+      "score": 4
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "1ax",
+      "score": 3
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "1AX",
+      "score": 3
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "1a",
+      "score": 2
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob",
+      "score": 1
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-",
+      "score": 1
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-cli",
+      "score": 1
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "bob-cli-",
+      "score": 1
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "cli",
+      "score": null
+    },
+    {
+      "id": "bob-cli-1ax",
+      "term": "cli-1ax",
+      "score": null
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "sase-1yx.land",
+      "score": 6
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "sase-1yx.land--code",
+      "score": 5
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "sase-1yx.",
+      "score": 4
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "sase-1yx",
+      "score": 4
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "1yx.land",
+      "score": 3
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "1yx",
+      "score": 2
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "1yx.",
+      "score": 2
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "sase-",
+      "score": 1
+    },
+    {
+      "id": "sase-1yx.land",
+      "term": "land",
+      "score": null
+    },
+    {
+      "id": "sase-281--review",
+      "term": "sase-281--review",
+      "score": 6
+    },
+    {
+      "id": "sase-281--review",
+      "term": "sase-281",
+      "score": 4
+    },
+    {
+      "id": "sase-281--review",
+      "term": "sase-281-",
+      "score": 4
+    },
+    {
+      "id": "sase-281--review",
+      "term": "281--review",
+      "score": 3
+    },
+    {
+      "id": "sase-281--review",
+      "term": "281",
+      "score": 2
+    },
+    {
+      "id": "sase-281--review",
+      "term": "review",
+      "score": null
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx--code",
+      "score": 6
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx--code--x",
+      "score": 5
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx--code.2",
+      "score": 5
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx",
+      "score": 2
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx-",
+      "score": 2
+    },
+    {
+      "id": "1mx--code",
+      "term": "1mx--",
+      "score": 2
+    },
+    {
+      "id": "1mx--code",
+      "term": "1",
+      "score": 2
+    },
+    {
+      "id": "1mx--code",
+      "term": "code",
+      "score": null
+    },
+    {
+      "id": "k3",
+      "term": "k3",
+      "score": 6
+    },
+    {
+      "id": "k3",
+      "term": "K3",
+      "score": 6
+    },
+    {
+      "id": "k3",
+      "term": "k3.1",
+      "score": 5
+    },
+    {
+      "id": "k3",
+      "term": "k3--review",
+      "score": 5
+    },
+    {
+      "id": "k3",
+      "term": "k3-",
+      "score": 5
+    },
+    {
+      "id": "k3",
+      "term": "k",
+      "score": 2
+    },
+    {
+      "id": "k3",
+      "term": "3",
+      "score": null
+    },
+    {
+      "id": "k3",
+      "term": "k3-x",
+      "score": null
+    },
+    {
+      "id": "k3",
+      "term": "k30",
+      "score": null
+    }
+  ],
+  "orders": [
+    {
+      "name": "an exact ID and a scattered match beat two prefixes",
+      "query": "sase-281 fx",
+      "rows": [
+        {
+          "key": "prefixes",
+          "title": "sase-281 notes",
+          "locator": "fx",
+          "agent_ids": []
+        },
+        {
+          "key": "id",
+          "title": "Refactor the index",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "id",
+        "prefixes"
+      ]
+    },
+    {
+      "name": "an ID start and a prefix beat two prefixes",
+      "query": "sase-28 fix",
+      "rows": [
+        {
+          "key": "prefixes",
+          "title": "sase-28 notes",
+          "locator": "fix",
+          "agent_ids": []
+        },
+        {
+          "key": "id",
+          "title": "Fix the queue",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "id",
+        "prefixes"
+      ]
+    },
+    {
+      "name": "the exact ID, its parent, then its longer neighbor",
+      "query": "sase-281",
+      "rows": [
+        {
+          "key": "neighbor",
+          "title": "One",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-2810"
+          ]
+        },
+        {
+          "key": "title",
+          "title": "sase-281 follow-up",
+          "locator": "bob",
+          "agent_ids": []
+        },
+        {
+          "key": "exact",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "key": "miss",
+          "title": "Three",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-27"
+          ]
+        }
+      ],
+      "expected": [
+        "exact",
+        "neighbor",
+        "title"
+      ]
+    },
+    {
+      "name": "a suffixed ID finds the task of its bead",
+      "query": "sase-281--review",
+      "rows": [
+        {
+          "key": "other",
+          "title": "One",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-282"
+          ]
+        },
+        {
+          "key": "bead",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "bead"
+      ]
+    },
+    {
+      "name": "a bare number is an ordinary match",
+      "query": "281",
+      "rows": [
+        {
+          "key": "title",
+          "title": "281 things",
+          "locator": "bob",
+          "agent_ids": []
+        },
+        {
+          "key": "id",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "title",
+        "id"
+      ]
+    },
+    {
+      "name": "every term must match",
+      "query": "sase-281 zebra",
+      "rows": [
+        {
+          "key": "id",
+          "title": "Cap the queue",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "key": "both",
+          "title": "Zebra",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "both"
+      ]
+    },
+    {
+      "name": "a pasted robot is skipped",
+      "query": "🤖 sase-281",
+      "rows": [
+        {
+          "key": "other",
+          "title": "One",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-282"
+          ]
+        },
+        {
+          "key": "id",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "id"
+      ]
+    },
+    {
+      "name": "equal matches keep their order",
+      "query": "sase-281",
+      "rows": [
+        {
+          "key": "first",
+          "title": "One",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        },
+        {
+          "key": "second",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "k3",
+            "SASE-281"
+          ]
+        }
+      ],
+      "expected": [
+        "first",
+        "second"
+      ]
+    },
+    {
+      "name": "the ID in the title's agent link counts only as an ID",
+      "query": "281",
+      "rows": [
+        {
+          "key": "link",
+          "title": "Cap [[agents/2026/sase-281|🤖 sase-281]]",
+          "locator": "bob",
+          "agent_ids": []
+        },
+        {
+          "key": "id",
+          "title": "Two",
+          "locator": "bob",
+          "agent_ids": [
+            "sase-281"
+          ]
+        }
+      ],
+      "expected": [
+        "id"
+      ]
+    }
+  ]
+}

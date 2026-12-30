@@ -52,6 +52,9 @@ pub(crate) struct WikilinkTaskCandidate {
     pub(crate) status_name: String,
     pub(crate) status_type: &'static str,
     pub(crate) text: String,
+    /// See `task_agent_ids`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) agent_ids: Vec<String>,
     pub(crate) section: Option<String>,
     pub(crate) depth: usize,
     pub(crate) line: usize,
@@ -417,7 +420,7 @@ pub(crate) fn candidates(
     open_first: bool,
     closed_tasks: bool,
 ) -> (Vec<WikilinkTaskCandidate>, Vec<String>, Option<usize>) {
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_for_search(bob_dir);
     let rows = candidates_with_discovered(
         bob_dir,
         &discovered,
@@ -511,6 +514,7 @@ pub(crate) fn candidates_with_discovered(
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
                 text: task.text.clone(),
+                agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,

@@ -352,8 +352,12 @@ The stage ports `capture_link_tasks.rs::rank`:
 - Every term must match. Each term scores its best tier across the
   cleaned description, `route:blockId`, block id, note route, and
   section heading: field prefix 3, word prefix 2, substring 1,
-  in-order subsequence 0. Scores are summed.
-- Match score leads: a Blocked candidate that matches better ranks
+  in-order subsequence 0. Scores are summed. The description is searched
+  without its agent links, and a term can match one of the task's
+  [agent IDs](agents.md#find-task) instead.
+- The strongest agent ID match leads. Naming a task's agent or bead
+  puts that task first.
+- Match score comes next: a Blocked candidate that matches better ranks
   above Ready ones inside RESULTS. Ties order open candidates, then
   Blocked, each in canonical order: same note in document order, then
   In Progress, Next, Ready (by path, then line), then `#hide`.

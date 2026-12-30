@@ -431,6 +431,10 @@ pub(super) struct TaskCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// Names that find this task by its agent, best first
+    /// (`task_agent_ids`). Omitted when the task has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) disabled_reason: Option<String>,
     /// Bob-authored transfer consequence: on a `>` merge-target row this
@@ -531,6 +535,9 @@ pub(super) struct DependencyCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -568,6 +575,9 @@ pub(super) struct BlockedTaskCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -611,6 +621,9 @@ pub(super) struct RelationCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -920,6 +933,9 @@ pub(super) struct TaskLinkCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -960,6 +976,9 @@ pub(super) struct TaskGotoCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -1032,6 +1051,9 @@ pub(super) struct TaskParentCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) disabled_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1065,6 +1087,9 @@ pub(super) struct ProjectTaskMoveCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) disabled_reason: Option<String>,
     pub(super) section: Option<String>,
@@ -1128,6 +1153,9 @@ pub(super) struct TaskCompleteCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -1432,6 +1460,9 @@ pub(super) struct ActiveTaskCandidate {
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
     pub(super) text: String,
+    /// See [`TaskCandidate::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) section: Option<String>,
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]

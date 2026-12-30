@@ -171,6 +171,7 @@ mod stats;
 pub(crate) mod style;
 mod subprocess_runner;
 mod tags;
+mod task_agent_ids;
 mod tick;
 // Shared cancel-label policy and pure effect engine.
 // Later epic phases connect these primitives to explicit relation gestures.

@@ -276,6 +276,9 @@ pub(crate) struct MoveChoiceRow {
     pub(crate) block_id: Option<String>,
     pub(crate) mint: Option<String>,
     pub(crate) text: String,
+    /// See `task_agent_ids`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) agent_ids: Vec<String>,
     pub(crate) status_symbol: char,
     pub(crate) status_name: String,
     pub(crate) hidden: bool,
@@ -744,6 +747,13 @@ pub(super) fn build_slot(
             block_id: root.block_id.clone(),
             mint,
             text: root.title.clone(),
+            agent_ids: crate::native::task_agent_ids::row_ids(
+                request_bob_dir,
+                &parent,
+                root.block_id.as_deref().unwrap_or_default(),
+                &root.title,
+                None,
+            ),
             status_symbol: root.status,
             status_name,
             hidden,

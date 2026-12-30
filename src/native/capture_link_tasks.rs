@@ -13,10 +13,12 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::{
+    agents::links::strip_agent_links,
     capture_active_tasks::{self, ActiveTaskPomodoro},
     capture_block_ids,
     capture_targets::{self, CaptureTargetKind},
     capture_tasks, collect_done, env as bob_env, note_tasks, pomodoro,
+    task_agent_ids::{self, TaskScore},
     task_fields,
 };
 
@@ -93,6 +95,10 @@ pub(crate) struct LinkTask {
     pub(crate) status_name: String,
     pub(crate) status_type: &'static str,
     pub(crate) text: String,
+    /// See `task_agent_ids`. The candidates carry it, so this row's own
+    /// JSON stays as it was.
+    #[serde(skip)]
+    pub(crate) agent_ids: Vec<String>,
     pub(crate) section: Option<String>,
     pub(crate) depth: usize,
     pub(crate) line: usize,
@@ -201,6 +207,7 @@ pub(crate) fn discover_at(
         }
     }
     let ledger = capture_active_tasks::read_ledger(day_file, &mut warnings);
+    let agents = task_agent_ids::shared(bob_dir);
 
     let mut ordered: Vec<(LinkTask, (u8, usize, usize))> = Vec::new();
     for (target_index, (target, contents)) in notes.iter().enumerate() {
@@ -267,6 +274,12 @@ pub(crate) fn discover_at(
                         task.status_type,
                     ),
                     text: task.description.clone(),
+                    agent_ids: agents.ids_for(
+                        &target.relative_path,
+                        task.block_id.as_deref(),
+                        &task_agent_ids::line_links(raw_line),
+                        None,
+                    ),
                     section: task.section.clone(),
                     depth: capture_tasks::indentation_depth(&task.indentation),
                     line: task.line_index + 1,
@@ -334,10 +347,10 @@ pub(crate) fn rank<'a>(
     tasks: &'a [LinkTask],
     query: &str,
 ) -> Vec<&'a LinkTask> {
-    let mut scored: Vec<(&'a LinkTask, u32)> = tasks
+    let mut scored: Vec<(&'a LinkTask, TaskScore)> = tasks
         .iter()
         .filter_map(|task| {
-            match_score(&link_task_search_fields(task), query)
+            match_task(&link_task_search_fields(task), &task.agent_ids, query)
                 .map(|score| (task, score))
         })
         .collect();
@@ -350,10 +363,7 @@ pub(crate) fn rank<'a>(
 /// Total tier score for raw (unlowercased) searchable fields against a
 /// query, or `None` when any whitespace-separated term matches nothing.
 /// An empty query scores every field set at zero, so callers can rank
-/// matches and canonical order with one comparator. The dependency
-/// (`&`) picker scores its own searchable fields (task text, exact note
-/// locator, block ID, path, and section) through this same matcher, so
-/// both pickers agree on what a tier means.
+/// matches and canonical order with one comparator.
 pub(crate) fn match_score(raw_fields: &[String], query: &str) -> Option<u32> {
     let terms: Vec<String> = query
         .split_whitespace()
@@ -367,6 +377,27 @@ pub(crate) fn match_score(raw_fields: &[String], query: &str) -> Option<u32> {
         }
     }
     Some(total)
+}
+
+/// [`match_score`] for a task. Each term may match one of the task's agent
+/// IDs instead of a field, and takes the better of the two. The dependency
+/// (`&`) picker and the pickers built on its catalog score their own
+/// searchable fields through this same matcher, so every picker agrees on
+/// what a tier means.
+pub(crate) fn match_task(
+    raw_fields: &[String],
+    agent_ids: &[String],
+    query: &str,
+) -> Option<TaskScore> {
+    let mut score = TaskScore::default();
+    for term in task_agent_ids::query_terms(query) {
+        let term = term.to_lowercase();
+        score.add_term(
+            task_agent_ids::best_id_score(agent_ids, &term),
+            best_field_tier(raw_fields, &term),
+        )?;
+    }
+    Some(score)
 }
 
 /// A term's best tier over raw (unlowercased) searchable fields, or
@@ -385,7 +416,8 @@ fn best_field_tier(raw_fields: &[String], term: &str) -> Option<u32> {
 
 /// Raw searchable fields for a linkable task, in no significant order:
 /// `route:block-id`, `route^block-id` (identified tasks only), block ID,
-/// cleaned description, route, section, and queued Pomodoro name.
+/// cleaned description without its agent links, route, section, and queued
+/// Pomodoro name.
 fn link_task_search_fields(task: &LinkTask) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(block_id) = &task.block_id {
@@ -393,7 +425,7 @@ fn link_task_search_fields(task: &LinkTask) -> Vec<String> {
         fields.push(format!("{}^{block_id}", task.route));
         fields.push(block_id.clone());
     }
-    fields.push(task.text.clone());
+    fields.push(strip_agent_links(&task.text));
     fields.push(task.route.clone());
     if let Some(section) = &task.section {
         fields.push(section.clone());
@@ -983,6 +1015,7 @@ mod tests {
             status_name: "Todo".to_string(),
             status_type: "TODO",
             text: "a sandwich".to_string(),
+            agent_ids: Vec::new(),
             section: None,
             depth: 0,
             line: 2,
@@ -1045,6 +1078,7 @@ mod tests {
                 status_name: "Todo".to_string(),
                 status_type: "TODO",
                 text: text.to_string(),
+                agent_ids: Vec::new(),
                 section: section.map(str::to_string),
                 depth: 0,
                 line: 1,
@@ -1143,6 +1177,7 @@ mod tests {
                 status_name: "Todo".to_string(),
                 status_type: "TODO",
                 text: text.to_string(),
+                agent_ids: Vec::new(),
                 section: None,
                 depth: 0,
                 line: 1,

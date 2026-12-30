@@ -137,6 +137,7 @@ mod tests {
             block_id: block_id.to_string(),
             line,
             text: text.to_string(),
+            agent_ids: Vec::new(),
             previous_status_symbol: '?',
             previous_status_name: "Blocked".to_string(),
             status_symbol: ' ',

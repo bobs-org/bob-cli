@@ -1995,6 +1995,10 @@ pub(super) struct TaskCompleteUnblockedJson {
     pub(super) block_id: String,
     pub(super) line: usize,
     pub(super) text: String,
+    /// Names that find this task by its agent, best first
+    /// (`task_agent_ids`). Omitted when the task has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) previous_status_symbol: char,
     pub(super) previous_status_name: String,
     pub(super) status_symbol: char,
@@ -2302,6 +2306,9 @@ pub(super) struct TaskCompleteStillBlockedJson {
     pub(super) block_id: String,
     pub(super) line: usize,
     pub(super) text: String,
+    /// See [`TaskCompleteUnblockedJson::agent_ids`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_ids: Vec<String>,
     pub(super) status_symbol: char,
     pub(super) status_name: String,
     pub(super) reason: &'static str,
@@ -4139,8 +4146,16 @@ pub(super) fn unblocked_row_json(
             Some(dependent.block_id.as_str())
         },
     );
+    let note_path = display_relative(&dependent.note_path);
     TaskCompleteUnblockedJson {
-        note_path: display_relative(&dependent.note_path),
+        agent_ids: crate::native::task_agent_ids::row_ids(
+            bob_dir,
+            &note_path,
+            &dependent.block_id,
+            &clean_text,
+            None,
+        ),
+        note_path,
         block_id: dependent.block_id.clone(),
         line: dependent.line,
         text: clean_text,
@@ -10138,6 +10153,7 @@ mod tests {
             block_id: format!("{key}-id"),
             line: 1,
             text: text.to_string(),
+            agent_ids: Vec::new(),
             previous_status_symbol: ' ',
             previous_status_name: "Ready".to_string(),
             status_symbol: '?',

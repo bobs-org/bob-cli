@@ -306,7 +306,7 @@ fn draft_wikilink_task_result(
         record_policy: Some(&record_policy),
         ..*options
     };
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_for_search(bob_dir);
     let draft = PickerDraft::parse(request.raw_text, request.cursor, &options);
     let scope =
         LinkScope::new(bob_dir, request.raw_text, &discovered, draft.as_ref());
@@ -566,7 +566,7 @@ fn build_result_inner(
         crate::native::config::load_route_scopes_and_task_tags(
             &crate::native::config::config_path(),
         );
-    let agents_config = crate::native::config::load_agents_config(
+    let agents_config = crate::native::config::load_agents_block(
         &crate::native::config::config_path(),
     )
     .ok();
@@ -1244,8 +1244,9 @@ fn build_result_inner(
             let explicit_draft_query =
                 super::draft_candidates::is_explicit_draft_query(&field);
             if lists_draft_rows(request, explicit_draft_query) {
-                let discovered = (!explicit_draft_query)
-                    .then(|| capture_dependency_tasks::discover(bob_dir));
+                let discovered = (!explicit_draft_query).then(|| {
+                    capture_dependency_tasks::discover_for_search(bob_dir)
+                });
                 let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
                 );
@@ -1334,7 +1335,9 @@ fn build_result_inner(
                 super::draft_candidates::is_explicit_draft_query(&field);
             if request.draft_candidates || explicit_draft_query {
                 let discovered = (!explicit_draft_query).then(|| {
-                    capture_dependency_tasks::discover_open_only(bob_dir)
+                    capture_dependency_tasks::discover_open_only_for_search(
+                        bob_dir,
+                    )
                 });
                 let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
@@ -1397,8 +1400,9 @@ fn build_result_inner(
             let explicit_draft_query =
                 super::draft_candidates::is_explicit_draft_query(&field);
             if lists_draft_rows(request, explicit_draft_query) {
-                let discovered = (!explicit_draft_query)
-                    .then(|| capture_dependency_tasks::discover(bob_dir));
+                let discovered = (!explicit_draft_query).then(|| {
+                    capture_dependency_tasks::discover_for_search(bob_dir)
+                });
                 let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
                 );

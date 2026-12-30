@@ -361,6 +361,8 @@ compare paired relative runs.
 | Completion selection, picker filter, and presentation refreshes stay in the completion owner; the panel publishes only deduplicated visibility and layout inputs | picker-index | `testCompletionSelectionAndPickerFilterStayInCompletionOwner` |
 | An agenda reads each linked agent note once, and each clock-policy note it had not read once, however many rows show them; its 8 task note reads stay 8 | agenda | `each_agent_and_clock_note_is_read_once`, `each_note_reads_once_per_filter_mode` |
 | Agenda rows without marks keep their old bytes | agenda | `rows_without_marks_keep_their_old_bytes` |
+| Agent IDs open no agent note on a warm request, and only the changed ones after an edit | task pickers | `only_changed_agent_notes_are_opened_again` |
+| Every task picker is byte-identical cold, warm, and uncached, and a vault without agents gets no new field | task pickers | `tests/task_agent_ids_cache.rs` |
 | Large picker filters hold last-good rows; the delayed cue never flashes on a fast answer; held rows cannot be accepted; first-open intent survives typing | picker-hold | `testLargeFilterHoldsRowsAndRejectsStaleAccept`, `testFastLargeFilterNeverShowsCue`, `testTypingBeforeFirstSettleKeepsOpenIntent`, `testUnrelatedSourceClearsHeldRows`, `testCaretChangeRejectsFinishedPreparation` |
 | Gap Note draft/recall stays in the Gap Note owner; the panel publishes only open/save/dismiss shell visibility | gap-note | `testFillInsteadPrefillsPinnedCaptureWithoutClosingPanel` |
 | Pending Close/Start labels stay truthful while submit stays refused | pending-preview-labels | `testInvalidBareXSelectionBlocksSubmissionAndClearsStaleCard`, `testStartPendingListPreviewsTrimmedDraftWithStartDisabled`, `testClosePendingListPreviewsTrimmedDraftWithCloseDisabled`, `testLogPendingPreviewsTrimmedDraftWithCloseDisabled` |
@@ -1041,6 +1043,68 @@ and Athena were not measured.
 
 On a host with a large live cache, set `XDG_CACHE_HOME` to an empty folder first:
 `bench_capture` copies the whole Bob cache for each binary.
+
+## Agent IDs on task rows {#agent-ids}
+
+Every task picker sends and searches [agent IDs](../agents.md#find-task). A request that
+needs them reads the `agent-note-facts` cache once, which checks each agent note's file
+stamp, and joins it with the agent links cached on each task line.
+
+Release A/B, Apollo, 2026-12-30: `6a5b0d2c3` versus this change on `9567cb60e`, whose two
+extra commits touch none of these lanes. The vault was a static copy of the real one with
+8,252 notes, 296 of them agent notes. `bench_capture`, 20 runs per lane.
+`dry-run-link` ran the Pull-In draft `@sase`. The host was busy, and the Mac was not
+measured, so these numbers do not accept the Mac budgets.
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 | stdout bytes | Rows |
+| --- | ---: | ---: | ---: | ---: |
+| `complete-caret` | 56.5 / 69.6 | 47.5 / 67.2 | 32354 → 33910 | 85 |
+| `complete-plus` | 354.1 / 422.9 | 310.6 / 389.7 | 316754 → 318310 | 743 |
+| `complete-colon` | 348.1 / 374.8 | 309.5 / 364.7 | 342124 → 343680 | 743 |
+| `complete-slash` | 348.9 / 381.6 | 360.0 / 436.7 | 375986 → 377542 | 743 |
+| `complete-bang` | 204.8 / 233.9 | 184.5 / 209.7 | 341212 → 342768 | 744 |
+| `complete-star` | 190.1 / 211.2 | 195.8 / 251.8 | 321119 → 322675 | 744 |
+| `complete-amp` | 303.9 / 370.2 | 251.2 / 313.5 | 3198698 → 3205994 | 7307 |
+| `complete-tilde` | 297.0 / 402.9 | 301.9 / 360.7 | 3328387 → 3335683 | 7307 |
+| `complete-tilde-closed` | 316.9 / 358.4 | 281.5 / 336.1 | 3171840 → 3177580 | 6563 |
+| `complete-tilde-from-closed` | 240.1 / 270.8 | 245.9 / 323.0 | 391673 → 393369 | 790 |
+| `complete-wikilink-task` | 255.7 / 314.6 | 264.2 / 383.8 | 3681409 → 3688705 | 7307 |
+| `complete-wikilink-task-open-first` | 220.3 / 251.7 | 230.0 / 268.4 | 351604 → 353160 | 744 |
+| `dry-run-plain` | 25.2 / 27.1 | 24.4 / 32.2 | 1196 → 1196 | |
+| `dry-run-link`, Pull-In | 351.8 / 421.5 | 319.3 / 391.0 | 39192 → 39850 | 32 |
+
+Four p95 values rose 14% to 22% while their medians rose 3% or less, so those lanes ran
+again: 60 runs each in random order, with a second copy of the baseline as a control.
+
+| Lane | Before p50 / p95 (ms) | Control p95 | After p50 / p95 |
+| --- | ---: | ---: | ---: |
+| `((` | 283.7 / 532.2 | 422.6 | 300.0 / 480.8 |
+| `buy milk *` | 207.4 / 266.5 | 270.4 | 205.7 / 255.4 |
+| `~`, Open first | 230.0 / 300.9 | 305.4 | 225.5 / 289.5 |
+| Go To Tasks | 296.4 / 384.9 | 410.6 | 307.1 / 368.1 |
+
+The pickers of one note are the most sensitive, since they were the fastest. They ran the
+same way, 60 runs each. CPU time is the steadier column.
+
+| Draft | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p50, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| `^` | 74.4 / 163.2 | 153.0 | 74.4 / 156.5 | 59.1 → 65.4 |
+| `^sase-281` | 82.1 / 171.7 | 163.6 | 97.8 / 194.6 | 62.2 → 69.8 |
+| `@sase:` | 30.5 / 41.4 | 51.2 | 33.7 / 43.9 | 28.1 → 31.6 |
+| `@sase^` | 58.0 / 86.1 | 71.1 | 59.3 / 93.7 | 56.7 → 71.2 |
+| `@sase+` | 24.4 / 32.5 | 37.1 | 28.3 / 35.8 | 23.5 → 26.8 |
+| Move picker, `- ^` | 31.1 / 39.1 | 41.8 | 35.1 / 43.8 | 29.7 → 33.9 |
+| `buy milk` dry run | 35.0 / 59.7 | 99.7 | 29.2 / 38.6 | 31.8 → 27.2 |
+
+**The 20% gate passes.** The largest p95 rise with a control is 13%. The agent notes cost
+about 4 ms. `@sase^` also lists the vault's folders, to be sure that a bare `task:` name
+means one archive, so it does that on a second thread while it scans the note. Completion
+now parses the `agents:` block alone, and one request resolves the mail folder once.
+
+- A plain dry run opens no agent note and no agent cache.
+- A Move dry run (`- ^^`) from `cash.md` measured 3606 / 4217 before and 3520 / 4240
+  after, 40 runs each. From `sase.md` it takes 10 to 11 seconds with either binary.
+- The Open-first `((` payload was already over the 300 KB budget. This change adds 1.6 KB.
 
 ## Related
 

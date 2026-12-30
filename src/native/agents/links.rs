@@ -133,7 +133,7 @@ pub(crate) fn configured_folder() -> &'static str {
 
 #[cfg(not(test))]
 fn resolved_folder() -> String {
-    config::load_agents_config(&config::config_path())
+    config::load_agents_block(&config::config_path())
         .map(|settings| settings.folder)
         .unwrap_or_else(|_| config::DEFAULT_AGENTS_FOLDER.to_owned())
 }

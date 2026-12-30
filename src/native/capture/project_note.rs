@@ -2217,6 +2217,7 @@ pub(super) fn plan_project_note_item(
                                         .unwrap_or_default(),
                                     line: offer.final_line,
                                     text: offer.text.clone(),
+                                    agent_ids: crate::native::task_agent_ids::row_ids(&request.bob_dir, &basename, offer.final_block_id.as_deref().unwrap_or_default(), &offer.text, offer.moved_from.as_deref()),
                                     previous_status_symbol: offer.pre_status,
                                     previous_status_name: status_name_for(
                                         &request.bob_dir,
@@ -2343,6 +2344,7 @@ pub(super) fn plan_project_note_item(
                                     .unwrap_or_default(),
                                 line: offer.final_line,
                                 text: offer.text.clone(),
+                                agent_ids: crate::native::task_agent_ids::row_ids(&request.bob_dir, &basename, offer.final_block_id.as_deref().unwrap_or_default(), &offer.text, offer.moved_from.as_deref()),
                                 previous_status_symbol: offer.pre_status,
                                 previous_status_name: status_name_for(
                                     &request.bob_dir,

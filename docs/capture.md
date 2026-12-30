@@ -3267,6 +3267,7 @@ routable inbox, area, and non-terminal project notes listed by
 `bob capture-targets`. Nested notes, reference notes, untyped notes other than
 the inbox, and terminal projects are outside this catalog. An ID-less row
 requires the explicit Add block ID action before it can be accepted.
+Typing a bead or an agent's name finds [that agent's task](agents.md#find-task).
 Accepting an identified row replaces the `:` query with the
 canonical `@route:block-id` link, which captures exactly like a typed link:
 as-is it links the task, and with a trailing `=` it also starts that
@@ -13288,6 +13289,9 @@ The two flags are mutually exclusive. Without either flag,
 `⇧B` Blocks, Pomodoro `((`, `[[note^^`, and the successor card; Mac Go To ·
 Notes keeps its own Show Archive / Show Notes toggle.
 
+**By agent.** Every picker above except Go To · Notes also
+[finds a task by its agent](agents.md#find-task), in the scope it shows.
+
 **Partition.** Closed is `!open || in done/`. Open is the rest. The scopes
 never overlap and together cover the catalog. An unchecked task inside
 `done/` is Closed. Tasks in the current draft (`-D`) are open, so Closed
@@ -14263,7 +14267,9 @@ and has no effect. `--goto` conflicts with `--draft-candidates`, `--links-only`,
 
 ### Completion JSON {#capture-complete-json}
 
-JSON output is a single versioned object:
+JSON output is a single versioned object. Task candidates, and the task rows of
+`block_id.goto.rows`, also carry [`agent_ids`](agents.md#agent-ids-json), the names that
+find the task by its agent, best first. A task without any has no such field.
 
 ```json
 {

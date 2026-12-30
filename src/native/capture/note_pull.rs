@@ -1083,6 +1083,7 @@ pub(super) fn plan_note_pull_item(
             block_id: block_id.clone(),
             line: offer.line_index + 1,
             text: offer.text.clone(),
+            agent_ids: crate::native::task_agent_ids::row_ids(&request.bob_dir, &note, &block_id, &offer.text, None),
             previous_status_symbol: offer.status,
             previous_status_name: super::task_complete::status_name_for(
                 &request.bob_dir,

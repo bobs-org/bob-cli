@@ -6,13 +6,14 @@
 //! `[[route#^id]]` Task Link. The editor-contract phase wires this into
 //! `capture-complete`'s `active_task` context.
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{cell::LazyCell, collections::HashMap, fs, io, path::Path};
 
 use serde::Serialize;
 
 use super::{
-    capture, capture_pomodoros, capture_targets, capture_task_toggle,
-    capture_tasks, note_tasks, pomodoro, projects,
+    agents::links::strip_agent_links, capture, capture_pomodoros,
+    capture_targets, capture_task_toggle, capture_tasks, note_tasks, pomodoro,
+    projects, task_agent_ids,
 };
 
 /// An open Pomodoro holding a task's dedicated Task Link.
@@ -33,6 +34,9 @@ pub(crate) struct ActiveTask {
     pub(crate) status_name: String,
     pub(crate) status_type: &'static str,
     pub(crate) text: String,
+    /// See `task_agent_ids`.
+    #[serde(skip)]
+    pub(crate) agent_ids: Vec<String>,
     pub(crate) section: Option<String>,
     #[serde(rename = "ref")]
     pub(crate) task_ref: String,
@@ -73,6 +77,7 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
     let mut warnings = Vec::new();
     let routes = routable_routes(bob_dir, &mut warnings);
     let settings = note_tasks::read_settings(bob_dir);
+    let agents = task_agent_ids::shared(bob_dir);
     let mut tasks = Vec::new();
     for route in &routes {
         let contents =
@@ -88,6 +93,8 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
                 }
             };
         let scan = note_tasks::scan(&contents, &settings);
+        let lines = LazyCell::new(|| contents.lines().collect::<Vec<&str>>());
+        let note_path = capture::route_label(route);
         tasks.extend(
             scan.open_tasks()
                 .filter(|task| {
@@ -106,6 +113,17 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
                         task.status_type,
                     ),
                     text: task.description.clone(),
+                    agent_ids: agents.ids_for(
+                        &note_path,
+                        task.block_id.as_deref(),
+                        &task_agent_ids::line_links(
+                            lines
+                                .get(task.line_index)
+                                .copied()
+                                .unwrap_or_default(),
+                        ),
+                        None,
+                    ),
                     section: task.section.clone(),
                     task_ref: task.task_ref(),
                     line: task.line_index + 1,
@@ -128,7 +146,9 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
 /// substring matches over `route:block-id`, the block ID, the task
 /// text, the section, and the Pomodoro name. Order is stable
 /// inside each tier, so `^dee`, `^sase:dee`, and `^outline` all
-/// find their tasks. An empty query keeps every task.
+/// find their tasks. An empty query keeps every task. An agent ID the
+/// query names strongly leads the prefix matches, and a weaker one joins
+/// them (`task_agent_ids`).
 pub(crate) fn rank<'a>(
     tasks: &'a [ActiveTask],
     query: &str,
@@ -136,43 +156,28 @@ pub(crate) fn rank<'a>(
     if query.is_empty() {
         return tasks.iter().collect();
     }
-    let query = query.to_lowercase();
-    let mut prefix = Vec::new();
-    let mut substring = Vec::new();
-    for task in tasks {
-        match match_kind(task, &query) {
-            Some(MatchKind::Prefix) => prefix.push(task),
-            Some(MatchKind::Substring) => substring.push(task),
-            None => {}
-        }
-    }
-    prefix.extend(substring);
-    prefix
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MatchKind {
-    Prefix,
-    Substring,
-}
-
-fn match_kind(task: &ActiveTask, query: &str) -> Option<MatchKind> {
-    let mut substring = false;
-    for field in rank_fields(task) {
-        let value = field.to_lowercase();
-        if value.starts_with(query) {
-            return Some(MatchKind::Prefix);
-        }
-        if value.contains(query) {
-            substring = true;
-        }
-    }
-    substring.then_some(MatchKind::Substring)
+    let mut ranked: Vec<_> = tasks
+        .iter()
+        .filter_map(|task| {
+            let fields = rank_fields(task);
+            task_agent_ids::match_prefix_or_substring(
+                query,
+                &task.agent_ids,
+                &fields,
+            )
+            .map(|rank| (rank, task))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, task)| task).collect()
 }
 
 fn rank_fields(task: &ActiveTask) -> Vec<String> {
-    let mut fields =
-        vec![task.replacement(), task.block_id.clone(), task.text.clone()];
+    let mut fields = vec![
+        task.replacement(),
+        task.block_id.clone(),
+        strip_agent_links(&task.text),
+    ];
     if let Some(section) = &task.section {
         fields.push(section.clone());
     }

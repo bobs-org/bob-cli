@@ -729,6 +729,88 @@ A canceled one (`[-]`) shows `◌ stopping` while its dispatch run is unfinished
 after that. The link stays either way. The shape and word carry the state; color
 only tints.
 
+## Find a task by its agent {#find-task}
+
+Every task search in Bob finds a task by its agent. Type the bead, the agent's name, or
+the start of either one: `sase-281` finds the task whose line reads `🤖 sase-281`,
+however long its title is. The `bob capture-complete` pickers, the Obsidian task pickers,
+and Bob Mac Capture follow the same rules, which
+`tests/fixtures/task_agent_ids/vectors.json` pins.
+
+### A task's agent IDs {#agent-ids}
+
+A task's agent IDs come from two places, best first:
+
+1. **The agent links on the task's own line,** in line order. Each gives the linked
+   note's `bead`, the name shown in the link, the note's file name, and its `for_bead`.
+2. **The agent notes whose `task:` names the task,** newest `state_since` first, then by
+   path, with undated notes last. Each gives its `bead`, its `agent`, its file name, and
+   its `for_bead`. This is how a [logged run](#logged) or a dropped one still finds the
+   task.
+
+Repeats that differ only in case are dropped. A closed task keeps its agent IDs.
+
+- A `task:` path names exactly that note. A bare name such as `[[sase_done#^cap]]`
+  resolves as any vault link does, and one that several notes share names none of them.
+- A task without a block ID has only the first source.
+- A link in a code span or an embed is not an agent link.
+- When an agent note is missing or damaged, the name and file name on the task's line
+  still find it. No other task is affected.
+
+### How a term ranks {#agent-id-rank}
+
+Comparison ignores case. Each typed term takes the highest score that applies:
+
+| Score | The typed term | For `sase-281` |
+| ---: | --- | --- |
+| 6 | is the ID | `sase-281` |
+| 5 | is the ID followed by `.` or `--` and any suffix, or just the first dash of `--` | `sase-281.1.3`, `sase-281--review`, `sase-281.`, `sase-281-` |
+| 4 | starts the ID and reaches its number | `sase-28` |
+| 3 | is the number | `281` |
+| 2 | starts the number | `28` |
+| 1 | starts the project part | `sase`, `sase-` |
+
+The number is everything after the last single `-` that comes before the first `.` or
+`--`, so `sase-1yx.land` has the number `1yx.land`. An ID without such a dash (`k3`,
+`1mx--code`) is all number. A single dash followed by text (`sase-281-x`) misses, and
+scattered letters never match an ID.
+
+- A task's best ID counts for each term. The term scores the better of that and the
+  task's best other field, and every term must match.
+- The title is searched without its agent links, since the ID has its own field.
+- A term that is only `🤖` is skipped, so a pasted `🤖 sase-281` works.
+- The strongest ID score of 4 to 6 decides first. The picker's own order decides the
+  rest, including ties. Scores 1 to 3 are ordinary matches.
+- A picker that otherwise compares the whole query with each field reads it term by term
+  once a term names one of the task's IDs.
+
+### What the row shows {#agent-id-row}
+
+- The row shows the strongest ID that won a term. `agent_ids` order breaks a tie, and an
+  ordinary field that scores the same as a weak ID wins. The matched part of the ID is
+  highlighted, or the whole ID for a score of 5.
+- The ID sits right after the title and never shrinks or wraps. Row height, insertion,
+  selection, and copied text do not change.
+- When no ID matched, the row looks as it does without a search.
+- A screen reader hears "agent sase-281" after the title.
+
+### JSON {#agent-ids-json}
+
+Task rows carry `agent_ids`, an array of strings, best first. It is left out when the
+task has none.
+
+| Command | Rows |
+| --- | --- |
+| `bob capture-complete` | Task candidates, open or closed, of `wikilink_task`, `task_link`, `task_goto`, `active_task`, `task_dependency`, `blocked_task`, `relation_to`, `relation_from`, `task_complete`, `task_parent`, `project_task_move`, `task`, and `pomodoro_block_id`, plus the task rows of `block_id.goto.rows` |
+| `bob capture -f json` | `move_choice.slots[].rows[]` and every Pull-In row, such as `unblocked[]`, `still_blocked[]`, `keep_moving[]`, and `note_pull.successors[]` |
+
+Tasks of the draft itself (`in_draft`), notebook notes, `suggestions`, and `used` have
+none.
+
+The field is search data only. It never changes `text`, `replacement`, row keys,
+confirmation digests, or what a capture writes. With an empty query, rows keep their
+order.
+
 ## Agent walk {#agent-walk}
 
 An open `#task` whose own line links an agent in `needs_you`, `failed`,

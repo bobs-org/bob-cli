@@ -14,7 +14,7 @@ use super::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, is_markdown_file, parse_frontmatter, ProjectStatus,
     },
-    task_instants,
+    task_agent_ids, task_instants,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -55,6 +55,9 @@ pub(crate) struct GotoRow {
     pub(crate) task_ref: String,
     pub(crate) target_kind: GotoTargetKind,
     pub(crate) text: String,
+    /// See `task_agent_ids`. Only [`browse`] fills it, for task rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) agent_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) status_symbol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,37 +135,40 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
             rows: Vec::new(),
         };
     };
-    let settings = note_tasks::read_settings(bob_dir);
-    let living_scan = note_tasks::scan(&living_contents, &settings);
-    let living_notebook = is_notebook_contents(&living_contents);
-    let mut rows = unique_rows(
-        &note_path,
-        &living_abs,
-        &living_contents,
-        &living_scan,
-        living_notebook,
-        false,
-    );
+    let ((mut living, archive), agents) =
+        task_agent_ids::shared_after(bob_dir, || {
+            let settings = note_tasks::read_settings(bob_dir);
+            let archive =
+                archive_for_living(bob_dir, &note_path, &living_contents);
+            let living = ScannedNote::new(
+                bob_dir,
+                note_path.clone(),
+                living_contents,
+                &settings,
+                false,
+            );
+            let archive = archive
+                .filter(|archive| bob_dir.join(archive).is_file())
+                .and_then(|archive| {
+                    let contents =
+                        fs::read_to_string(bob_dir.join(&archive)).ok()?;
+                    Some(ScannedNote::new(
+                        bob_dir,
+                        archive.to_string_lossy().into_owned(),
+                        contents,
+                        &settings,
+                        true,
+                    ))
+                });
+            (living, archive)
+        });
+    living.add_agent_ids(&agents);
+    let mut rows = living.rows;
     let mut archive_path = None;
-    if let Some(archive) =
-        archive_for_living(bob_dir, &note_path, &living_contents)
-    {
-        let archive_abs = bob_dir.join(&archive);
-        if archive_abs.is_file()
-            && let Ok(archive_contents) = fs::read_to_string(&archive_abs)
-        {
-            archive_path = Some(archive.display().to_string());
-            let archive_scan = note_tasks::scan(&archive_contents, &settings);
-            let archive_notebook = is_notebook_contents(&archive_contents);
-            rows.extend(unique_rows(
-                &archive.to_string_lossy(),
-                &archive_abs,
-                &archive_contents,
-                &archive_scan,
-                archive_notebook,
-                true,
-            ));
-        }
+    if let Some(mut archive) = archive {
+        archive.add_agent_ids(&agents);
+        rows.extend(archive.rows);
+        archive_path = Some(archive.note_path);
     }
     CaretBrowse {
         eligible: true,
@@ -170,6 +176,50 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
         target,
         archive_path,
         rows,
+    }
+}
+
+/// One note of a [`browse`], with its rows.
+struct ScannedNote {
+    note_path: String,
+    contents: String,
+    scan: note_tasks::NoteTaskScan,
+    rows: Vec<GotoRow>,
+}
+
+impl ScannedNote {
+    fn new(
+        bob_dir: &Path,
+        note_path: String,
+        contents: String,
+        settings: &note_tasks::NoteTaskSettings,
+        archived: bool,
+    ) -> Self {
+        let scan = note_tasks::scan(&contents, settings);
+        let rows = unique_rows(
+            &note_path,
+            &bob_dir.join(&note_path),
+            &contents,
+            &scan,
+            is_notebook_contents(&contents),
+            archived,
+        );
+        Self {
+            note_path,
+            contents,
+            scan,
+            rows,
+        }
+    }
+
+    fn add_agent_ids(&mut self, agents: &task_agent_ids::TaskAgentIndex) {
+        let mut ids =
+            agents.ids_by_line(&self.note_path, &self.contents, &self.scan);
+        for row in &mut self.rows {
+            if row.target_kind == GotoTargetKind::Task {
+                row.agent_ids = ids.remove(&(row.line - 1)).unwrap_or_default();
+            }
+        }
     }
 }
 
@@ -442,6 +492,7 @@ fn row_from_hit(
             task_ref: task.task_ref(),
             target_kind: GotoTargetKind::Task,
             text: task.description.clone(),
+            agent_ids: Vec::new(),
             status_symbol: Some(task.status_symbol.to_string()),
             status_name: Some(task.status_name.clone()),
             status_type: Some(
@@ -463,6 +514,7 @@ fn row_from_hit(
         task_ref: format!("{line_no}:{digest}"),
         target_kind,
         text,
+        agent_ids: Vec::new(),
         status_symbol: None,
         status_name: None,
         status_type: None,
