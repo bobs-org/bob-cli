@@ -1608,6 +1608,20 @@ pub(super) fn inherit_editor_global_destination(
     let had_task_dependency_need = item.needs.contains(&Need::TaskDependency);
     let had_blocked_task_need = item.needs.contains(&Need::BlockedTask);
     let had_target_need = item.needs.contains(&Need::DependencyTarget);
+    // An unfinished SASE recipe keeps all of its item-local needs in order
+    // (after any global route need) and stays incomplete while inheriting the
+    // route.
+    let has_sase_need = item.needs.iter().any(|need| {
+        matches!(
+            need,
+            Need::SaseBlock | Need::SasePayload | Need::SaseBlockClose
+        )
+    });
+    let prior_needs = if has_sase_need {
+        std::mem::take(&mut item.needs)
+    } else {
+        Vec::new()
+    };
     // Only a new task under a plain `@@route` keeps its drawer position,
     // now filed at the global route.
     item.drawer_bullet_target =
@@ -1624,11 +1638,22 @@ pub(super) fn inherit_editor_global_destination(
             }),
             _ => None,
         };
-    item.mode = global.mode;
+    item.mode = if has_sase_need {
+        EditorMode::Incomplete
+    } else {
+        global.mode
+    };
     item.route = global.route.clone();
     item.section = None;
     item.block_id = None;
     item.needs = global.needs.clone();
+    if has_sase_need {
+        for need in prior_needs {
+            if !item.needs.contains(&need) {
+                item.needs.push(need);
+            }
+        }
+    }
     if item.dependencies.is_empty()
         && item.blocked_tasks.is_empty()
         && !had_task_dependency_need

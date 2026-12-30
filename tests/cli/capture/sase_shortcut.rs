@@ -247,6 +247,11 @@ const ELIGIBLE: &[&str] = &[
     "First task\n\nFix sink &- %sa|",
     "First task ^one\n\nFix sink &^one %sa|",
     "Fix sink %sa|\n\nNext task &-",
+    // Global `@@route` declarations.
+    "One @@work\n\nFix sink %sa|",
+    "Fix sink @@work %sa|",
+    "@@work\n\nFix sink %sa|",
+    "Fix sink @@work %sa|\n\nNext task &-",
     // Alone on a line beneath the task, in place.
     "Fix sink\n%sa|",
     "Fix sink\n %sa|",
@@ -263,6 +268,7 @@ const INELIGIBLE: &[&str] = &[
     "@dev_tools Fix %sa|",
     "@dev_tools+x %sa|",
     "Fix %sa|\n\n@@dev_tools",
+    "Fix %sa|\n\n@@",
     "@eat/ramen %sa|",
     "@eat/ramen Great broth %sa|",
     "https://example.com/article %sa|",
@@ -275,6 +281,10 @@ const INELIGIBLE: &[&str] = &[
     "Fix # %sa|",
     "Fix %o: %sa|",
     "Fix sink & %sa|",
+    "Fix @@work # %sa|",
+    "Fix @@work %o: %sa|",
+    "Fix @@work ~ %sa|",
+    "Fix @@work & %sa|",
     "%sa|",
     "@work %sa|",
     // A recipe already owns the item, or the bytes are not Bob's to read.
@@ -358,6 +368,10 @@ fn a_caret_inside_the_word_offers_no_recipe() {
             let menu = scratch.complete(&raw, raw.len());
             assert!(tokens(&menu).contains(&"%sase:"), "{raw}: {menu}");
         }
+        // A bare `%` takes a different path from `%sa`; confirm `@@route` keeps `%sase:`.
+        let raw = "Fix @@work %";
+        let menu = scratch.complete(raw, raw.len());
+        assert!(tokens(&menu).contains(&"%sase:"), "{raw}: {menu}");
     }
 }
 
@@ -426,5 +440,152 @@ fn an_expanded_target_previews_and_never_writes_an_empty_recipe() {
     let clear = scratch.dry_run("@work+preview %sase!");
     assert_eq!(clear["ok"], true, "{clear}");
     assert_eq!(clear["existing_sase_block"]["state"], "present", "{clear}");
+    assert_eq!(fs::read_to_string(&note).expect("read note"), before);
+}
+
+#[test]
+fn bulk_agent_tag_chain_opens_machine_menu_and_previews_both_recipes() {
+    let hosts = Scratch::new(TWO_MACHINES);
+    let note = hosts.vault.join("work.md");
+    let before = fs::read_to_string(&note).expect("read note");
+
+    for (label, initial) in [
+        (
+            "explicit routes",
+            concat!(
+                "Add the new syntax @work^one %o:agent\n",
+                "  %sase:athena #plan\n",
+                "- A note\n",
+                "\n",
+                "Check this idea @work^two %o:a",
+            ),
+        ),
+        (
+            "global route",
+            concat!(
+                "@@work\n",
+                "\n",
+                "Add the new syntax ^one %o:agent\n",
+                "  %sase:athena #plan\n",
+                "- A note\n",
+                "\n",
+                "Check this idea ^two %o:a",
+            ),
+        ),
+    ] {
+        let tags = hosts.complete(initial, initial.len());
+        assert_eq!(tags["context"], "task_tag", "{label}: {tags}");
+        let proposal = &tags["auto_apply"];
+        let index = proposal["index"].as_u64().expect("tag index") as usize;
+        let tag_start =
+            tags["replacement"]["start"].as_u64().expect("tag start") as usize;
+        let tag_end =
+            tags["replacement"]["end"].as_u64().expect("tag end") as usize;
+        let tag_replacement = rows(&tags)[index]["replacement"]
+            .as_str()
+            .expect("tag replacement");
+
+        let mut draft = initial.to_string();
+        draft.replace_range(tag_start..tag_end, tag_replacement);
+        let lead = &proposal["lead"];
+        let insert_at = lead["insert_at"].as_u64().expect("insert_at") as usize;
+        let insertion = lead["insertion"].as_str().expect("insertion");
+        let lead_cursor =
+            lead["cursor_after"].as_u64().expect("lead cursor") as usize;
+        draft.insert_str(insert_at, insertion);
+
+        let menu = hosts.complete(&draft, lead_cursor);
+        assert_eq!(menu["context"], "sase_machine", "{label}: {menu}");
+        let apollo = rows(&menu)
+            .into_iter()
+            .find(|row| row["name"] == "apollo")
+            .unwrap_or_else(|| panic!("{label}: missing apollo row: {menu}"));
+        let slot_start =
+            menu["replacement"]["start"].as_u64().expect("slot start") as usize;
+        let slot_end =
+            menu["replacement"]["end"].as_u64().expect("slot end") as usize;
+        let machine_replacement =
+            apollo["replacement"].as_str().expect("machine replacement");
+        let after_machine =
+            apollo["cursor_after"].as_u64().expect("after machine") as usize;
+        draft.replace_range(slot_start..slot_end, machine_replacement);
+        draft.insert_str(after_machine, "#check");
+
+        let dry = hosts.dry_run(&draft);
+        assert_eq!(dry["ok"], true, "{label}: {dry}");
+        assert_eq!(dry["dry_run"], true, "{label}: {dry}");
+        let captures = dry["captures"].as_array().expect("captures");
+        assert_eq!(captures.len(), 2, "{label}: {dry}");
+
+        for (
+            item_idx,
+            id,
+            machine,
+            fence,
+            payload,
+            other_fence,
+            other_payload,
+        ) in [
+            (
+                0,
+                "one",
+                "athena",
+                "\t```sase @athena",
+                "\t#plan",
+                "\t```sase @apollo",
+                "\t#check",
+            ),
+            (
+                1,
+                "two",
+                "apollo",
+                "\t```sase @apollo",
+                "\t#check",
+                "\t```sase @athena",
+                "\t#plan",
+            ),
+        ] {
+            let capture = &captures[item_idx];
+            assert_eq!(
+                capture["route"], "work",
+                "{label}[{item_idx}]: {capture}"
+            );
+            assert_eq!(
+                capture["block_id"], id,
+                "{label}[{item_idx}]: {capture}"
+            );
+            assert_eq!(
+                capture["machine"], machine,
+                "{label}[{item_idx}]: {capture}"
+            );
+            let preview_texts: Vec<&str> = capture["preview_rows"]
+                .as_array()
+                .expect("preview_rows")
+                .iter()
+                .filter_map(|row| row["text"].as_str())
+                .collect();
+            assert!(
+                preview_texts.contains(&fence),
+                "{label}[{item_idx}]: missing {fence:?} in {preview_texts:?}"
+            );
+            assert!(
+                preview_texts.contains(&payload),
+                "{label}[{item_idx}]: missing {payload:?} in {preview_texts:?}"
+            );
+            assert!(
+                preview_texts.contains(&"\t```"),
+                "{label}[{item_idx}]: missing closing fence in {preview_texts:?}"
+            );
+            assert!(
+                !preview_texts.contains(&other_fence),
+                "{label}[{item_idx}]: unexpected {other_fence:?} in {preview_texts:?}"
+            );
+            assert!(
+                !preview_texts.contains(&other_payload),
+                "{label}[{item_idx}]: unexpected {other_payload:?} in {preview_texts:?}"
+            );
+        }
+    }
+
     assert_eq!(fs::read_to_string(&note).expect("read note"), before);
 }

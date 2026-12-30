@@ -1293,7 +1293,7 @@ match never counts. Bob proposes the tag only when all of these hold:
   `task_tag`), adds no diagnostic, and names that tag.
 
 The proposal's `peel` restores the token minus its last character (`%o:of`
-peels to `%o:o`). Tags have no lead and get no trailing space. `overtype`
+peels to `%o:o`). Tags get no trailing space. `overtype`
 holds the rest of the name after the matched prefix or segment, so the
 letters you keep typing are absorbed: `%o:a` expands to `%o:agent` with
 `overtype: "gent"`. `overtype` is `null`
@@ -1468,7 +1468,7 @@ after the tag. Bob proposes the lead only when all of these hold:
 
 - Config has at least two machines and a default.
 - The caret ends the task's own line.
-- Nothing in the draft writes a recipe yet.
+- This item has no recipe yet. Recipes in other items don't matter.
 - The line holds no note for an existing task, and names at most one.
 
 Completion never reads the vault, so it can't tell whether an existing task

@@ -36,8 +36,7 @@ use crate::native::{
     capture_language::{
         self,
         sase_block::{
-            draft_has_recipe, machine_slot_at, SaseMachineSlot,
-            INVALID_SASE_BLOCK_CODE,
+            machine_slot_at, SaseMachineSlot, INVALID_SASE_BLOCK_CODE,
         },
         CompletionContext, CompletionField, EditorItemParse, EditorMode,
         EditorParseOptions, SaseBlockSyntax, UNSUPPORTED_SASE_BLOCK_CODE,
@@ -366,7 +365,7 @@ fn has_same_line_note(item: &EditorItemParse) -> bool {
 
 /// The chain after `%o:agent`: a ` %sase:` lead that opens the MACHINE menu.
 /// `replacement` is the expanded tag row. Proposed only when the caret ends
-/// the task's own line, nothing in the draft is a recipe yet, and the shared
+/// the task's own line, the current item has no recipe yet, and the shared
 /// `%sase:` proof accepts the site. An existing task may already own a
 /// recipe, which completion does not read the vault to learn, so its lead
 /// carries the preview fact the client must hold before applying it.
@@ -382,9 +381,7 @@ pub(super) fn agent_lead(
 ) -> Option<AutoApplyLead> {
     const SHORTCUT: &str = "%sa";
     let rest = raw_text.get(field.replacement.1..)?;
-    if !menu.has_default
-        || !(rest.is_empty() || rest.starts_with(['\n', '\r']))
-        || draft_has_recipe(raw_text)
+    if !menu.has_default || !(rest.is_empty() || rest.starts_with(['\n', '\r']))
     {
         return None;
     }

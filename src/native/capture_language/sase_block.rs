@@ -658,18 +658,6 @@ pub(crate) fn machine_slot_at(
     (slot.start <= cursor && cursor <= slot.end && !in_fence()).then_some(slot)
 }
 
-/// Whether any part of the draft already writes, clears, or starts a
-/// recipe.
-pub(crate) fn draft_has_recipe(raw: &str) -> bool {
-    raw.contains("%sase")
-        || (may_contain_sase(raw)
-            && !scan_child_fences(
-                raw,
-                &super::draft::split_physical_lines(raw),
-            )
-            .is_empty())
-}
-
 /// Mask SASE block payloads while keeping child fences and lifted recipe lines
 /// non-blank, so callers that re-split the masked draft (rewrites, notebook
 /// discovery) never mistake a recipe line or child fence for a blank-line item

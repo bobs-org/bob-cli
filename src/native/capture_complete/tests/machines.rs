@@ -439,6 +439,82 @@ fn an_agent_tag_leads_into_the_menu() {
             "\n  %sase:",
             true,
         ),
+        // Bulk capture with an earlier recipe, `#question`, and `@route:id`.
+        (
+            "Add the new syntax @sase:capacity %o:agent\n  %sase:athena #plan\n- A note\n\n#question Is this a good idea? @sase:q-capacity %o:a|",
+            "Add the new syntax @sase:capacity %o:agent\n  %sase:athena #plan\n- A note\n\n#question Is this a good idea? @sase:q-capacity %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        // Recipes in other items do not disable this item's lead.
+        (
+            "Other %sase: #plan\n\nFix sink %o:a|",
+            "Other %sase: #plan\n\nFix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "Other\r\n  %sase: #plan\r\n\r\nFix sink %o:a|\r\n- note",
+            "Other\r\n  %sase: #plan\r\n\r\nFix sink %o:agent",
+            "\r\n  %sase:",
+            false,
+        ),
+        (
+            "Other\n```sase\n#plan\n```\n\nFix sink %o:a|",
+            "Other\n```sase\n#plan\n```\n\nFix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "Fix sink %o:a|\n\nOther\n  %sase: #plan",
+            "Fix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "@work+done %sase!\n\nFix sink %o:a|",
+            "@work+done %sase!\n\nFix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "@work\n- First\n  %sase: #plan\n- Second %o:a|",
+            "@work\n- First\n  %sase: #plan\n- Second %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "Other\n  %sase: #plan\n\n@work+ex %o:a|",
+            "Other\n  %sase: #plan\n\n@work+ex %o:agent",
+            "\n  %sase:",
+            true,
+        ),
+        // Global `@@route` keeps unfinished recipe needs intact.
+        (
+            "One @@work\n\nFix sink %o:a|",
+            "One @@work\n\nFix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "Fix sink @@work %o:a|",
+            "Fix sink @@work %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        (
+            "@@work\n\nFix sink %o:a|",
+            "@@work\n\nFix sink %o:agent",
+            "\n  %sase:",
+            false,
+        ),
+        // Inline-code mentions of `%sase:` are prose, not a recipe.
+        (
+            "Fix the `%sase:` docs %o:a|",
+            "Fix the `%sase:` docs %o:agent",
+            "\n  %sase:",
+            false,
+        ),
     ] {
         let (raw, value) = at(marked);
         let proposal = value.auto_apply.as_ref().expect("auto_apply");
@@ -482,11 +558,14 @@ fn the_lead_stays_out_of_every_other_draft() {
         "Fix sink %o:a| today",
         "%o:a| Fix sink",
         "Fix sink %o:a| ",
-        // The draft already writes a recipe somewhere.
+        // The current item already writes or starts a recipe.
         "%sase:apollo %o:a|",
-        "Other %sase: #plan\n\nFix sink %o:a|",
         "Fix sink %o:a|\n  %sase: #plan",
+        "Fix sink %o:a|\n- %sase: #plan",
+        "Fix sink %o:a|\n  %sase",
         "Fix sink %o:a|\n```sase\n#plan\n```",
+        // An unfinished marker keeps the item from expanding a recipe under `@@route`.
+        "Fix @@work # %o:a|",
         // Other tags are not agent requests.
         "Fix sink %o:h|",
         // A client could mistake the note for a new task and skip the
@@ -504,6 +583,14 @@ fn the_lead_stays_out_of_every_other_draft() {
             "{marked:?}"
         );
     }
+    // Clearing this item's recipe still expands the tag, without a lead.
+    let (_, value) = at("@work+ex %o:a|\n  %sase!");
+    let proposal = value.auto_apply.as_ref().expect("the tag still expands");
+    let Candidates::TaskTag(rows) = &value.candidates else {
+        panic!("expected TAGS rows: {value:?}");
+    };
+    assert_eq!(rows[proposal.index].replacement, "%o:agent");
+    assert!(proposal.lead.is_none(), "{proposal:?}");
     // Return on an untouched menu needs a default machine.
     let (_, value) = with_config(NO_WRITER, "Fix sink %o:a|");
     assert!(value.auto_apply.expect("auto_apply").lead.is_none());

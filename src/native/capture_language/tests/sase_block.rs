@@ -1099,7 +1099,7 @@ fn a_child_fence_may_name_a_machine_or_refuse_an_invalid_opener() {
 
 #[test]
 fn the_machine_slot_is_the_word_glued_to_an_inline_marker() {
-    use super::super::sase_block::{draft_has_recipe, machine_slot_at};
+    use super::super::sase_block::machine_slot_at;
 
     let slot = |marked: &str| {
         let cursor = marked.find('|').expect("caret");
@@ -1127,11 +1127,6 @@ fn the_machine_slot_is_the_word_glued_to_an_inline_marker() {
     ] {
         assert_eq!(slot(marked), None, "{marked:?}");
     }
-
-    assert!(!draft_has_recipe("Fix sink\n- note"));
-    assert!(draft_has_recipe("Fix sink %sase"));
-    assert!(draft_has_recipe("One\n\nTwo\n```sase\n#plan\n```"));
-    assert!(!draft_has_recipe("One\n```rust\nlet x;\n```"));
 }
 
 #[test]
@@ -1393,5 +1388,92 @@ fn rewrites_below_recipe_line_stay_attached_and_indentation_stays_inert() {
         assert!(cursor_in_sase_block(raw, indent_start + 1), "{raw:?}");
         let rw = rewrite_draft(raw, Some(indent_start + 1));
         assert_eq!(rw.rule, None, "{raw:?}");
+    }
+}
+
+#[test]
+fn global_destination_keeps_unfinished_recipe_needs() {
+    for (label, global_raw, local_raw) in [
+        ("incomplete %sa", "Fix @@work %sa", "Fix @work %sa"),
+        (
+            "inherited %sa",
+            "One @@work\n\nFix %sa",
+            "One @work\n\nFix @work %sa",
+        ),
+        ("empty %sase:", "Fix @@work %sase:", "Fix @work %sase:"),
+        (
+            "inherited %sase:",
+            "One @@work\n\nFix %sase:",
+            "One @work\n\nFix @work %sase:",
+        ),
+        (
+            "unfinished type and %sase:",
+            "Fix @@work # %sase:",
+            "Fix @work # %sase:",
+        ),
+        (
+            "unfinished dep and %sase:",
+            "Fix @@work & %sase:",
+            "Fix @work & %sase:",
+        ),
+        (
+            "unclosed fence",
+            "Fix @@work\n```sase\n#plan",
+            "Fix @work\n```sase\n#plan",
+        ),
+    ] {
+        let global = edit_sase(global_raw);
+        let local = edit_sase(local_raw);
+        let global_item = global.items.last().expect(label);
+        let local_item = local.items.last().expect(label);
+        assert_eq!(global_item.mode, local_item.mode, "{label}: {global:?}");
+        assert_eq!(
+            global_item.mode,
+            EditorMode::Incomplete,
+            "{label}: {global:?}"
+        );
+        assert_eq!(
+            global_item.needs, local_item.needs,
+            "{label}: global={:?} local={:?}",
+            global_item.needs, local_item.needs
+        );
+        assert_eq!(
+            global_item.route.as_deref(),
+            Some("work"),
+            "{label}: {global:?}"
+        );
+    }
+
+    // Bare `@@` still needs a route first, ahead of the item's own recipe need.
+    let bare_global = edit_sase("Fix %sa\n\n@@");
+    assert_eq!(bare_global.items[0].mode, EditorMode::Incomplete);
+    assert_eq!(bare_global.items[0].route, None);
+    assert_eq!(
+        bare_global.items[0].needs,
+        vec![Need::Route, Need::SaseBlock]
+    );
+
+    // Dependency target routing still updates alongside a recipe need.
+    let with_dep = edit_sase("Fix @@work &other:id %sase:");
+    assert_eq!(with_dep.items[0].mode, EditorMode::Incomplete);
+    assert_eq!(with_dep.items[0].route.as_deref(), Some("work"));
+    assert_eq!(with_dep.items[0].needs, vec![Need::SasePayload]);
+    let target = with_dep.items[0]
+        .dependency_target
+        .as_ref()
+        .expect("dependency target");
+    assert_eq!(target.route.as_deref(), Some("work"));
+    assert!(target.inherited);
+
+    // A complete recipe under `@@work` inherits the route and needs nothing.
+    for complete_raw in [
+        "Fix @@work %sase: #plan",
+        "One @@work\n\nFix\n  %sase: #plan",
+    ] {
+        let parsed = edit_sase(complete_raw);
+        let item = parsed.items.last().expect(complete_raw);
+        assert_eq!(item.mode, EditorMode::Task, "{complete_raw}");
+        assert_eq!(item.route.as_deref(), Some("work"), "{complete_raw}");
+        assert!(item.needs.is_empty(), "{complete_raw}: {:?}", item.needs);
     }
 }
