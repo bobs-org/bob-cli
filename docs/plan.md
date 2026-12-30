@@ -411,7 +411,9 @@ to the task when its agent returns, and the line stays `[/]`:
 - The `]s` walk has its own [REVIEW group](freshness.md#4-evaluation), after PROJECTS
   and before REF and PENDING. It holds only the waiting tasks that are due for their daily lane check, so
   this lane can be larger.
-- Due dates, decay, and every review answer still treat a waiting task as PENDING.
+- Due dates and most review answers still treat a waiting task as PENDING. Keeping it
+  only stamps it: Bob [never counts that keep or offers to step the task
+  down](freshness.md#2a-keep-streaks-and-task-decay).
 - If Bob cannot tell, the task stays in PENDING. That covers a missing or damaged
   agent note, and the notes the agent walk skips, such as `dash.md`.
 - An invalid `agents:` config makes REVIEW unavailable: `–` in human output and

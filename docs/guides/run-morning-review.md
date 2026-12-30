@@ -95,7 +95,9 @@ On the row `]s` just landed on, pick one explicit answer:
   steps from a lane row onto POST. `Ctrl+Alt+F` completes and advances the
   same way. Checklist rows are never stamped.
 
-A counted keep asks why the task stays in its lane or priority level.
+A counted keep asks why the task stays in its lane or priority level. A keep on
+a REVIEW row does not count: it only confirms the task and says `in review · not
+counted`.
 Enter a reason; blank Enter logs `🤷 no reason given` in the Rotten Log,
 and Esc cancels. On a decay card, Enter accepts the recommendation. To keep
 the rung and restart its count, press Alt+F, optionally type a reason, then

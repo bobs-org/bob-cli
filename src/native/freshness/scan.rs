@@ -207,19 +207,16 @@ pub(crate) fn review_rows_with<'a>(
     let mut rows: Vec<FreshnessRow> =
         contexts.iter().map(|row| row.freshness_row(true)).collect();
     // Only a row that could move to GMAIL or REVIEW is looked up. REF moves
-    // what they leave, so it must not hide a row from either lookup.
+    // what they leave, so it must not hide a row from either lookup. A PENDING
+    // row keeps its agent even when a newer reply walks it in GMAIL, because
+    // the agent also holds its decay question.
     for (context, row) in contexts.iter().zip(&mut rows) {
-        let tier = |row: &FreshnessRow| {
-            evaluate_before_ref(row, snapshot.today, &snapshot.config).tier
-        };
-        let mut walks_in = tier(row);
-        if walks_in.is_some_and(Tier::can_regroup) {
+        let base = evaluate_before_ref(row, snapshot.today, &snapshot.config)
+            .base_tier;
+        if base.is_some_and(Tier::can_regroup) {
             row.mail = mail.review_wires(&row.path, row.line);
-            if !row.mail.is_empty() {
-                walks_in = tier(row);
-            }
         }
-        if walks_in == Some(Tier::Pending)
+        if base == Some(Tier::Pending)
             && let Some(notes) = agents.as_deref_mut()
         {
             row.agent =

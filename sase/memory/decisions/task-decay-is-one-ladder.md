@@ -11,8 +11,9 @@ summary:
   rung-aware card whose Enter steps exactly one rung down and whose Alt+F
   stays and restarts the count."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-11-02
+  superseded_by: decisions:review-tasks-do-not-decay
 ---
 
 **Applies to.** bob-cli, bob-plugins, and the vault.
@@ -66,3 +67,7 @@ proves too short for agent epics.
 
 Links [[glossary/task-decay]], [[glossary/keep-streak]],
 [[glossary/rotten-log]], and [[glossary/task-freshness]].
+
+Superseded in part by [[decisions:review-tasks-do-not-decay]]: only the rule that every
+due WIP keep counts toward the card is retired. A WIP task whose agent waits on Bryan is
+stamped without counting and never opens the card.

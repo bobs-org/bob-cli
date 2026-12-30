@@ -22,7 +22,9 @@ overall) counts and logs but never asks. The priority property's per-level
 not a keep allowance. A rung's N+1th due keep writes nothing and opens the
 decay card: Enter steps exactly one rung down (P4 rolls again at P4), Alt+F
 stays and restarts the [[keep-streak]] count, E rewords, D drops. Enter never
-drops, nothing moves without a keypress, and nothing decays on a timer. Every
+drops, nothing moves without a keypress, and nothing decays on a timer. A WIP
+task in REVIEW (its agent waits on Bryan) never opens the card: its due keep only
+stamps ([[decisions/review-tasks-do-not-decay]]). Every
 counted keep, stay, step, and drop writes one rung-qualified [[rotten-log]]
 entry (a blank reason always logs 🤷); steps also write their [[schedule-log]]
 decay entry. See [[decisions/task-decay-is-one-ladder]].

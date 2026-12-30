@@ -10,7 +10,9 @@ aliases:
 metadata:
   status: superseded-in-part
   decided: 2026-12-25
-  superseded_by: decisions:ref-tasks-walk-after-review
+  superseded_by:
+    - decisions:ref-tasks-walk-after-review
+    - decisions:review-tasks-do-not-decay
 ---
 
 **Applies to.** bob-cli `bob freshness` (schema 18 and later) and `bob walks`; the
@@ -60,3 +62,7 @@ Superseded in part by [[decisions:ref-tasks-walk-after-review]]: only the list o
 groups and the PENDING fallback for reading tasks with unreadable agents are retired. The
 walk now has twelve groups, with REF between REVIEW and PENDING, and a due reading task
 with an unreadable agent walks in REF (unless a newer reply puts it in GMAIL).
+
+Superseded in part by [[decisions:review-tasks-do-not-decay]]: only claim 3's keep
+counting and decay are retired. A REVIEW row's keep stamps without counting and never
+opens the decay card; its other answers still follow the base group.

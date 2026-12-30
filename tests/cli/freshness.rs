@@ -466,7 +466,7 @@ fn list_gathers_due_email_tasks_in_gmail() {
 }
 
 /// The REVIEW group end to end: agent notes on disk, the JSON contract, and
-/// the printed section. `docs/freshness.md` IR1–IR16 pin the rules.
+/// the printed section. `docs/freshness.md` IR1–IR17 pin the rules.
 #[test]
 fn list_gathers_due_waiting_tasks_in_review() {
     let temp = TempDir::new("bob-cli-freshness-in-review");
@@ -586,9 +586,10 @@ fn list_gathers_due_waiting_tasks_in_review() {
     assert_eq!(counts["by_tier"]["in_review"], 3);
     assert_eq!(counts["pending_due"], 1);
     assert_eq!(counts["by_tier"]["pending"], 1);
-    // The decay question follows the base group.
-    assert_eq!(counts["decide"], 1);
-    assert_eq!(value["queue"][2]["decide"], true);
+    // The waiting agent holds the decay question.
+    assert_eq!(counts["decide"], 0);
+    assert_eq!(value["queue"][2]["keeps"], 3);
+    assert_eq!(value["queue"][2]["decide"], false);
     assert_eq!(value["warnings"], serde_json::json!([]));
 
     let human = run("", &[]);
@@ -611,13 +612,14 @@ fn list_gathers_due_waiting_tasks_in_review() {
             "job.md:2 Sort photos \
              late - to review - never confirmed - created 2026-12-21",
             "bob.md:1 Fix importer \
-             done - to review - 9h - fresh 2026-12-20 - kept 3× - decide",
+             done - to review - 9h - fresh 2026-12-20 - kept 3×",
         ],
         "REVIEW section:\n{human}"
     );
     assert_text_order(&human, &["REVIEW 3", "PENDING 1", "NEXT 1"]);
 
-    // An invalid `agents:` block takes only the group, and says so once.
+    // An invalid `agents:` block takes the group and its hold on the decay
+    // question, and says so once.
     let broken = "agents: everywhere\n";
     let value = json(broken);
     assert_eq!(value["counts"]["walk"], 5);

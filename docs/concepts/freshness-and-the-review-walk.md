@@ -64,7 +64,7 @@ Keeping a due task unchanged is a small decision, so Bob asks for the reason. A 
 
 Each rung allows a set number of due keeps in a row. The next one opens a decision card instead of stamping: step the task one rung down (WIP to Next to Ready, then down the priority levels), let it stay and restart the count, reword it, or drop it. Nothing decays on its own; the task changes only when you choose.
 
-Some keeps only stamp, with no question and no count: a NEW task, a task that is not due yet, a WIP or Next task linked under today's open Pomodoro, and a second keep on the same day. A keep on an unblock tickler also leaves the streak unchanged. A WIP or Next task that was never stamped is not NEW, so its first due keep asks. Exact keep counting and card behavior belong in the [freshness contract](../freshness.md#2a-keep-streaks-and-task-decay).
+Some keeps only stamp, with no question and no count: a NEW task, a task that is not due yet, a WIP or Next task linked under today's open Pomodoro, a second keep on the same day, and a WIP task [in REVIEW](../plan.md#the-review-lane). That last one is not stalled: its agent is waiting for you. A keep on an unblock tickler also leaves the streak unchanged. A WIP or Next task that was never stamped is not NEW, so its first due keep asks. Exact keep counting and card behavior belong in the [freshness contract](../freshness.md#2a-keep-streaks-and-task-decay).
 
 ## Related
 

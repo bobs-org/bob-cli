@@ -1,6 +1,6 @@
 # REVIEW group conformance vectors (IR)
 
-Shared fixture for `docs/freshness.md` §10 "REVIEW group (IR1–IR16)". The Rust
+Shared fixture for `docs/freshness.md` §10 "REVIEW group (IR1–IR17)". The Rust
 suite (`src/native/freshness/in_review_tests.rs`) is the source of truth.
 The copy for bob-ledger-tools belongs, byte-for-byte, at
 `plugins/bob-ledger-tools/scripts/fixtures/freshness_in_review/vectors.json`,

@@ -9,7 +9,8 @@ on its current rung, stored as `[keeps:: N]` (1–999; absence means 0) right af
 the task's `fresh`/`refresh` fields. Due keeps count on every rung — WIP on the
 PENDING tier, Next on the NEXT tier, Ready and P-levels on ROTTEN or scheduled
 TICKLER — once per review through the single keep helper; a keep on an unblock
-tickler (`returned_by: unblocked`) leaves the streak unchanged. Any rung change
+tickler (`returned_by: unblocked`), or on a WIP task in REVIEW
+([[decisions/review-tasks-do-not-decay]]), leaves the streak unchanged. Any rung change
 clears it, whoever makes it: human lane and priority writers stamp, and
 reconcile's lane raises strip it in the same line write (`Unblock` back to Ready
 preserves it); hand edits stay unobserved, and automation otherwise never touches

@@ -938,7 +938,8 @@ on its current rung, stored as `[keeps:: N]` (1–999; absence means 0) right af
 the task's `fresh`/`refresh` fields. Due keeps count on every rung — WIP on the
 PENDING tier, Next on the NEXT tier, Ready and P-levels on ROTTEN or scheduled
 TICKLER — once per review through the single keep helper; a keep on an unblock
-tickler (`returned_by: unblocked`) leaves the streak unchanged. Any rung change
+tickler (`returned_by: unblocked`), or on a WIP task in REVIEW
+([Review Tasks Do Not Decay](../develop/decisions.md#review-tasks-do-not-decay)), leaves the streak unchanged. Any rung change
 clears it, whoever makes it: human lane and priority writers stamp, and
 reconcile's lane raises strip it in the same line write (`Unblock` back to Ready
 preserves it); hand edits stay unobserved, and automation otherwise never touches
@@ -2120,7 +2121,9 @@ overall) counts and logs but never asks. The priority property's per-level
 not a keep allowance. A rung's N+1th due keep writes nothing and opens the
 decay card: Enter steps exactly one rung down (P4 rolls again at P4), Alt+F
 stays and restarts the [Keep Streak](#keep-streak) count, E rewords, D drops. Enter never
-drops, nothing moves without a keypress, and nothing decays on a timer. Every
+drops, nothing moves without a keypress, and nothing decays on a timer. A WIP
+task in REVIEW (its agent waits on Bryan) never opens the card: its due keep only
+stamps ([Review Tasks Do Not Decay](../develop/decisions.md#review-tasks-do-not-decay)). Every
 counted keep, stay, step, and drop writes one rung-qualified [Rotten Log](#rotten-log)
 entry (a blank reason always logs 🤷); steps also write their [Schedule Log](#schedule-log)
 decay entry. See [Task Decay Is One Ladder](../develop/decisions.md#task-decay-is-one-ladder).

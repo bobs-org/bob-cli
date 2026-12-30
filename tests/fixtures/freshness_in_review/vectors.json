@@ -912,7 +912,7 @@
   },
   {
    "id": "IR9",
-   "summary": "The decay question follows the base group, so a kept row still decides in REVIEW.",
+   "summary": "A waiting agent holds the decay question. Without one, or when Bob cannot read it, a task kept to its limit still decides.",
    "rows": [
     {
      "path": "a.md",
@@ -928,12 +928,24 @@
      "path": "a.md",
      "line": 3,
      "text": "- [/] #task Kept often, no agent [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Kept often, still running [[agents/2026/busy|🤖 busy]] [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [/] #task Kept often, no agent note [[agents/2026/gone|🤖 gone]] [fresh:: 2026-12-20] [keeps:: 3]"
     }
    ],
    "order": [
     "a.md:1",
     "a.md:2",
-    "a.md:3"
+    "a.md:3",
+    "a.md:4",
+    "a.md:5"
    ],
    "expect": {
     "a.md:1": {
@@ -946,7 +958,7 @@
       "since": "2026-12-24T03:00:00-05:00"
      },
      "words": "done · to review · 9h",
-     "decide": true
+     "decide": false
     },
     "a.md:2": {
      "tier": "in_review",
@@ -963,14 +975,22 @@
     "a.md:3": {
      "tier": "pending",
      "decide": true
+    },
+    "a.md:4": {
+     "tier": "pending",
+     "decide": true
+    },
+    "a.md:5": {
+     "tier": "pending",
+     "decide": true
     }
    },
    "counts": {
     "in_review_due": 2,
-    "pending_due": 1,
-    "walk": 3,
+    "pending_due": 3,
+    "walk": 5,
     "due": 0,
-    "decide": 2
+    "decide": 3
    }
   },
   {
@@ -1535,6 +1555,73 @@
     "walk": 12,
     "due": 7,
     "decide": 0
+   }
+  },
+  {
+   "id": "IR17",
+   "summary": "A waiting agent holds the question of an In Progress task even while a newer reply walks it in GMAIL. Next and Ready tasks still decide.",
+   "notes": {
+    "mail/ada.md": {
+     "type": "[[mail]]",
+     "who": "Ada",
+     "turn": "yours",
+     "turn_since": "2026-12-23T09:00:00-05:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Lease [[mail/ada]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Quote [[mail/ada]] [[agents/2026/busy|🤖 busy]] [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [*] #task Next [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Rotten [[agents/2026/done|🤖 done]] [fresh:: 2026-12-01] [keeps:: 3]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "decide": true
+    },
+    "a.md:3": {
+     "tier": "next",
+     "decide": true
+    },
+    "a.md:4": {
+     "tier": "rotten",
+     "decide": true
+    }
+   },
+   "counts": {
+    "in_review_due": 0,
+    "pending_due": 0,
+    "walk": 4,
+    "due": 1,
+    "decide": 3
    }
   }
  ]

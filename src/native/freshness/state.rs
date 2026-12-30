@@ -239,8 +239,8 @@ pub(crate) struct FreshnessRow {
     /// Whether this is a reading task (`super::reading::is_reading`).
     /// `false` turns the REF overlay off for the row.
     pub(crate) reading: bool,
-    /// The agent that waits on the row. `None` turns the REVIEW overlay off
-    /// for the row.
+    /// The agent that waits on the row, looked up only when its base group is
+    /// PENDING. `None` turns the REVIEW overlay off for the row.
     pub(crate) agent: Option<WaitingAgent>,
 }
 
@@ -306,7 +306,7 @@ pub(crate) struct Evaluated {
     pub(crate) keeps: u32,
     /// A choice is due — not permission to execute an action:
     /// `enabled && limit(lane) is ask-at L && keeps >= L && due
-    /// tier for that lane`.
+    /// tier for that lane`, and no agent waits on a PENDING row.
     pub(crate) decide: bool,
     /// The return source for RESURFACED rows; `None` otherwise.
     pub(crate) returned_by: Option<ReturnedBy>,
@@ -532,9 +532,9 @@ fn overlay_recurring(
 }
 
 /// GMAIL overlay (`docs/freshness.md` §4): a due email task moves to GMAIL
-/// from the group it would otherwise walk in. It only regroups: state,
-/// dates, and `decide` are already settled, and `base_tier` keeps the group
-/// that its answers follow.
+/// from the group it would otherwise walk in. It only regroups: state and
+/// dates are already settled, and `base_tier` keeps the group that its
+/// answers follow. [`overlay_in_review`] can still clear `decide`.
 fn overlay_gmail(
     row: &FreshnessRow,
     mut evaluated: Evaluated,
@@ -550,18 +550,22 @@ fn overlay_gmail(
     evaluated
 }
 
-/// REVIEW overlay (`docs/freshness.md` §4): a row still in PENDING after
-/// GMAIL moves to REVIEW when its agent waits on Bryan. It only regroups, so
-/// `base_tier` stays `pending`.
+/// REVIEW overlay (`docs/freshness.md` §4): a PENDING row whose agent waits
+/// on Bryan is not stalled, so it never decides, even when a newer reply
+/// walks it in GMAIL. A row still in PENDING after GMAIL also moves to
+/// REVIEW. That only regroups, so `base_tier` stays `pending`.
 fn overlay_in_review(
     row: &FreshnessRow,
     mut evaluated: Evaluated,
 ) -> Evaluated {
-    if evaluated.tier == Some(Tier::Pending)
+    if evaluated.base_tier == Some(Tier::Pending)
         && let Some(agent) = &row.agent
     {
-        evaluated.tier = Some(Tier::InReview);
-        evaluated.agent = Some(agent.clone());
+        evaluated.decide = false;
+        if evaluated.tier == Some(Tier::Pending) {
+            evaluated.tier = Some(Tier::InReview);
+            evaluated.agent = Some(agent.clone());
+        }
     }
     evaluated
 }
@@ -1406,8 +1410,8 @@ pub(crate) struct Counts {
     pub(crate) by_tier: ByTier,
     /// Full queue length, before any `--limit` (`walk = sum(by_tier)`).
     pub(crate) walk: u32,
-    /// Queue rows with a decision due (Ready rotten/tickler at or
-    /// over the keep limit while decay is enabled).
+    /// Queue rows with a decision due: at or over their rung's keep limit
+    /// while decay is enabled, and not held by a waiting agent.
     pub(crate) decide: u32,
     /// Tasks of any status outside `_templates` / `_conflicts` whose
     /// `fresh` equals today.

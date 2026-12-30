@@ -1,4 +1,4 @@
-//! Fixture-driven REVIEW group vectors IR1–IR16
+//! Fixture-driven REVIEW group vectors IR1–IR17
 //! (`tests/fixtures/freshness_in_review/vectors.json`, the shared contract in
 //! `docs/freshness.md` §10). bob-ledger-tools runs its byte-for-byte copy.
 
@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::{
     super::{
-        state::{evaluate, FreshnessRow},
+        state::{evaluate, FreshnessRow, Tier},
         vector_vault::{fixture, key, text, Case},
     },
     *,
@@ -67,12 +67,13 @@ fn in_review_vectors_match_rust() {
     }
 }
 
-/// REVIEW regroups and never adds: without its agents every vector walks the
-/// same rows with the same answers, and only two tier counts change.
+/// REVIEW never adds a row: without its agents every vector walks the same
+/// rows. Only two tier counts change, and a waiting agent on a PENDING base
+/// clears a due decision.
 #[test]
 fn turning_the_overlay_off_only_returns_rows_to_pending() {
     let fixture = fixture(FIXTURE);
-    let mut moved = 0;
+    let (mut moved, mut held) = (0, 0);
     for vector in fixture["cases"].as_array().expect("cases") {
         let id = text(&vector["id"]);
         let case = Case::new(&fixture["defaults"], vector);
@@ -80,15 +81,23 @@ fn turning_the_overlay_off_only_returns_rows_to_pending() {
         let mut off = on.clone();
         off.iter_mut().for_each(|row| row.agent = None);
 
-        for (with, without) in on.iter().zip(&off) {
+        let mut held_keys = Vec::new();
+        for (row, without) in on.iter().zip(&off) {
             let today = case.snapshot.today;
-            let with = evaluate(with, today, &case.snapshot.config);
+            let with = evaluate(row, today, &case.snapshot.config);
             let mut without = evaluate(without, today, &case.snapshot.config);
             assert_eq!(with.base_tier, without.base_tier, "{id}");
             moved += u32::from(with.tier != without.tier);
             without.tier = with.tier;
             without.agent = with.agent.clone();
-            assert_eq!(with, without, "{id}: only `tier` and `agent` differ");
+            if without.decide
+                && row.agent.is_some()
+                && without.base_tier == Some(Tier::Pending)
+            {
+                without.decide = false;
+                held_keys.push(format!("{}:{}", row.path, row.line));
+            }
+            assert_eq!(with, without, "{id}: only the overlay differs");
         }
 
         let answers = |rows: &[FreshnessRow]| {
@@ -100,7 +109,11 @@ fn turning_the_overlay_off_only_returns_rows_to_pending() {
             keys.sort();
             keys
         };
-        assert_eq!(answers(&on), answers(&off), "{id}: rows and decisions");
+        let mut expected = answers(&off);
+        for (key, decide) in &mut expected {
+            *decide &= !held_keys.contains(key);
+        }
+        assert_eq!(answers(&on), expected, "{id}: rows and decisions");
 
         let (with, mut without) = (case.counts(&on), case.counts(&off));
         assert_eq!(without.in_review_due, 0, "{id}");
@@ -113,9 +126,12 @@ fn turning_the_overlay_off_only_returns_rows_to_pending() {
         without.by_tier.in_review = with.by_tier.in_review;
         without.pending_due = with.pending_due;
         without.in_review_due = with.in_review_due;
+        without.decide -= held_keys.len() as u32;
         assert_eq!(with, without, "{id}: every other count");
+        held += held_keys.len();
     }
     assert!(moved > 20, "the vectors must move rows: {moved}");
+    assert_eq!(held, 2, "IR9 and IR17 each hold one decision");
 }
 
 #[test]

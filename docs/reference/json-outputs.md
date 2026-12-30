@@ -74,8 +74,8 @@ and `also.review` are `null`. Then use Pending alone.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
 **Due tasks.** In `bob freshness`, `queue[].tier` selects the review
-group. Answers and decay follow `base_tier`. For `base_tier: "pending"`,
-the first match wins.
+group. Answers follow `base_tier`, but `decide` is `false` on `pending`
+rows whose agent waits. For `base_tier: "pending"`, the first match wins.
 
 | Condition | `tier` | Extra information |
 | --- | --- | --- |
