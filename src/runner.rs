@@ -2095,7 +2095,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "capture-draft",
-        about: "Turn one task from stdin into a reusable capture draft",
+        about: "Turn one task into a reusable capture draft",
         section: Section::CaptureProtocol,
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::CaptureDraft,

@@ -17,7 +17,7 @@ use crate::native::{
     collect_done::{trailing_block_id_in_line, vault_relative_link_target},
     config,
     note_stamp::strip_note_stamp,
-    note_tasks::{self, NoteTaskSettings},
+    note_tasks::{NoteTaskScan, NoteTaskSettings},
     task_anatomy::{anatomy_for_note, AnatomyRole},
     task_demote,
     task_dependencies::opened_wikilink_spans,
@@ -170,12 +170,12 @@ fn note_body(body: &str) -> String {
 
 pub(super) fn read(
     buffer: &str,
+    scan: &NoteTaskScan,
     line: usize,
     note: Option<&Path>,
     settings: &NoteTaskSettings,
 ) -> Result<Source, Refusal> {
     let lines = line_spans(buffer);
-    let scan = note_tasks::scan(buffer, settings);
     let task = line
         .checked_sub(1)
         .and_then(|i| scan.task_at(i))
@@ -200,8 +200,8 @@ pub(super) fn read(
         body: clean_title(&title),
     });
 
-    let reqs = forest_for_note(&lines, &scan, settings);
-    let roles: HashMap<_, _> = anatomy_for_note(&lines, &scan, &reqs, settings)
+    let reqs = forest_for_note(&lines, scan, settings);
+    let roles: HashMap<_, _> = anatomy_for_note(&lines, scan, &reqs, settings)
         .into_iter()
         .filter(|row| row.owner_line == task.line_index)
         .map(|row| (row.line_index, row))

@@ -69,7 +69,7 @@ Setup:
 
 Capture protocol:
   capture-complete       Complete the capture marker at the cursor
-  capture-draft          Turn one task from stdin into a reusable capture draft
+  capture-draft          Turn one task into a reusable capture draft
   capture-drawers        List a task's drawers and project-note sections
   capture-lexicon        List words used across the vault for spellcheck
   capture-parse          Explain what in-progress capture text currently means

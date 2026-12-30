@@ -703,17 +703,102 @@ fn calibration_excludes_self_before_closed_suppression_and_limits() {
             .expect("reject invalid exclusion");
         assert_eq!(output.status.code(), Some(2), "{excluded}");
     }
-    let output = bob_command()
-        .args([
-            "capture-related",
-            "--exclude",
-            "calibration.md:4",
-            "--",
-            "Example @dev",
-        ])
-        .output()
-        .expect("reject exclusion in draft mode");
-    assert_eq!(output.status.code(), Some(2));
+}
+
+/// The digest half of a picker ref for this line.
+fn digest(line: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(line.as_bytes())
+        .iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn a_draft_leaves_out_the_tasks_it_was_copied_from() {
+    let temp = TempDir::new("bob-cli-capture-related-exclude");
+    let vault = fixture_vault(&temp);
+    let draft = "Install new UPS battery @dev";
+    let ups = digest("- [ ] #task Install new UPS battery ^ups");
+    let health = digest("- [ ] #task Install new UPS battery ^ups-health");
+    let keys = |extra: &[&str]| {
+        related_json(&vault, draft, extra)["items"][0]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["key"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let has = |keys: &[String], key: &str| keys.iter().any(|it| it == key);
+
+    let all = keys(&["-l", "20"]);
+    assert!(has(&all, "dev.md#ups") && has(&all, "health.md#ups-health"));
+    let exact = format!("dev.md:4:{ups}");
+    let moved = format!("dev.md:9:{ups}");
+    for excluded in ["dev.md:4", exact.as_str(), moved.as_str()] {
+        let left = keys(&["-l", "20", "-e", excluded]);
+        assert_eq!(left.len(), all.len() - 1, "{excluded}: {left:?}");
+        assert!(!has(&left, "dev.md#ups"), "{excluded}");
+    }
+    let other = format!("health.md:4:{health}");
+    let left = keys(&["-l", "20", "-e", &exact, "--exclude", &other]);
+    assert!(!has(&left, "dev.md#ups") && !has(&left, "health.md#ups-health"));
+
+    // The next match moves up instead of leaving a gap below the cap.
+    assert_eq!(keys(&["-l", "1", "-e", &exact, "-e", &other]).len(), 1);
+
+    // A stale ref, or a line of another note, leaves out nothing.
+    let unchanged = related_json(&vault, draft, &[]);
+    let elsewhere = format!("ship.md:4:{ups}");
+    for excluded in ["dev.md:4:00000000", "gone.md:4", elsewhere.as_str()] {
+        assert_eq!(
+            related_json(&vault, draft, &["-e", excluded]),
+            unchanged,
+            "{excluded}"
+        );
+    }
+
+    // A task that the draft names stays linked, and still never ranks.
+    let named = "Install new UPS battery ~dev:ups @dev";
+    let with = related_json(&vault, named, &["-e", &exact]);
+    assert_eq!(with["items"][0]["linked"][0]["key"], "dev.md#ups");
+    assert_eq!(with, related_json(&vault, named, &[]));
+}
+
+#[test]
+fn leaving_out_one_twin_keeps_the_other() {
+    let temp = TempDir::new("bob-cli-capture-related-twins");
+    let vault = fixture_vault(&temp);
+    let line = "- [ ] #task Sharpen the kitchen knives";
+    write_file(
+        &vault.join("home.md"),
+        &format!("---\ntype: [[area]]\n---\n{line}\n{line}\n"),
+    );
+    let digest = digest(line);
+    let lines = |excluded: &[String]| {
+        let extra = excluded
+            .iter()
+            .flat_map(|it| ["-e", it.as_str()])
+            .collect::<Vec<_>>();
+        let draft = "Sharpen the kitchen knives";
+        related_json(&vault, draft, &extra)["items"][0]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["note_path"] == "home.md")
+            .map(|row| row["line"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let first = format!("home.md:4:{digest}");
+    let second = format!("home.md:5:{digest}");
+    // Two identical rows show as one.
+    assert_eq!(lines(&[]), [4]);
+    assert_eq!(lines(&[first.clone()]), [5]);
+    assert_eq!(lines(&[second.clone()]), [4]);
+    assert_eq!(lines(&[first, second]), [0u64; 0]);
+    // No line matches, so the ref could mean either.
+    assert_eq!(lines(&[format!("home.md:9:{digest}")]), [4]);
 }
 
 /// `docs/task-instants.md`: a witnessed close's minute rides beside

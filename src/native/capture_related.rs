@@ -25,6 +25,7 @@ use serde_json::json;
 use super::{
     agents::requests::Lane,
     env as bob_env,
+    note_tasks::{NoteTaskScan, RefLookup, TaskRef},
     style::Styler,
     task_link_marks::{
         picker::{current_agents_config, resolve_picker_marks},
@@ -93,15 +94,20 @@ capture text after --, checks task-creating and record-create items, and \
 emits the additive schema_version 1 contract without scores. Record rows \
 carry scope record with status and field displays and add_to/open/discard \
 actions. The --query evaluation harness ranks TEXT as one task title and \
-includes scores in JSON. Use --exclude NOTE:LINE to leave one existing \
-task out of calibration.",
+includes scores in JSON.\n\n\
+Use --exclude to leave out a task you already know about, such as the one a \
+draft was copied from. Repeat it for more tasks. With a picker's digest, \
+NOTE:LINE:DIGEST, a task that only moved is still found, and a stale or \
+ambiguous ref leaves out nothing. A task that the draft names stays under \
+linked, and record rows are never left out.",
         )
         .after_help(
             "Examples:\n  \
 bob capture-related --query \"Install UPS battery\"\n  \
 bob capture-related -q \"Install UPS battery\" -f json\n  \
 bob capture-related -q \"Install UPS battery\" -d 14 -l 3\n  \
-bob capture-related -b ~/bob -q \"Install UPS battery\"\n\n\
+bob capture-related -b ~/bob -q \"Install UPS battery\"\n  \
+bob capture-related -e dev.md:42:1a2b3c4d -f json -- \"Install UPS battery\"\n\n\
 Environment:\n  \
 BOB_DIR                   Bob vault root when --bob-dir is omitted\n  \
 BOB_NOW                   Local datetime override for the closed-task window",
@@ -140,23 +146,61 @@ fn exclude_arg() -> Arg {
     Arg::new("exclude")
         .long("exclude")
         .short('e')
-        .value_name("NOTE:LINE")
+        .value_name("NOTE:LINE[:DIGEST]")
         .value_parser(parse_excluded_task)
-        .requires("query")
-        .conflicts_with("draft")
-        .help("Exclude one vault-relative note:line before query scoring (calibration only)")
+        .action(ArgAction::Append)
+        .help("Leave out the task on this line of a vault-relative note; repeatable")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ExcludedTask {
     note_path: String,
     line: usize,
+    /// With a digest, a line that moved is found again.
+    digest: Option<String>,
+}
+
+impl ExcludedTask {
+    /// The zero-based line of the task this names in `note_path`, if it
+    /// still names one.
+    fn line_index(
+        &self,
+        note_path: &str,
+        scan: &NoteTaskScan,
+    ) -> Option<usize> {
+        if self.note_path != note_path {
+            return None;
+        }
+        let Some(digest) = &self.digest else {
+            return Some(self.line - 1);
+        };
+        match scan.by_ref(self.line, digest) {
+            RefLookup::Found(task) => Some(task.line_index),
+            RefLookup::Stale | RefLookup::Ambiguous => None,
+        }
+    }
 }
 
 fn parse_excluded_task(value: &str) -> Result<ExcludedTask, String> {
-    let (note, line) = value.rsplit_once(':').ok_or_else(|| {
-        "expected NOTE:LINE, for example dev.md:42".to_string()
+    let (rest, last) = value.rsplit_once(':').ok_or_else(|| {
+        "expected NOTE:LINE or NOTE:LINE:DIGEST, for example dev.md:42"
+            .to_string()
     })?;
+    // A digest can be all digits, so try the longer form first.
+    let picked = rest.rsplit_once(':').and_then(|(note, line)| {
+        Some((note, TaskRef::parse(&format!("{line}:{last}"))?))
+    });
+    let (note, line, digest) = match picked {
+        Some((note, task)) => (note, task.line, Some(task.digest)),
+        None => {
+            let line = last
+                .parse::<usize>()
+                .ok()
+                .filter(|line| *line > 0)
+                .ok_or_else(|| "LINE must be a positive integer".to_string())?;
+            (rest, line, None)
+        }
+    };
     let path = Path::new(note);
     if note.is_empty()
         || note.split('/').any(|part| part == "." || part == "..")
@@ -166,14 +210,10 @@ fn parse_excluded_task(value: &str) -> Result<ExcludedTask, String> {
     {
         return Err("NOTE must be a vault-relative path without . or ..".into());
     }
-    let line = line
-        .parse::<usize>()
-        .ok()
-        .filter(|line| *line > 0)
-        .ok_or_else(|| "LINE must be a positive integer".to_string())?;
     Ok(ExcludedTask {
         note_path: path.to_string_lossy().into_owned(),
         line,
+        digest,
     })
 }
 
@@ -259,7 +299,7 @@ struct QueryRequest {
     days: u32,
     limit: usize,
     query: String,
-    exclude: Option<ExcludedTask>,
+    exclude: Vec<ExcludedTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +308,7 @@ struct DraftRequest {
     days: u32,
     limit: usize,
     draft: String,
+    exclude: Vec<ExcludedTask>,
 }
 
 impl RelatedRequest {
@@ -275,13 +316,19 @@ impl RelatedRequest {
         let bob_dir = bob_dir_from_matches(matches);
         let days = *matches.get_one::<u32>("days").unwrap_or(&30);
         let limit = *matches.get_one::<usize>("limit").unwrap_or(&5);
+        let exclude = matches
+            .get_many::<ExcludedTask>("exclude")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
         if let Some(query) = matches.get_one::<String>("query") {
             return Ok(Self::Query(QueryRequest {
                 bob_dir,
                 days,
                 limit,
                 query: query.clone(),
-                exclude: matches.get_one::<ExcludedTask>("exclude").cloned(),
+                exclude,
             }));
         }
         if let Some(values) = matches.get_many::<OsString>("draft") {
@@ -293,6 +340,7 @@ impl RelatedRequest {
                     .map(|value| value.to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join(" "),
+                exclude,
             }));
         }
         Err("pass --query TEXT or a capture draft after --".to_string())
@@ -438,7 +486,7 @@ fn query_related(request: &QueryRequest) -> CaptureRelatedResult {
         &request.query,
         request.days,
         request.limit,
-        request.exclude.as_ref(),
+        &request.exclude,
     )
 }
 
@@ -447,17 +495,11 @@ pub(super) fn query_related_in(
     query: &str,
     days: u32,
     limit: usize,
-    exclude: Option<&ExcludedTask>,
+    exclude: &[ExcludedTask],
 ) -> CaptureRelatedResult {
     let agents_config = current_agents_config();
-    let mut discovery =
-        corpus::discover_in(bob_dir, days, &agents_config.folder);
-    if let Some(exclude) = exclude {
-        discovery.candidates.retain(|candidate| {
-            candidate.note_path != exclude.note_path
-                || candidate.line != exclude.line
-        });
-    }
+    let discovery =
+        corpus::discover_in(bob_dir, days, &agents_config.folder, exclude);
     let title = tokenize::display_title_in(
         query,
         &discovery.global_filter,
@@ -714,6 +756,7 @@ pub(crate) fn draft_related_json_for_test(
         days: 30,
         limit: 5,
         draft: draft.to_string(),
+        exclude: Vec::new(),
     });
     serde_json::to_value(result).expect("serialize draft related result")
 }
@@ -728,7 +771,7 @@ pub(crate) fn query_related_json_for_test(
         "BOB_NOW",
         Some(std::ffi::OsStr::new(now)),
     )]);
-    let result = query_related_in(bob_dir, query, 30, 5, None);
+    let result = query_related_in(bob_dir, query, 30, 5, &[]);
     serde_json::to_value(result).expect("serialize query related result")
 }
 

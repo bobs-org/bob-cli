@@ -282,7 +282,7 @@ fn query(root: &Path, text: &str) -> CaptureRelatedResult {
         "BOB_NOW",
         Some(std::ffi::OsStr::new("2026-10-20 12:00:00")),
     )]);
-    query_related_in(root, text, 30, 5, None)
+    query_related_in(root, text, 30, 5, &[])
 }
 
 fn archive_mtime_on(year: i32, month: u32, day: u32) -> SystemTime {
@@ -664,7 +664,7 @@ fn synthetic_vault_query_hits_same_title_without_a_wall_clock_gate() {
         Some(std::ffi::OsStr::new("2026-10-20 12:00:00")),
     )]);
     let query = "Perf note 7 task 3 unique-7-3";
-    let result = query_related_in(vaults.big.path(), query, 30, 5, None);
+    let result = query_related_in(vaults.big.path(), query, 30, 5, &[]);
     assert!(
         result.items[0]
             .matches
@@ -687,6 +687,7 @@ fn synthetic_vault_draft_contract_stays_one_item() {
         days: 30,
         limit: 5,
         draft,
+        exclude: Vec::new(),
     });
     assert_eq!(result.items.len(), 1);
 }
@@ -783,6 +784,7 @@ fn record_only_draft_skips_the_task_corpus() {
         days: 30,
         limit: 5,
         draft: "Ninja Sushi Bar @eat/".to_string(),
+        exclude: Vec::new(),
     });
     assert_eq!(result.items.len(), 1, "{result:?}");
     assert_eq!(result.items[0].mode, "record_note", "{result:?}");
@@ -820,6 +822,7 @@ fn merge_in_sources_are_linked_and_relate_actions_anchor_before_the_arrow() {
         days: 30,
         limit: 5,
         draft: draft.to_string(),
+        exclude: Vec::new(),
     };
     let _now = TestEnvGuard::set(&[(
         "BOB_NOW",
@@ -945,6 +948,7 @@ fn record_draft(
         days: 30,
         limit: 5,
         draft: draft.to_string(),
+        exclude: Vec::new(),
     })
 }
 
@@ -1066,6 +1070,7 @@ fn notebook_notes_have_no_similar_band_while_mixed_drafts_keep_task_rows() {
         days: 30,
         limit: 5,
         draft: draft.to_string(),
+        exclude: Vec::new(),
     };
     let _now = TestEnvGuard::set(&[(
         "BOB_NOW",
@@ -1145,6 +1150,7 @@ agents:
         days: 30,
         limit: 5,
         draft: draft.to_string(),
+        exclude: Vec::new(),
     });
     assert_eq!(result.items.len(), 4, "{result:?}");
 
@@ -1183,4 +1189,29 @@ agents:
         ),
         vec!["agents/2026/shared-run.md".to_string()]
     );
+}
+
+#[test]
+fn an_all_digit_digest_is_not_a_line() {
+    let excluded = |value| super::parse_excluded_task(value);
+    let task = |note: &str, line, digest: Option<&str>| super::ExcludedTask {
+        note_path: note.to_string(),
+        line,
+        digest: digest.map(str::to_string),
+    };
+    for (value, expected) in [
+        ("dev.md:42", task("dev.md", 42, None)),
+        ("dev.md:42:12345678", task("dev.md", 42, Some("12345678"))),
+        (
+            "a b/dev.md:42:1a2b3c4d",
+            task("a b/dev.md", 42, Some("1a2b3c4d")),
+        ),
+        // Too short for a digest, so the note's name holds a colon.
+        ("a:7:42", task("a:7", 42, None)),
+    ] {
+        assert_eq!(excluded(value), Ok(expected), "{value}");
+    }
+    for value in ["dev.md:0:1a2b3c4d", ":42:1a2b3c4d", "../dev.md:4:1a2b3c4d"] {
+        assert!(excluded(value).is_err(), "{value}");
+    }
 }

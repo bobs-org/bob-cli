@@ -6,6 +6,15 @@ use crate::native::{
 };
 use serde_json::json;
 
+fn render(
+    buffer: &str,
+    line: usize,
+    note: Option<&Path>,
+    vault: &Path,
+) -> Result<Draft, Refusal> {
+    Note::new(buffer, vault).draft(line, note)
+}
+
 fn draft(buffer: &str) -> Result<Draft, Refusal> {
     render(buffer, 1, None, Path::new("/nonexistent-vault"))
 }
@@ -198,6 +207,224 @@ proptest::proptest! {
             assert!(matches!(item.parsed.kind,CaptureKind::Task));
             assert!(!capture::tags_agent(item));
             assert!(agent_tags::line_tags(&item.parsed.body).is_empty());
+        }
+    }
+}
+
+/// Marks the caret, before and after a copy goes in.
+const CARET: char = '‸';
+const COPY: &str = "Fix it\n- [ ] Handle CRLF";
+
+fn place_in(marked: &str) -> Result<String, Refusal> {
+    let at = marked.find(CARET).expect("a caret");
+    let draft = marked.replace(CARET, "");
+    let line = place::editor_lines(&marked[..at]).len() - 1;
+    let vault = Path::new("/nonexistent-vault");
+    let insertion = place::place(&draft, line, COPY, vault)?;
+    let result = insertion.apply(&draft);
+
+    // One insertion: taking it out gives back every typed byte.
+    let end = insertion.at + insertion.text.len();
+    assert_eq!([&result[..insertion.at], &result[end..]].concat(), draft);
+    let typed = place::editor_lines(&draft);
+    assert_eq!(typed[insertion.after_line - 1].end, insertion.at);
+    let lines = place::editor_lines(&result);
+    let title = lines[insertion.caret_line - 1];
+    assert_eq!(title.text, "Fix it", "{marked:?}");
+    let (before, after) = result.split_at(title.end);
+    Ok(format!("{before}{CARET}{after}"))
+}
+
+#[track_caller]
+fn assert_placed(marked: &str, expected: &str) {
+    match place_in(marked) {
+        Ok(result) => assert_eq!(result, expected, "{marked:?}"),
+        Err(refusal) => panic!("{marked:?} refused: {refusal:?}"),
+    }
+}
+
+#[test]
+fn a_copy_goes_to_an_empty_line_or_below_its_block() {
+    for (draft, expected) in [
+        ("‸", "Fix it‸\n- [ ] Handle CRLF"),
+        ("  ‸", "  \nFix it‸\n- [ ] Handle CRLF"),
+        ("Milk‸", "Milk\n\nFix it‸\n- [ ] Handle CRLF"),
+        ("Milk\n‸", "Milk\n\nFix it‸\n- [ ] Handle CRLF"),
+        ("Milk\n\n‸", "Milk\n\nFix it‸\n- [ ] Handle CRLF"),
+        ("Milk\n  ‸", "Milk\n  \nFix it‸\n- [ ] Handle CRLF"),
+        ("‸\nMilk", "Fix it‸\n- [ ] Handle CRLF\n\nMilk"),
+        ("Milk‸\n\nEggs", "Milk\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs"),
+        ("Milk\n‸\nEggs", "Milk\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs"),
+        (
+            "Milk\n\n‸\n\nEggs",
+            "Milk\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs",
+        ),
+        ("Milk\n\nEg‸gs", "Milk\n\nEggs\n\nFix it‸\n- [ ] Handle CRLF"),
+        (
+            "Mi‸lk\n- whole\n  - 2 l\n\nEggs",
+            "Milk\n- whole\n  - 2 l\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs",
+        ),
+        // A list is one block, header and all.
+        (
+            "‸@home\n- Mop\n- Wash\n\nEggs",
+            "@home\n- Mop\n- Wash\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs",
+        ),
+        (
+            "@home\n- M‸op\n- Wash\n@work\n- Plan",
+            "@home\n- Mop\n- Wash\n\nFix it‸\n- [ ] Handle CRLF\n\n@work\n- Plan",
+        ),
+        // So is a recipe with a blank line inside its fence.
+        (
+            "Ship\n  ```sase\n  one\n‸\n  two\n  ```\n\nEggs",
+            "Ship\n  ```sase\n  one\n\n  two\n  ```\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs",
+        ),
+        (
+            "Ship\n  ```sase\n  o‸ne\n  ```",
+            "Ship\n  ```sase\n  one\n  ```\n\nFix it‸\n- [ ] Handle CRLF",
+        ),
+        // This still pulls tasks with another capture below it.
+        ("@work‸", "@work\n\nFix it‸\n- [ ] Handle CRLF"),
+        ("@@work‸", "@@work\n\nFix it‸\n- [ ] Handle CRLF"),
+        (
+            "@@work‸\nMilk",
+            "@@work\n\nFix it‸\n- [ ] Handle CRLF\n\nMilk",
+        ),
+    ] {
+        assert_placed(draft, expected);
+    }
+}
+
+#[test]
+fn every_line_ending_counts_as_one_break() {
+    for (draft, expected) in [
+        (
+            "Milk‸\r\n\r\nEggs",
+            "Milk\n\nFix it‸\n- [ ] Handle CRLF\r\n\r\nEggs",
+        ),
+        (
+            "Milk‸\r\rEggs",
+            "Milk\n\nFix it‸\n- [ ] Handle CRLF\r\rEggs",
+        ),
+        ("Milk\r\n‸", "Milk\r\n\nFix it‸\n- [ ] Handle CRLF"),
+        // `\r` then `\n` would be one break, not two.
+        ("Milk\r‸", "Milk\r\rFix it‸\n- [ ] Handle CRLF"),
+        (
+            "Milk\r‸\rEggs",
+            "Milk\r\rFix it‸\n- [ ] Handle CRLF\n\rEggs",
+        ),
+        (
+            "Cafe\u{301} 🥛‸\n",
+            "Cafe\u{301} 🥛\n\nFix it‸\n- [ ] Handle CRLF\n",
+        ),
+        ("Caf\u{e9}‸", "Caf\u{e9}\n\nFix it‸\n- [ ] Handle CRLF"),
+    ] {
+        assert_placed(draft, expected);
+    }
+}
+
+#[test]
+fn a_copy_never_becomes_what_another_item_names() {
+    for sigil in ["&-", "*-", "~-", "~~-"] {
+        let end = format!("Milk\n\nEggs {sigil}\n\nFix it‸\n- [ ] Handle CRLF");
+        assert_placed(&format!("Mi‸lk\n\nEggs {sigil}"), &end);
+        // The first item names nothing. A copy above it would change that.
+        assert_placed(
+            &format!("‸\nEggs {sigil}"),
+            &format!("\nEggs {sigil}\n\nFix it‸\n- [ ] Handle CRLF"),
+        );
+    }
+    assert_placed(
+        "Mi‸lk ^milk\n\nEggs &^milk",
+        "Milk ^milk\n\nFix it‸\n- [ ] Handle CRLF\n\nEggs &^milk",
+    );
+    assert_placed(
+        "Eg‸gs &^milk\n\nMilk ^milk",
+        "Eggs &^milk\n\nFix it‸\n- [ ] Handle CRLF\n\nMilk ^milk",
+    );
+}
+
+#[test]
+fn an_unfinished_draft_keeps_its_errors() {
+    for draft in ["Milk @‸", "Milk @work^‸", "Eggs &nowhere:‸", "Milk $99‸"]
+    {
+        let typed = draft.replace(CARET, "");
+        assert_placed(draft, &format!("{typed}\n\nFix it‸\n- [ ] Handle CRLF"));
+    }
+}
+
+#[test]
+fn a_draft_that_a_copy_would_change_is_refused() {
+    let line_one = "Adding a copy would change line 1 of this draft.";
+    for (draft, message) in [
+        (
+            "Buy {0} %t\n\nmilk‸",
+            "This draft is a template, so the copy would become a row.",
+        ),
+        ("@work^demo‸", line_one),
+        ("Milk @@‸", "Finish the `@@` home on line 1 first."),
+        (
+            "@@bank\n\nMilk‸",
+            "This draft's `@@` home does not hold tasks.",
+        ),
+    ] {
+        match place_in(draft) {
+            Err(refusal) => assert_eq!(
+                (refusal.code, refusal.message.as_str()),
+                ("draft_would_change", message),
+                "{draft:?}"
+            ),
+            Ok(result) => panic!("{draft:?} became {result:?}"),
+        }
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(96))]
+    /// Whatever is typed, a copy is one more item or a refusal.
+    #[test]
+    fn a_placed_copy_is_the_only_new_item(
+        words in proptest::collection::vec(
+            proptest::sample::select(vec![
+                "Milk", "@work", "@@home", "&-", "*-", "~-", "^id", "&^id",
+                "- note", "  - deeper", "- [ ] req", "- **Notes**", "=", "x",
+                "+2", "x=fix", "%c", "%sase: go", "  ```sase", "  ```", "$1",
+                "é", "e\u{301}", " ", "@work#Ideas", "- #ideas", "s:3",
+            ]),
+            0..8,
+        ),
+        breaks in proptest::collection::vec(
+            proptest::sample::select(vec![" ", "\n", "\r\n", "\r", "\n\n"]),
+            8,
+        ),
+        pick in 0usize..32,
+    ) {
+        let draft: String = words
+            .iter()
+            .zip(&breaks)
+            .flat_map(|(word, end)| [*word, *end])
+            .collect();
+        let line = pick % place::editor_lines(&draft).len();
+        let vault = Path::new("/nonexistent-vault");
+        if let Ok(placed) = place::place(&draft, line, COPY, vault) {
+            let result = placed.apply(&draft);
+            let items = |text: &str| {
+                let policies = EditorPolicies::load(vault, text);
+                capture_language::parse_for_editor_with(
+                    text,
+                    &policies.options(),
+                )
+                .items
+                .into_iter()
+                .map(|item| (item.mode, item.body))
+                .collect::<Vec<_>>()
+            };
+            let mut now = items(&result);
+            let copy = now
+                .iter()
+                .position(|(_, body)| body == "Fix it")
+                .expect("the copy is an item");
+            now.remove(copy);
+            assert_eq!(now, items(&draft), "{draft:?} => {result:?}");
         }
     }
 }

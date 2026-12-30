@@ -12571,7 +12571,7 @@ mode, usage and vault-root errors print `{"ok": false, "error": "…"}` on
 ## `bob capture-related`
 
 ```bash
-bob capture-related [-b|--bob-dir DIR] [-d|--days N] [-e|--exclude NOTE:LINE] [-f|--format human|json] [-l|--limit N] [-q|--query TEXT] [-- DRAFT...]
+bob capture-related [-b|--bob-dir DIR] [-d|--days N] [-e|--exclude NOTE:LINE[:DIGEST]]... [-f|--format human|json] [-l|--limit N] [-q|--query TEXT] [-- DRAFT...]
 ```
 
 This read-only command shows existing tasks that a capture draft may duplicate
@@ -12603,11 +12603,17 @@ and `31 Burger`), can be
 exact score bars and default action mapping can change without a
 schema-version bump. Draft JSON never includes scores. The separate
 `--query TEXT` harness ranks one task title and includes numeric scores for
-calibration. With `--query`, `-e|--exclude NOTE:LINE` removes exactly one
-candidate before scoring and ranking, for example `--exclude dev.md:42`. The
-note is vault-relative and the line is 1-based. This allows leave-one-out
-evaluation to see recently closed matches that the query task itself would
-otherwise suppress. It is invalid in draft mode; no file is edited.
+calibration.
+
+`-e|--exclude NOTE:LINE[:DIGEST]` leaves out one task before scoring, ranking
+and `--limit`, for example `--exclude dev.md:42`. Repeat it for more tasks. A
+[duplicated task](#capture-draft-place) would otherwise match its own copy. The
+note is vault-relative and the line is 1-based. With the digest from a task
+picker's `ref`, a task that only moved is still found, and a ref that matches no
+task, or two alike, leaves out nothing. Another task with the same title still
+matches. A task that the draft names stays under `linked`. Record rows are never
+left out. With `--query`, this lets a leave-one-out evaluation see recently
+closed matches that the query task itself would suppress.
 
 **Draft JSON contract.** Success uses `schema_version: 1` and returns
 `ok`, `warnings`, and `items`. Each item contains:
@@ -14578,18 +14584,26 @@ JSON forms as the underlying scan would.
 
 Turn a task into editable text for a **new task**. In Obsidian, press
 `Cmd+Y` then `D`, paste into Capture and add the route or schedule you want.
-From the terminal, pass the complete Markdown note on stdin and the one-based
-line of the task checkbox. Closed and archived tasks work too. No ID is required.
+From the terminal, name the task in one of two ways. Closed and archived tasks
+work too. No ID is required.
 
 ```bash
 bob capture-draft -l 12 -n projects/work.md < projects/work.md
-bob capture-draft -l 12 -n projects/work.md -b ~/bob -f json < projects/work.md
+bob capture-draft -n projects/work.md -t 12:1a2b3c4d -b ~/bob -f json
 ```
+
+- `-l` / `--line` reads the complete Markdown note from stdin. It is the
+  one-based line of the task checkbox.
+- `-t` / `--task-ref` reads the saved note that `-n` names, and ignores stdin.
+  It takes the `<line>:<digest>` ref that the task pickers send. A task that
+  only moved is still found, and its children come as they are saved now. If the
+  ref matches no task, or two alike, Bob refuses.
 
 `-n` / `--note` gives the vault-relative source path. With it, `[[#^fix]]`
 becomes `[[projects/work#^fix]]`. Heading links, aliases and embeds keep their
-targets too. Omit the path to leave same-note links as written. Bob reads
-task settings under `-b` / `--bob-dir` and never writes notes or touches the clipboard.
+targets too. With `-l` you can omit the path to leave same-note links as
+written. Bob reads task settings under `-b` / `--bob-dir` and never writes notes
+or touches the clipboard.
 
 The draft keeps words, links, images, inline code, personal tags outside
 Bob's catalog, notes and named drawers. Wrapped lines join their bullet.
@@ -14609,11 +14623,61 @@ punctuation with a backslash, as in `Call Bob \@work`. If the text would
 still change, combine drawers or trigger another action, Bob refuses the
 copy. Human output sends only the draft to stdout and details to stderr.
 
+### Place the copy in a draft {#capture-draft-place}
+
+To add the copy to capture text that someone is typing, pass the caret's
+one-based line with `-a` / `--at` and the draft after `--`. An empty draft works.
+
+```bash
+bob capture-draft -n projects/work.md -t 12:1a2b3c4d -a 1 -- 'Buy milk @home'
+```
+
+- On an empty line between items, the copy goes there. On a line with only
+  spaces, it goes below and the spaces stay.
+- Inside an item, it goes below that item. A list under one `@route` line counts
+  as one item, and so does a recipe with a blank line in its fence.
+- Bob adds only the line breaks needed for one blank line on each side.
+
+The result is always the typed draft with one insertion. Bob reads the draft
+before and after, as the editor and `bob capture` would. The copy must be the
+only new task, and every other item must keep its text, home, links and errors.
+The copy may take the draft's `@@` home. If the first place would change
+something, as when `&-` would start to name the copy, Bob tries the end of the
+draft. If that fails too, it refuses with `draft_would_change` and says why:
+
+- the draft is a `%t` template;
+- its `@@` home holds no tasks, such as a notebook, an album or a prose note, or
+  is still unfinished;
+- a line would mean something else, such as a lone `@route^id`.
+
+Human output prints the whole resulting draft.
+
+### Draft JSON {#capture-draft-json}
+
 In [JSON output](reference/json-capture.md#capture-draft), copy only `text`.
-`line` is one-based. `raised` counts bullets moved up. `left_out` counts
-omitted roots by kind (`subtask`, `dropped_req`, `carried_req`, `code_block`,
-`empty_drawer`). On failure, read `message` and `code` (`not_a_task`,
-`task_has_no_text`, `draft_not_exact` or `read_failed`).
+`line` is the one-based line the task is on now. `raised` counts bullets moved
+up. `left_out` counts omitted roots by kind (`subtask`, `dropped_req`,
+`carried_req`, `code_block`, `empty_drawer`). `notices` says both in short lines
+that are ready to show, and is empty when all of the task was copied.
+
+With `-a`, `insert` says how to edit the draft. Put `insert.text` at the end of
+line `after_line`, before its line break. The title of the copy is then on line
+`caret_line`. Lines start at 1. LF, CRLF and a lone CR each end one line, and the
+empty line after a final break counts.
+
+On failure, read `message` and `code`:
+
+| Code | Why |
+| --- | --- |
+| `not_a_task` | `-l` is not the line of a task |
+| `task_has_no_text` | Only metadata is left |
+| `draft_not_exact` | Capture would read the copy as something else |
+| `task_changed` | `-t` matches no single task now, or the note is gone |
+| `draft_would_change` | The copy would change the draft it goes in |
+| `read_failed` | The note cannot be read, or its path leaves the vault |
+
+These exit with status 1. A bad option exits with status 2, as does an `--at` line
+that the draft does not have.
 
 ## `bob capture-split`
 

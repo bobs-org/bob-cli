@@ -1278,6 +1278,49 @@ p95 rise is +7.0% on `dry-run-note-edit` (unmarked), inside the control copy's o
 +6.3% spread (while marked `dry-run-note-edit` is +1.0% wall, −0.3% CPU). The multi-link
 `link`, `start`, and `close` lanes are 37–80% faster because of per-note scan reuse.
 
+## Duplicating a task into a draft {#capture-draft-place-cost}
+
+[`bob capture-draft -t … -a …`](../capture.md#capture-draft-place) reads the saved note,
+then reads the draft before and after the copy goes in. The panel runs it once per copy.
+`bob capture-related` now takes `-e` in the panel's settled lane.
+
+Release A/B, Apollo, 2026-12-30: `7e1173acd` versus this change on it. The vault was a
+static copy of the real one, with about 10,000 notes. Runs were in random order with
+private caches, and the host was busy.
+
+The copied task was in `sase.md` (131 KB, 1,391 lines). Each command ran 60 times after
+3 warmups:
+
+| Command | p50 / p95 (ms) | CPU p95 |
+| --- | ---: | ---: |
+| `-l`, note on stdin, before | 20.0 / 26.1 | 25.0 |
+| `-l`, note on stdin, after | 20.3 / 27.4 | 25.6 |
+| `-t`, saved note | 19.9 / 24.0 | 23.0 |
+| `-t -a`, empty draft | 28.6 / 36.4 | 35.9 |
+| `-t -a`, 1 capture | 27.9 / 38.1 | 37.4 |
+| `-t -a`, 20 captures with notes | 49.4 / 66.7 | 66.0 |
+
+**A usual draft stays under the 50 ms target.** A draft of 20 captures does not, as with
+[splitting one](#capture-split-cost).
+
+`capture-related` with a draft of two captures ran 12 times after 2 warmups, next to a
+second copy of the baseline as a control:
+
+| Lane | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Draft | 777.8 / 871.7 | 882.7 | 756.5 / 955.8 | 869.1 → 952.6 |
+| `--query` | 778.6 / 864.1 | 893.0 | 763.3 / 874.3 | 856.7 → 873.6 |
+| Draft, 1 `-e` | – | – | 752.6 / 863.7 | – → 861.2 |
+| Draft, 3 `-e` | – | – | 764.4 / 906.7 | – → 883.4 |
+| Draft, 10 `-e` | – | – | 750.7 / 909.6 | – → 901.6 |
+
+`scripts/dev/bench_capture` on its own draft (20 runs, 2 warmups, a busier host) gave
+977.7 / 1170.0 ms before, 1177.1 / 2053.9 for the control and 1028.5 / 1287.6 after.
+
+**The 20% gate passes.** The largest p95 rise is 10%, while its p50 fell. `-e` adds no cost
+that shows here. Without `-e`, output stayed byte-identical. The lane was already over its
+50 ms budget and still is. The Mac was not measured.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

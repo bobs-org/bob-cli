@@ -192,7 +192,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | Command | What it does |
 | --- | --- |
 | [`bob capture-complete`](capture-complete.md) | Complete the capture marker at the cursor |
-| [`bob capture-draft`](capture-draft.md) | Turn one task from stdin into a reusable capture draft |
+| [`bob capture-draft`](capture-draft.md) | Turn one task into a reusable capture draft |
 | [`bob capture-drawers`](capture-drawers.md) | List a task's drawers and project-note sections |
 | [`bob capture-lexicon`](capture-lexicon.md) | List words used across the vault for spellcheck |
 | [`bob capture-parse`](capture-parse.md) | Explain what in-progress capture text currently means |
@@ -286,7 +286,7 @@ Setup:
 
 Capture protocol:
   capture-complete       Complete the capture marker at the cursor
-  capture-draft          Turn one task from stdin into a reusable capture draft
+  capture-draft          Turn one task into a reusable capture draft
   capture-drawers        List a task's drawers and project-note sections
   capture-lexicon        List words used across the vault for spellcheck
   capture-parse          Explain what in-progress capture text currently means

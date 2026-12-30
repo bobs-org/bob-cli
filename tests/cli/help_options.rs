@@ -316,11 +316,13 @@ fn capture_draft_help_lists_options_alphabetically() {
     assert_text_order(
         &help,
         &[
+            "-a, --at",
             "-b, --bob-dir",
             "-f, --format",
             "-h, --help",
             "-l, --line",
             "-n, --note",
+            "-t, --task-ref",
         ],
     );
     assert_stdout_has_no_ansi(&output);

@@ -72,11 +72,20 @@ Body-free Gmail previews follow the [Gmail-link contract](../capture.md#gmail-li
   "line": 12,
   "text": "Fix the parser\n- [ ] Handle CRLF\n- **Test ideas**\n  - Try an empty file",
   "left_out": [{ "kind": "subtask", "count": 1 }],
-  "raised": 0
+  "raised": 0,
+  "notices": ["Left out 1 subtask"],
+  "insert": {
+    "after_line": 2,
+    "text": "\n\nFix the parser\n- [ ] Handle CRLF\n- **Test ideas**\n  - Try an empty file",
+    "caret_line": 4
+  }
 }
 ```
 
-Refusals exit nonzero without `text`.
+`insert` is there only with `-a`. See
+[how to apply it](../capture.md#capture-draft-json).
+
+Refusals exit nonzero without `text` or `insert`.
 
 ```json
 {

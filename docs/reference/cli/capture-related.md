@@ -11,7 +11,9 @@ List existing tasks and record notes a new capture may duplicate
 ```text title="bob capture-related --help"
 List existing tasks that each new task in a capture draft may duplicate or relate to, plus same-folder record notes for each new record item.
 
-The command is read-only and never writes the vault. Draft mode accepts capture text after --, checks task-creating and record-create items, and emits the additive schema_version 1 contract without scores. Record rows carry scope record with status and field displays and add_to/open/discard actions. The --query evaluation harness ranks TEXT as one task title and includes scores in JSON. Use --exclude NOTE:LINE to leave one existing task out of calibration.
+The command is read-only and never writes the vault. Draft mode accepts capture text after --, checks task-creating and record-create items, and emits the additive schema_version 1 contract without scores. Record rows carry scope record with status and field displays and add_to/open/discard actions. The --query evaluation harness ranks TEXT as one task title and includes scores in JSON.
+
+Use --exclude to leave out a task you already know about, such as the one a draft was copied from. Repeat it for more tasks. With a picker's digest, NOTE:LINE:DIGEST, a task that only moved is still found, and a stale or ambiguous ref leaves out nothing. A task that the draft names stays under linked, and record rows are never left out.
 
 Usage: bob capture-related [OPTIONS] [DRAFT]...
 
@@ -28,8 +30,8 @@ Options:
 
           [default: 30]
 
-  -e, --exclude <NOTE:LINE>
-          Exclude one vault-relative note:line before query scoring (calibration only)
+  -e, --exclude <NOTE:LINE[:DIGEST]>
+          Leave out the task on this line of a vault-relative note; repeatable
 
   -f, --format <FORMAT>
           Output format: human or json
@@ -53,6 +55,7 @@ Examples:
   bob capture-related -q "Install UPS battery" -f json
   bob capture-related -q "Install UPS battery" -d 14 -l 3
   bob capture-related -b ~/bob -q "Install UPS battery"
+  bob capture-related -e dev.md:42:1a2b3c4d -f json -- "Install UPS battery"
 
 Environment:
   BOB_DIR                   Bob vault root when --bob-dir is omitted

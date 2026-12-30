@@ -112,6 +112,7 @@ mod open_notes;
 mod output;
 mod own_draft;
 mod plan;
+pub(crate) use plan::route_holds_no_tasks;
 pub(crate) use plan::route_is_prose_note;
 pub(crate) use plan::scheduled_date_string;
 mod pomodoro_adjust;

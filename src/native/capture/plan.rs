@@ -565,17 +565,11 @@ fn plan_capture_batch_once(
     // `@@route`, or an inline `@route` naming an album refuses before
     // anything stages, leaving files unchanged.
     if let Some(route) = request.forced_route.as_deref() {
-        if let Some(error) = album_task_home_refusal(
+        if let Some(error) = taskless_home_refusal(
             &request.bob_dir,
             record_context.policy(),
             route,
         ) {
-            return Err(error);
-        }
-        if let Some(error) = bank_task_home_refusal(route) {
-            return Err(error);
-        }
-        if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
         }
         let has_prose_task = parsed_items
@@ -593,20 +587,14 @@ fn plan_capture_batch_once(
             item.parsed.route.is_none()
                 && is_album_guarded_task_kind(&item.parsed.kind)
         });
-        if inherits {
-            if let Some(error) = album_task_home_refusal(
+        if inherits
+            && let Some(error) = taskless_home_refusal(
                 &request.bob_dir,
                 record_context.policy(),
                 &global.route,
-            ) {
-                return Err(error);
-            }
-            if let Some(error) = bank_task_home_refusal(&global.route) {
-                return Err(error);
-            }
-            if let Some(error) = root_task_home_refusal(&global.route) {
-                return Err(error);
-            }
+            )
+        {
+            return Err(error);
         }
         let inherits_prose_task = parsed_items.iter().any(|item| {
             item.parsed.route.is_none()
@@ -4786,6 +4774,27 @@ fn album_task_home_refusal(
     }
 }
 
+/// Refuse a home that takes neither tasks nor section bullets from capture:
+/// an album, the bank hub, or the vault root.
+fn taskless_home_refusal(
+    bob_dir: &Path,
+    policy: &capture_language::RecordRoutePolicy,
+    route: &str,
+) -> Option<CaptureError> {
+    album_task_home_refusal(bob_dir, policy, route)
+        .or_else(|| bank_task_home_refusal(route))
+        .or_else(|| root_task_home_refusal(route))
+}
+
+/// Whether `bob capture` would refuse a task that inherits this `@@` home.
+/// A notebook is not one of them: it takes the item as a note.
+pub(crate) fn route_holds_no_tasks(bob_dir: &Path, route: &str) -> bool {
+    let policy = capture_language::RecordRoutePolicy::default();
+    taskless_home_refusal(bob_dir, &policy, route)
+        .or_else(|| prose_task_home_refusal(bob_dir, route))
+        .is_some()
+}
+
 /// Refuse a task routed at the bank hub (`bank.md`). Identity is the
 /// vault-root route `bank`, whatever its frontmatter says. The hub holds no
 /// tasks; money tasks go to `@cash`.
@@ -6350,17 +6359,11 @@ fn plan_capture_item_inner(
         && relationship_only_existing_owner(&parsed_item.parsed).is_none()
         && let Some(route) = parsed_item.parsed.route.as_deref()
     {
-        if let Some(error) = album_task_home_refusal(
+        if let Some(error) = taskless_home_refusal(
             &request.bob_dir,
             record_context.policy(),
             route,
         ) {
-            return Err(error);
-        }
-        if let Some(error) = bank_task_home_refusal(route) {
-            return Err(error);
-        }
-        if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
         }
         if is_prose_guarded_task_kind(&parsed_item.parsed.kind)

@@ -510,6 +510,16 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["capture-draft"],
+        arg: "at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["capture-draft"],
+        arg: "draft",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["capture-draft"],
         arg: "line",
         kind: Kind::FreeText,
     },

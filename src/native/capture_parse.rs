@@ -1211,7 +1211,7 @@ struct ParseTaskComplete {
 pub(crate) struct GlobalDestinationParse {
     pub(crate) range: SourceRange,
     line: usize,
-    route: Option<String>,
+    pub(crate) route: Option<String>,
     needs: Vec<Need>,
 }
 
@@ -1295,6 +1295,19 @@ pub(crate) struct CaptureParseItem {
     /// Additive record creation metadata for this item, when claimed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) record: Option<ParseRecord>,
+}
+
+impl CaptureParseItem {
+    /// The same item without the route it took from the draft's `@@` home.
+    pub(crate) fn without_home(
+        mut self,
+        home: &GlobalDestinationParse,
+    ) -> Self {
+        if self.route == home.route {
+            self.route = None;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

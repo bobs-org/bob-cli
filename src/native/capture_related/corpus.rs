@@ -19,7 +19,10 @@ use super::super::{
     task_link_marks::TaskAgentFacts,
     task_status_hooks,
 };
-use super::tokenize::{self, Token};
+use super::{
+    tokenize::{self, Token},
+    ExcludedTask,
+};
 
 /// Test-only vault-keyed count of note bodies this scanner opens directly
 /// instead of taking from the warm vault snapshot. Open inbox/area/project
@@ -130,6 +133,8 @@ impl Candidate {
 
 pub(super) struct Discovery {
     pub(super) candidates: Vec<Candidate>,
+    /// Tasks the caller asked to leave out, for a draft that names one.
+    pub(super) excluded: Vec<Candidate>,
     pub(super) warnings: Vec<String>,
     pub(super) global_filter: String,
     /// `(alias, exact routable path)` pairs from the capture route catalog.
@@ -138,13 +143,14 @@ pub(super) struct Discovery {
 
 #[cfg(test)]
 pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
-    discover_in(bob_dir, days, &current_agents_config().folder)
+    discover_in(bob_dir, days, &current_agents_config().folder, &[])
 }
 
 pub(super) fn discover_in(
     bob_dir: &Path,
     days: u32,
     agents_folder: &str,
+    exclude: &[ExcludedTask],
 ) -> Discovery {
     let today = bob_env::current_datetime().date();
     let earliest = today - Duration::days(i64::from(days));
@@ -160,6 +166,7 @@ pub(super) fn discover_in(
     let settings = note_tasks::read_settings(bob_dir);
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
+    let mut excluded = Vec::new();
 
     for target in &report.targets {
         if matches!(
@@ -184,8 +191,10 @@ pub(super) fn discover_in(
                 today,
                 earliest,
                 true,
+                exclude,
                 &mut seen,
                 &mut candidates,
+                &mut excluded,
                 &mut warnings,
             );
             continue;
@@ -205,8 +214,10 @@ pub(super) fn discover_in(
                 today,
                 earliest,
                 true,
+                exclude,
                 &mut seen,
                 &mut candidates,
+                &mut excluded,
                 &mut warnings,
             ),
             Err(error)
@@ -225,8 +236,10 @@ pub(super) fn discover_in(
         today,
         earliest,
         &report,
+        exclude,
         &mut seen,
         &mut candidates,
+        &mut excluded,
         &mut warnings,
     );
 
@@ -242,6 +255,7 @@ pub(super) fn discover_in(
 
     Discovery {
         candidates,
+        excluded,
         warnings,
         global_filter: settings.global_filter.clone(),
         route_aliases,
@@ -261,8 +275,10 @@ fn collect_from_note(
     today: NaiveDate,
     earliest: NaiveDate,
     include_open: bool,
+    exclude: &[ExcludedTask],
     seen: &mut HashSet<String>,
     candidates: &mut Vec<Candidate>,
+    excluded: &mut Vec<Candidate>,
     _warnings: &mut Vec<String>,
 ) {
     if task_status_hooks::canonical_daily_date(Path::new(relative)).is_some() {
@@ -275,6 +291,10 @@ fn collect_from_note(
         .filter_map(|task| task.block_id.clone())
         .collect::<Vec<_>>();
     let lines: Vec<&str> = contents.lines().collect();
+    let left_out = exclude
+        .iter()
+        .filter_map(|task| task.line_index(relative, &scan))
+        .collect::<Vec<_>>();
     for task in scan.tasks() {
         let raw = lines.get(task.line_index).copied().unwrap_or("");
         if is_gtd_checklist(raw) {
@@ -318,7 +338,10 @@ fn collect_from_note(
         };
         let key =
             candidate_key(relative, task.block_id.as_deref(), &task.digest);
-        if !seen.insert(key.clone()) {
+        // Identical rows without an ID share a key. Leaving one out must
+        // not hide its twin, which is still a duplicate.
+        let is_left_out = left_out.contains(&task.line_index);
+        if !is_left_out && !seen.insert(key.clone()) {
             continue;
         }
         let agent = if open {
@@ -330,7 +353,12 @@ fn collect_from_note(
         } else {
             TaskAgentFacts::default()
         };
-        candidates.push(Candidate {
+        let rows = if is_left_out {
+            &mut *excluded
+        } else {
+            &mut *candidates
+        };
+        rows.push(Candidate {
             key,
             tokens: tokenize::tokenize(&title),
             title,
@@ -363,8 +391,10 @@ fn collect_from_archives(
     today: NaiveDate,
     earliest: NaiveDate,
     report: &capture_targets::CaptureTargetsReport,
+    exclude: &[ExcludedTask],
     seen: &mut HashSet<String>,
     candidates: &mut Vec<Candidate>,
+    excluded: &mut Vec<Candidate>,
     warnings: &mut Vec<String>,
 ) {
     let pairs = match collect_done::ArchivePairIndex::read_vault_cached(bob_dir)
@@ -436,8 +466,10 @@ fn collect_from_archives(
                 today,
                 earliest,
                 false,
+                exclude,
                 seen,
                 candidates,
+                excluded,
                 warnings,
             ),
             Err(error) => warnings.push(capture_active_tasks::bounded_warning(

@@ -101,11 +101,20 @@ pub(super) fn draft_related(
 
     let default_agents = crate::native::config::AgentsConfig::default();
     let effective_agents = agents_config.as_ref().unwrap_or(&default_agents);
-    let discovery = corpus::discover_in(
+    let mut discovery = corpus::discover_in(
         &request.bob_dir,
         request.days,
         &effective_agents.folder,
+        &request.exclude,
     );
+    // Tasks left out go last. They get no score, so they never rank, but a
+    // draft that names one still links to it.
+    let ranked_count = discovery.candidates.len();
+    for task in std::mem::take(&mut discovery.excluded) {
+        if discovery.candidates.iter().all(|row| row.key != task.key) {
+            discovery.candidates.push(task);
+        }
+    }
     let candidate_paths = discovery
         .candidates
         .iter()
@@ -123,7 +132,10 @@ pub(super) fn draft_related(
                 &effective_agents.folder,
             );
             let tokens = tokenize::tokenize(&title);
-            let scores = score::cosine_scores(&tokens, &discovery.candidates);
+            let scores = score::cosine_scores(
+                &tokens,
+                &discovery.candidates[..ranked_count],
+            );
             ItemScoring {
                 item,
                 title,
