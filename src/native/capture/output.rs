@@ -3424,10 +3424,10 @@ fn print_close_results(result: &CaptureResult) {
     } else {
         &result.captures
     };
-    let named: usize = items.iter().map(agent_waits::starts_on_lines).sum();
-    let count = result.agent_starts.len().saturating_sub(named);
-    if count > 0 {
-        println!("  ⧗{}", copy::starts_agents(count).replacen(" ·", "", 1));
+    if let Some(line) =
+        agent_waits::unnamed_starts_line(result.agent_starts.len(), items)
+    {
+        println!("{line}");
     }
 }
 

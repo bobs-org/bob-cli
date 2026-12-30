@@ -11,6 +11,7 @@ use crate::native::agents::{
     waits::{title_of, State, WaitRule},
 };
 use crate::native::relation_labels::relation_label_key;
+use crate::native::task_complete::relation_successors::copy;
 
 /// A tagged task that this capture's completions leave with nothing to wait
 /// for, so dispatch starts its agent next.
@@ -131,9 +132,17 @@ pub(super) fn find_agent_starts(
         if holds.iter().any(|wait| wait.state != State::Finished) {
             continue;
         }
+        let mut seen = BTreeSet::new();
         let after: Vec<_> = holds
             .iter()
-            .filter_map(|wait| done.get(wait.locator.as_ref()?))
+            .flat_map(|wait| {
+                wait.through
+                    .iter()
+                    .map(String::as_str)
+                    .chain(wait.locator.as_deref())
+            })
+            .filter(|locator| seen.insert(*locator))
+            .filter_map(|locator| done.get(locator))
             .cloned()
             .collect();
         if !after.is_empty() {
@@ -272,7 +281,7 @@ fn mark_start(items: &mut [PlannedCaptureItem], task: &RelationTargetJson) {
 }
 
 /// How many agents the lines of `item` already name.
-pub(super) fn starts_on_lines(item: &CaptureItemResult) -> usize {
+fn starts_on_lines(item: &CaptureItemResult) -> usize {
     let own = item
         .task_complete
         .iter()
@@ -289,4 +298,17 @@ pub(super) fn starts_on_lines(item: &CaptureItemResult) -> usize {
         .flat_map(|close| &close.tasks)
         .map(|row| row.starts_agents);
     own.chain(related).chain(closed).sum()
+}
+
+/// The separate `⧗ starts ...` line for agents that no completion line
+/// named, such as those behind a subtask that closed with its parent.
+pub(super) fn unnamed_starts_line<'a>(
+    total: usize,
+    items: impl IntoIterator<Item = &'a CaptureItemResult>,
+) -> Option<String> {
+    let named: usize = items.into_iter().map(starts_on_lines).sum();
+    let count = total.saturating_sub(named);
+    (count > 0).then(|| {
+        format!("  ⧗{}", copy::starts_agents(count).replacen(" ·", "", 1))
+    })
 }

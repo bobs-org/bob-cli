@@ -338,6 +338,9 @@ fn prepare(
     if let Some(value) = &change.close_after {
         fields["close_after"] = value.clone();
     }
+    if !change.agent_starts.is_empty() {
+        fields["agent_starts"] = json!(change.agent_starts);
+    }
     Ok(Prepared {
         fields,
         subject: relation_subject(&change, &report.sources, label.as_deref()),

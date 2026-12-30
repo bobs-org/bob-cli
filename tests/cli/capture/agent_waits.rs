@@ -419,3 +419,87 @@ fn without_the_setting_nothing_waits() {
     assert!(update.get("agent_wait").is_none(), "{update}");
     assert!(!vault.preview(draft).contains('⧗'));
 }
+
+#[test]
+fn moving_complete_label_starts_agent_only_when_replacement_is_finished() {
+    let moving = concat!(
+        "  successor_labels: [starts after]\n",
+        "  agent_wait_labels: [starts after]\n",
+        "  complete_labels:\n",
+        "    - {label: implemented by, dependents: move}\n",
+        "  cancel_labels:\n",
+        "    - {label: superseded by, dependents: move}\n",
+    );
+    let tasks = format!("- [x] #task Done target ^done\n{DEMO}");
+
+    // C already finished: replacing A with C starts B with A in after[].
+    let vault = Vault::new("move-done", moving, &tasks);
+    let draft = "@work+lex ~work:done|\"implemented by\"";
+    let human = vault.preview(draft);
+    assert!(
+        human.lines().any(|row| {
+            row.contains("✓ would complete “Fix the lexer”")
+                && row.ends_with(" · starts 1 agent")
+        }),
+        "{human}"
+    );
+    let dry = vault.json(draft);
+    let real = vault.write(draft);
+    assert_eq!(dry["agent_starts"], real["agent_starts"]);
+    assert_eq!(
+        real["agent_starts"],
+        json!([{
+            "note_path": "work.md",
+            "block_id": "demo",
+            "line": 7,
+            "text": "Record the demo",
+            "after": [{
+                "note_path": "work.md",
+                "block_id": "lex",
+                "text": "Fix the lexer",
+            }],
+        }])
+    );
+
+    // C still unfinished: replacing A with C leaves B waiting for C.
+    let vault = Vault::new("move-open", moving, &tasks);
+    let draft = "@work+lex ~work:post|\"implemented by\"";
+    assert!(vault.json(draft).get("agent_starts").is_none());
+    let human = vault.preview(draft);
+    assert!(!human.contains(" · starts "), "{human}");
+    assert!(!human.contains("⧗ starts "), "{human}");
+
+    // A moving cancel to finished C reports no start.
+    let vault = Vault::new("move-cancel", moving, &tasks);
+    let draft = "@work+lex ~work:done|\"superseded by\"";
+    assert!(vault.json(draft).get("agent_starts").is_none());
+    let human = vault.preview(draft);
+    assert!(!human.contains(" · starts "), "{human}");
+    assert!(!human.contains("⧗ starts "), "{human}");
+
+    // Two wait links sharing one newly completed task along wait.through
+    // list that task once in after[].
+    let dedup_tasks = concat!(
+        "- [x] #task Done target ^done\n",
+        "- [x] #task Old lexer ^old\n",
+        "  - 🪢 **LINKS:** implemented by [[work#^lex]]\n",
+        "- [ ] #task Record the demo #agent ^demo\n",
+        "  - 🪢 **LINKS:** starts after [[work#^old]] • starts after [[work#^lex]]\n",
+    );
+    let vault = Vault::new("move-dedup", moving, dedup_tasks);
+    let json = vault.json("@work+lex ~work:done|\"implemented by\"");
+    assert_eq!(
+        json["agent_starts"],
+        json!([{
+            "note_path": "work.md",
+            "block_id": "demo",
+            "line": 9,
+            "text": "Record the demo",
+            "after": [{
+                "note_path": "work.md",
+                "block_id": "lex",
+                "text": "Fix the lexer",
+            }],
+        }])
+    );
+}

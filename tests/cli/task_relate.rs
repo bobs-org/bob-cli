@@ -1664,3 +1664,437 @@ fn close_after_validates_the_whole_request_and_obeys_the_maintenance_lock() {
     assert_eq!(dry["closed"].as_array().unwrap().len(), 1);
     assert_eq!(markdown_tree(&vault), before);
 }
+
+#[test]
+fn relate_reports_agent_starts_matching_capture_for_one_and_two_agents() {
+    let config_text = concat!(
+        "relations:\n",
+        "  agent_wait_labels: [starts after]\n",
+        "  complete_labels: [implemented by]\n",
+    );
+    for (count, suffix, extra) in [
+        (1, " · starts 1 agent", ""),
+        (
+            2,
+            " · starts 2 agents",
+            "- [ ] #task Wait two #agent ^w2\n  - 🪢 **LINKS:** starts after [[source#^src1]]\n",
+        ),
+    ] {
+        let temp = TempDir::new(&format!("bob-task-relate-starts-{count}"));
+        let (relate_vault, _) = setup(&temp, "relate-vault");
+        let (capture_vault, day) = setup(&temp, "capture-vault");
+        let source = format!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n\
+             - [/] #task Source one ^src1\n\
+             - [ ] #task Wait one #agent ^w1\n  - 🪢 **LINKS:** starts after [[source#^src1]]\n\
+             {extra}"
+        );
+        for vault in [&relate_vault, &capture_vault] {
+            write_file(&vault.join("config.yml"), config_text);
+            write_file(&vault.join("source.md"), &source);
+        }
+
+        let preview_human = run_relate(
+            &temp,
+            &relate_vault,
+            &["-d", "-l", "implemented by", "-t", "target:tgt", "source:src1"],
+        );
+        assert_success(&preview_human);
+        let preview_text = stdout(&preview_human);
+        assert!(
+            preview_text.lines().any(|line| {
+                line.contains("✓ would complete “Source one”")
+                    && line.ends_with(suffix)
+            }),
+            "{preview_text}"
+        );
+        assert!(!preview_text.contains("⧗ starts"), "{preview_text}");
+
+        let preview_json = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-d",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&preview_json);
+        let dry_doc = parse_json(&preview_json);
+
+        let live_human = run_relate(
+            &temp,
+            &relate_vault,
+            &["-o", "-l", "implemented by", "-t", "target:tgt", "source:src1"],
+        );
+        assert_success(&live_human);
+        let live_text = stdout(&live_human);
+        assert!(
+            live_text.lines().any(|line| {
+                line.contains("✓ completed “Source one”")
+                    && line.ends_with(suffix)
+            }),
+            "{live_text}"
+        );
+        assert!(!live_text.contains("⧗ starts"), "{live_text}");
+
+        // Fresh vault for live JSON so we verify preview == live == capture.
+        let (live_vault, _) = setup(&temp, "live-vault");
+        write_file(&live_vault.join("config.yml"), config_text);
+        write_file(&live_vault.join("source.md"), &source);
+        let live_json = run_relate(
+            &temp,
+            &live_vault,
+            &[
+                "-o",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&live_json);
+        let live_doc = parse_json(&live_json);
+
+        let capture_doc = capture_live_config(
+            &capture_vault,
+            &day,
+            &capture_vault.join("config.yml"),
+            "@source+src1 ~target:tgt|\"implemented by\"",
+        );
+        assert_eq!(dry_doc["agent_starts"], live_doc["agent_starts"]);
+        assert_eq!(live_doc["agent_starts"], capture_doc["agent_starts"]);
+        assert_eq!(
+            live_doc["agent_starts"].as_array().map(Vec::len),
+            Some(count),
+            "{live_doc}"
+        );
+        assert_eq!(
+            live_doc["agent_starts"][0]["after"],
+            serde_json::json!([{
+                "note_path": "source.md",
+                "block_id": "src1",
+                "text": "Source one",
+            }])
+        );
+        assert_eq!(markdown_tree(&live_vault), markdown_tree(&capture_vault));
+    }
+}
+
+#[test]
+fn relate_omits_agent_starts_when_held_canceled_or_unconfigured() {
+    let cases = [
+        (
+            "held",
+            "relations:\n  agent_wait_labels: [starts after]\n  complete_labels: [implemented by]\n",
+            "implemented by",
+            "- [ ] #task Wait one #agent ^w1\n  - 🪢 **LINKS:** starts after [[source#^src1]] • starts after [[target#^tgt]]\n",
+            "- [ ] #task Target ^tgt\n",
+        ),
+        (
+            "cancel-free",
+            "relations:\n  agent_wait_labels: [starts after]\n  cancel_labels: [duplicate of]\n",
+            "duplicate of",
+            "- [ ] #task Wait one #agent ^w1\n  - 🪢 **LINKS:** starts after [[source#^src1]]\n",
+            "- [x] #task Target ^tgt\n",
+        ),
+        (
+            "cancel-move",
+            "relations:\n  agent_wait_labels: [starts after]\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+            "superseded by",
+            "- [ ] #task Wait one #agent ^w1\n  - 🪢 **LINKS:** starts after [[source#^src1]]\n",
+            "- [x] #task Target ^tgt\n",
+        ),
+        (
+            "no-wait-labels",
+            "relations:\n  complete_labels: [implemented by]\n",
+            "implemented by",
+            "- [ ] #task Wait one #agent ^w1\n  - 🪢 **LINKS:** starts after [[source#^src1]]\n",
+            "- [ ] #task Target ^tgt\n",
+        ),
+    ];
+    for (name, config_text, label, waiter, target_task) in cases {
+        let temp = TempDir::new(&format!("bob-task-relate-no-starts-{name}"));
+        let (relate_vault, _) = setup(&temp, "relate-vault");
+        let (capture_vault, day) = setup(&temp, "capture-vault");
+        let source = format!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [/] #task Source one ^src1\n{waiter}"
+        );
+        let target =
+            format!("---\ntype: [[area]]\n---\n\n## Tasks\n\n{target_task}");
+        for vault in [&relate_vault, &capture_vault] {
+            write_file(&vault.join("config.yml"), config_text);
+            write_file(&vault.join("source.md"), &source);
+            write_file(&vault.join("target.md"), &target);
+        }
+
+        let preview_human = run_relate(
+            &temp,
+            &relate_vault,
+            &["-d", "-l", label, "-t", "target:tgt", "source:src1"],
+        );
+        assert_success(&preview_human);
+        assert!(
+            !stdout(&preview_human).contains("starts "),
+            "{name}: {}",
+            stdout(&preview_human)
+        );
+
+        let preview_json = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-d",
+                "-f",
+                "json",
+                "-l",
+                label,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&preview_json);
+        let dry_doc = parse_json(&preview_json);
+        assert!(dry_doc.get("agent_starts").is_none(), "{name}: {dry_doc}");
+
+        let live_json = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-o",
+                "-f",
+                "json",
+                "-l",
+                label,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&live_json);
+        let live_doc = parse_json(&live_json);
+        assert!(live_doc.get("agent_starts").is_none(), "{name}: {live_doc}");
+
+        let capture_doc = capture_live_config(
+            &capture_vault,
+            &day,
+            &capture_vault.join("config.yml"),
+            &format!("@source+src1 ~target:tgt|\"{label}\""),
+        );
+        assert!(
+            capture_doc.get("agent_starts").is_none(),
+            "{name}: {capture_doc}"
+        );
+    }
+}
+
+#[test]
+fn relate_moving_complete_label_reports_start_only_when_replacement_is_finished(
+) {
+    let config_text = concat!(
+        "relations:\n",
+        "  agent_wait_labels: [starts after]\n",
+        "  complete_labels:\n",
+        "    - {label: implemented by, dependents: move}\n",
+    );
+    let source = concat!(
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+        "- [/] #task Source one ^src1\n",
+        "- [ ] #task Wait one #agent ^w1\n",
+        "  - 🪢 **LINKS:** starts after [[source#^src1]]\n",
+    );
+    for (name, target_line, expects_start) in [
+        ("finished", "- [x] #task Target ^tgt\n", true),
+        ("unfinished", "- [ ] #task Target ^tgt\n", false),
+    ] {
+        let temp = TempDir::new(&format!("bob-task-relate-move-starts-{name}"));
+        let (relate_vault, _) = setup(&temp, "relate-vault");
+        let (capture_vault, day) = setup(&temp, "capture-vault");
+        let target =
+            format!("---\ntype: [[area]]\n---\n\n## Tasks\n\n{target_line}");
+        for vault in [&relate_vault, &capture_vault] {
+            write_file(&vault.join("config.yml"), config_text);
+            write_file(&vault.join("source.md"), source);
+            write_file(&vault.join("target.md"), &target);
+        }
+
+        let preview_human = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-d",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&preview_human);
+        let preview_text = stdout(&preview_human);
+
+        let preview_json = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-d",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&preview_json);
+        let dry_doc = parse_json(&preview_json);
+
+        let live_json = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "-o",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_success(&live_json);
+        let live_doc = parse_json(&live_json);
+
+        let capture_doc = capture_live_config(
+            &capture_vault,
+            &day,
+            &capture_vault.join("config.yml"),
+            "@source+src1 ~target:tgt|\"implemented by\"",
+        );
+        assert_eq!(dry_doc.get("agent_starts"), live_doc.get("agent_starts"));
+        assert_eq!(
+            live_doc.get("agent_starts"),
+            capture_doc.get("agent_starts")
+        );
+        if expects_start {
+            assert!(
+                preview_text.lines().any(|line| {
+                    line.contains("✓ would complete “Source one”")
+                        && line.ends_with(" · starts 1 agent")
+                }),
+                "{name}: {preview_text}"
+            );
+            assert_eq!(
+                live_doc["agent_starts"],
+                serde_json::json!([{
+                    "note_path": "source.md",
+                    "block_id": "w1",
+                    "line": 8,
+                    "text": "Wait one",
+                    "after": [{
+                        "note_path": "source.md",
+                        "block_id": "src1",
+                        "text": "Source one",
+                    }],
+                }]),
+                "{name}: {live_doc}"
+            );
+        } else {
+            assert!(
+                !preview_text.contains("starts "),
+                "{name}: {preview_text}"
+            );
+            assert!(
+                live_doc.get("agent_starts").is_none(),
+                "{name}: {live_doc}"
+            );
+        }
+    }
+}
+
+#[test]
+fn relate_prints_separate_line_for_unnamed_agent_starts() {
+    let temp = TempDir::new("bob-task-relate-unnamed-starts");
+    let (relate_vault, _) = setup(&temp, "relate-vault");
+    let (capture_vault, day) = setup(&temp, "capture-vault");
+    let config_text = concat!(
+        "relations:\n",
+        "  agent_wait_labels: [starts after]\n",
+        "  complete_labels: [implemented by]\n",
+    );
+    let source = concat!(
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+        "- [/] #task Source one ^src1\n",
+        "  - ![[source#^sub]]\n",
+        "- [/] #task Subtask ^sub\n",
+        "- [ ] #task Wait one #agent ^w1\n",
+        "  - 🪢 **LINKS:** starts after [[source#^sub]]\n",
+    );
+    for vault in [&relate_vault, &capture_vault] {
+        write_file(&vault.join("config.yml"), config_text);
+        write_file(&vault.join("source.md"), source);
+    }
+
+    let preview_human = run_relate(
+        &temp,
+        &relate_vault,
+        &[
+            "-d",
+            "-l",
+            "implemented by",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_success(&preview_human);
+    let text = stdout(&preview_human);
+    assert!(
+        text.lines().any(|line| line == "  ⧗ starts 1 agent"),
+        "{text}"
+    );
+    assert!(!text.contains(" · starts 1 agent"), "{text}");
+
+    let live_json = run_relate(
+        &temp,
+        &relate_vault,
+        &[
+            "-o",
+            "-f",
+            "json",
+            "-l",
+            "implemented by",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_success(&live_json);
+    let live_doc = parse_json(&live_json);
+    let capture_doc = capture_live_config(
+        &capture_vault,
+        &day,
+        &capture_vault.join("config.yml"),
+        "@source+src1 ~target:tgt|\"implemented by\"",
+    );
+    assert_eq!(live_doc["agent_starts"], capture_doc["agent_starts"]);
+    assert_eq!(
+        live_doc["agent_starts"][0]["after"],
+        serde_json::json!([{
+            "note_path": "source.md",
+            "block_id": "sub",
+            "text": "Subtask",
+        }])
+    );
+}

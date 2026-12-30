@@ -17,6 +17,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
+    agent_waits::{self, AgentStartJson},
     human_relation_explanation, human_relation_line, parse_pull_in_picks,
     plan_capture_batch_from_items, plan_with_pull_in_using,
     question_close::{gate_question_closes, question_close_lines},
@@ -33,6 +34,7 @@ use crate::native::capture_dependency_tasks::{
 use crate::native::collect_done;
 use crate::native::questions::close::UnfiledCloses;
 use crate::native::style::Styler;
+use crate::native::task_complete::relation_successors::copy;
 use crate::native::task_locator::TaskLocator;
 use crate::native::task_relations::label::{
     normalize_relation_label, relation_label_quoted_form, LabelError,
@@ -67,6 +69,7 @@ pub(crate) struct PreparedRelationGesture {
     /// Questions a real run refuses to finish. Previews only.
     pub question_close: Option<Value>,
     pub close_after: Option<Value>,
+    pub agent_starts: Vec<Value>,
     pub changed_paths: Vec<PathBuf>,
     pub write_plan: WritePlan,
 }
@@ -227,7 +230,7 @@ pub(crate) fn prepare_after_plan(
         request.preview,
         request.pull_in,
     )?;
-    let (batch, pull_in) = plan_with_pull_in_using(&mut capture, |req| {
+    let (mut batch, pull_in) = plan_with_pull_in_using(&mut capture, |req| {
         plan_capture_batch_from_items(req, items.clone())
     })?;
     if !request.preview
@@ -236,6 +239,7 @@ pub(crate) fn prepare_after_plan(
         refuse_unconfirmed(&capture, report)?;
     }
     let question_close = gate_question_closes(&capture, &batch)?;
+    let agent_starts = agent_waits::find_agent_starts(&capture, &mut batch);
     let expected_scan = match batch.read_guards.scan_paths() {
         Some(paths) => paths.to_vec(),
         None => collect_done::link_repair_markdown_files(request.vault)
@@ -252,6 +256,7 @@ pub(crate) fn prepare_after_plan(
         batch,
         pull_in,
         question_close,
+        agent_starts,
         &expected_scan,
     )
 }
@@ -562,6 +567,7 @@ fn finish_prepared(
     batch: PlannedCaptureBatch,
     pull_in: super::PullInJson,
     question_close: Option<UnfiledCloses>,
+    agent_starts: Vec<AgentStartJson>,
     expected_scan: &[PathBuf],
 ) -> Result<PreparedRelationGesture, RelationGestureError> {
     let mut relation_updates = Vec::new();
@@ -592,11 +598,21 @@ fn finish_prepared(
     if let Some(report) = &batch.close_after {
         human_lines.push(format!("  {}", report.message));
     }
+    if let Some(line) = agent_waits::unnamed_starts_line(
+        agent_starts.len(),
+        batch.items.iter().map(|item| &item.result),
+    ) {
+        human_lines.push(line);
+    }
     if let Some(report) = &question_close {
         human_lines.extend(question_close_lines(report, &Styler::detect()));
     }
     let question_close = question_close
         .map(|report| serde_json::to_value(report).unwrap_or(Value::Null));
+    let agent_starts = agent_starts
+        .into_iter()
+        .map(|start| serde_json::to_value(start).unwrap_or(Value::Null))
+        .collect();
     let warnings = batch
         .warnings
         .iter()
@@ -627,6 +643,7 @@ fn finish_prepared(
         human: human_lines.join("\n"),
         question_close,
         close_after: batch.close_after.map(|report| serde_json::json!(report)),
+        agent_starts,
         changed_paths,
         write_plan,
     })
@@ -706,7 +723,11 @@ fn render_item_human(item: &CaptureItemResult, lines: &mut Vec<String>) {
         }
     }
     for complete in &item.relation_completes {
-        lines.push(format!("  {}", complete.message));
+        lines.push(format!(
+            "  {}{}",
+            complete.message,
+            copy::starts_agents(complete.task_complete.starts_agents)
+        ));
         if let Some(dependents) = complete.dependents.as_ref() {
             render_dependents(&complete.target.text, dependents, lines);
         }

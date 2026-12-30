@@ -3539,7 +3539,10 @@ draft.
   and leaves the relation cancel committed. A retried apply reports the
   final successful plan. A dry run that would finish a question whose
   answer is not filed adds
-  [`question_close`](questions.md#question-close).
+  [`question_close`](questions.md#question-close). When a completing
+  label leaves a waiting agent with nothing left to wait for, preview
+  and write add top-level [`agent_starts[]`](#agent-starts) (omitted
+  when empty) and report the starts in text, matching capture.
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
   unchanged. `question_answer_required` carries `question_close` in
@@ -3745,8 +3748,9 @@ as the whole draft leaves them.
 
 #### Agents that a completion starts {#agent-starts}
 
-`bob capture` lists in `agent_starts[]` every agent that its completions leave
-with nothing to wait for. The key is absent when there is none.
+`bob capture` and `bob task relate` list in `agent_starts[]` every agent that
+their completions leave with nothing to wait for. The key is absent when there
+is none.
 
 ```json
 "agent_starts": [{
@@ -3757,16 +3761,17 @@ with nothing to wait for. The key is absent when there is none.
 
 An agent is listed when:
 
-- the capture turns a task Done that B waits for, by any of its ways to complete a
-  task;
+- the command turns a task Done that B waits for (directly or along a
+  [replacement chain](#242-replacements)), by any of its ways to complete a task;
 - every other task that B waits for is `finished`; and
 - dispatch would start B now. So B is not Blocked or closed, and it has no open
   [TODO](task-todos.md) and no `⚠️ AGENT:` row.
 
-`after[]` has the tasks that this capture completed. The line about the last of them
-ends with ` · starts 1 agent`, or ` · starts 2 agents`. When that task has no line of
-its own, such as a subtask that closed with its parent, a line `⧗ starts 1 agent`
-follows. A preview says the same as the real run.
+`after[]` has the tasks that this command completed along B's wait paths, once
+per task. The line about the last of them ends with ` · starts 1 agent`, or
+` · starts 2 agents`. When that task has no line of its own, such as a subtask
+that closed with its parent, a line `⧗ starts 1 agent` follows. A preview says
+the same as the real run. A cancel alone reports no start.
 
 ### 24.6 Words
 
