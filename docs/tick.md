@@ -217,7 +217,7 @@ child may outlive it.
 
 - `bob tick -d` shows what would run now and which gate holds each step.
 - `bob tick -s` shows each step's last result, last success, and next run.
-- `cronctl logs bob-tick --machine mac` shows the Mac's recent tick history.
+- `cronctl logs bob-tick --machine hypnos` shows the Mac's recent tick history.
 
 ## Related command contracts
 

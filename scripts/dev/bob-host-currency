@@ -60,7 +60,7 @@ Probes:
                        under the host's temp directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
-and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
+and hypnos. Each SSH attempt is limited to 10 seconds. An unreachable host is
 reported as unknown and causes a nonzero exit. The remote check appends
 ~/.cargo/bin, where just install puts bob, to the non-interactive SSH PATH,
 so a host whose login shell omits it is still probed.
@@ -602,7 +602,7 @@ printf '%-10s %-22s %-10s %s\n' HOST CHECK RESULT DETAIL
 printf '%-10s %-22s %-10s %s\n' '----------' '----------------------' '----------' '------------------------------'
 
 overall_ok=true
-hosts=(athena apollo mac)
+hosts=(athena apollo hypnos)
 
 version_at_least() {
     local required=$1 installed=$2

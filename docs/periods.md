@@ -966,10 +966,10 @@ order:
     Links), linked, chronological by date only, deduplicated by (date,
     text) with the daily-note link winning, at most 10 per day and 40
     overall so a heavy early day never buries later days. Entries that
-    are only a bare host or role label (`athena`, `apollo`, or `mac`,
-    optionally followed by `agent`, `agents`, `research`, `epic`, or
-    `epics`, case-insensitive) are launch markers, not words: they are
-    dropped before the caps apply. Only the checkbox marker is trimmed
+    are only a bare host or role label (`athena`, `apollo`, `hypnos`, or
+    its old name `mac`, optionally followed by `agent`, `agents`,
+    `research`, `epic`, or `epics`, case-insensitive) are launch markers,
+    not words: they are dropped before the caps apply. Only the checkbox marker is trimmed
     (a leading `x` in real prose survives), link-only children are
     skipped, and `[[...]]` spans flatten to display text in aliases.
 12. **Previous day's summary** (day only): the previous calendar

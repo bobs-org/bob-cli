@@ -1261,8 +1261,8 @@ agents:
       label: rendezvous server
       color: orange
       key: p
-    - name: mac
-      hosts: [kellys-macbook-pro-local, kellys-mbp]
+    - name: hypnos
+      hosts: [hypnos-local]
       label: MacBook
       color: green
 ```
@@ -1273,7 +1273,7 @@ A computer is the machine whose `name` is its hostname, or whose `hosts` list ha
 that hostname. `hosts` is for a computer whose hostname is not its name, or changes
 with its network. A hostname is `HOSTNAME`, else what `hostname` prints, and it is
 compared in lowercase with every character other than a letter, a digit, `-` and `_`
-turned into `-`: `Kellys-MacBook-Pro.local` is `kellys-macbook-pro-local`. The match
+turned into `-`: `Hypnos.local` is `hypnos-local`. The match
 is exact, so list every hostname the computer goes by. Two machines cannot share one.
 
 `hosts` also takes a machine's old names. After you rename a row, put its old name

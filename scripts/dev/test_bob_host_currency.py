@@ -2,7 +2,7 @@
 """Offline tests for scripts/dev/bob-host-currency; never reach a real host.
 
 Every test runs the tool with a fake `ssh` (and fake `timeout`) first on PATH,
-so athena/apollo/mac are never contacted, and with cwd set to a temporary git
+so athena/apollo/hypnos are never contacted, and with cwd set to a temporary git
 repository, so local verdicts exercise ancestry in a controlled clone.
 """
 
@@ -29,13 +29,13 @@ FAKE_SSH = """#!/bin/sh
 host=""
 for arg in "$@"; do
     case "$arg" in
-        athena|apollo|mac) host=$arg ;;
+        athena|apollo|hypnos) host=$arg ;;
     esac
 done
 case "$host" in
     athena) version=$FAKE_VERSION_athena ;;
     apollo) version=$FAKE_VERSION_apollo ;;
-    mac) version=$FAKE_VERSION_mac ;;
+    hypnos) version=$FAKE_VERSION_hypnos ;;
 esac
 : "${version:=$FAKE_VERSION}"
 printf 'VERSION=%s\\n' "$version"

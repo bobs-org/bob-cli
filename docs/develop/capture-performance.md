@@ -33,7 +33,7 @@ Mac, piping the script over Tailscale SSH. The Mac's installed
 `~/.cargo/bin/bob` is the baseline binary there:
 
 ```bash
-ssh mac 'BOB_DIR=$HOME/bob python3 - --json -b $HOME/.cargo/bin/bob' \
+ssh hypnos 'BOB_DIR=$HOME/bob python3 - --json -b $HOME/.cargo/bin/bob' \
   < scripts/dev/bench_capture
 ```
 

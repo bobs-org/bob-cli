@@ -757,7 +757,7 @@ Verify unattended access without a warm shell environment:
 ```bash
 env -i HOME=/home/bryan PATH=/usr/bin:/bin git -C ~/bob ls-remote origin master
 ssh apollo 'env -i HOME=/home/bryan PATH=/usr/bin:/bin git -C ~/bob ls-remote origin master'
-ssh mac 'env -i HOME=/Users/bbugyi PATH=/usr/bin:/bin:/usr/local/bin git -C ~/bob ls-remote origin master'
+ssh hypnos 'env -i HOME=/Users/bbugyi PATH=/usr/bin:/bin:/usr/local/bin git -C ~/bob ls-remote origin master'
 ```
 
 ## Background triggers
@@ -790,10 +790,10 @@ The MacBook runs the LaunchAgent at
 `~/Library/LaunchAgents/com.bbugyi.bob-vault-sync.plist`:
 
 ```bash
-ssh mac 'launchctl print gui/$(id -u)/com.bbugyi.bob-vault-sync'
-ssh mac 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bbugyi.bob-vault-sync.plist'
-ssh mac 'launchctl bootout gui/$(id -u)/com.bbugyi.bob-vault-sync'
-ssh mac 'tail -n 80 /var/tmp/com.bbugyi.bob-vault-sync.err'
+ssh hypnos 'launchctl print gui/$(id -u)/com.bbugyi.bob-vault-sync'
+ssh hypnos 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bbugyi.bob-vault-sync.plist'
+ssh hypnos 'launchctl bootout gui/$(id -u)/com.bbugyi.bob-vault-sync'
+ssh hypnos 'tail -n 80 /var/tmp/com.bbugyi.bob-vault-sync.err'
 ```
 
 The LaunchAgent runs `bob vault-sync -q` every 60 seconds and at load.
@@ -856,7 +856,7 @@ user crontab (see `cronctl`):
 
 ```yaml
 - name: bob-tick
-  machines: [mac]
+  machines: [hypnos]
   schedule: "*/5 * * * *"
   description: Run Bob's due background work in one ordered pass
   command: bob tick
@@ -892,23 +892,23 @@ progress from a run that succeeds stay in the log.
 Inspect the Mac's job from any machine:
 
 ```bash
-cronctl status mac                 # live state and the job's last run
-cronctl diff mac                   # wanted block vs live block
-cronctl logs bob-tick --machine mac  # tail the job's log
+cronctl status hypnos                   # live state and the job's last run
+cronctl diff hypnos                     # wanted block vs live block
+cronctl logs bob-tick --machine hypnos  # tail the job's log
 ```
 
 The Mac is often asleep, so `pending` means unreachable or not yet applied, not broken.
 
 Change this schedule only through the `/crontab` skill flow (people run `cronctl edit`):
-edit the `cron:` data, check it with `cronctl check` and `cronctl diff mac`, commit and
-push, then converge with `chezmoi update -a` on the Mac or `cronctl apply mac` from any
+edit the `cron:` data, check it with `cronctl check` and `cronctl diff hypnos`, commit and
+push, then converge with `chezmoi update -a` on the Mac or `cronctl apply hypnos` from any
 machine. macOS refuses crontab installs over SSH (`Operation not permitted`) unless
 Remote Login has Full Disk Access (System Settings > General > Sharing > Remote Login),
-so without that grant `cronctl apply mac` reports `failed`, leaves the table unchanged,
+so without that grant `cronctl apply hypnos` reports `failed`, leaves the table unchanged,
 and the Mac converges at its next local `chezmoi update -a`. Before a job relies on a
 new `bob` flag, confirm that the Mac's binary lists it, for example with
-`ssh mac '~/.cargo/bin/bob task reconcile --help'`. Never edit the crontab with
-`crontab -e` or `ssh mac crontab -`: the next sync overwrites hand edits inside the
+`ssh hypnos '~/.cargo/bin/bob task reconcile --help'`. Never edit the crontab with
+`crontab -e` or `ssh hypnos crontab -`: the next sync overwrites hand edits inside the
 block. Each install first backs up the whole table under `~/.local/state/cron/backups/`,
 and reverting the data commit rolls the jobs back.
 
@@ -1429,7 +1429,7 @@ Useful checks:
 
 ```bash
 bob ref doctor
-ssh mac 'PATH="$HOME/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin" bob ref doctor'
+ssh hypnos 'PATH="$HOME/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin" bob ref doctor'
 ```
 
 ## Custom plugins
@@ -1439,8 +1439,8 @@ checkout lives at `~/projects/github/bobs-org/bob-plugins`; refresh the vault co
 manually when needed:
 
 ```bash
-ssh mac 'bob plugins list'
-ssh mac 'bob plugins sync'
+ssh hypnos 'bob plugins list'
+ssh hypnos 'bob plugins sync'
 ```
 
 ## Status checks
@@ -1449,7 +1449,7 @@ ssh mac 'bob plugins sync'
 
 ```bash
 bob vault-sync status --json
-ssh mac 'bob vault-sync status --json'
+ssh hypnos 'bob vault-sync status --json'
 ```
 
 The record includes attempt and success timestamps, local and remote SHAs, files

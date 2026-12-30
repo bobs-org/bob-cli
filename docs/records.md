@@ -465,7 +465,7 @@ renumber them. Link to the source record or the album instead.
 Enable numbering from the Schema Card after every host upgrades:
 
 1. Confirm the plugin phases are deployed (`bob plugins sync` ran).
-2. Confirm athena, apollo, and mac each report `album_track_numbers_v1` in
+2. Confirm athena, apollo, and hypnos each report `album_track_numbers_v1` in
    `bob albums list -f json` capabilities.
 3. Open the `sase_blog_zettel` Schema Card (`=`), select the `section` field,
    and press `n` (or tick **Number track sections** in its field stage). The

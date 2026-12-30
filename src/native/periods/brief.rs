@@ -2196,14 +2196,14 @@ const WORDS_PER_DAY: usize = 10;
 const WORDS_TOTAL: usize = 40;
 
 /// A bare host or role label (`athena agent`, `apollo research`,
-/// `mac`, …): a launch marker, not Bryan's words.
+/// `hypnos`, …): a launch marker, not Bryan's words.
 fn is_host_label(text: &str) -> bool {
     let lowered = text.trim().trim_end_matches(['.', '!']).to_lowercase();
     let mut words = lowered.split_whitespace();
     let Some(host) = words.next() else {
         return false;
     };
-    if !matches!(host, "athena" | "apollo" | "mac") {
+    if !matches!(host, "athena" | "apollo" | "hypnos" | "mac") {
         return false;
     }
     match (words.next(), words.next()) {
@@ -3906,6 +3906,7 @@ mod tests {
             "athena agents",
             "Apollo Epic",
             "mac",
+            "hypnos agent",
             "athena",
         ] {
             assert!(is_host_label(label), "{label}");
