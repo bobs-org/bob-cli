@@ -1106,6 +1106,30 @@ now parses the `agents:` block alone, and one request resolves the mail folder o
   after, 40 runs each. From `sase.md` it takes 10 to 11 seconds with either binary.
 - The Open-first `((` payload was already over the 300 KB budget. This change adds 1.6 KB.
 
+## Planning marks in bob walks {#walks-link-marks}
+
+[`link_marks`](../walks.md#link-marks) adds 🔓 and 🔑 to `bob walks -f json`. They use the
+scan that the report already makes, and one pass over its tasks when today's ledger has
+a plain Task Link. No capture lane runs `bob walks`, so no keystroke pays for them.
+
+Optimized A/B (`local-install`), Apollo, 2026-12-30: `f81555772` versus this change. The
+small vaults have 30 linked tasks in 10 notes. In one, each link wears both marks. In the
+other, none does. The real vault is a static copy of 9,946 notes on a day without links,
+and once more with the 30 marked links in today's ledger. Each binary, and a second copy
+of the baseline as a control, ran 20 times in random order after 2 warmups, with private
+caches. The host was busy, so the CPU column is the steadier one.
+
+| Vault | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after | stdout bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Small, 30 links, 60 marks | 40.8 / 55.3 | 50.0 | 44.4 / 53.9 | 51.9 → 46.6 | 1034 → 11993 |
+| Small, 30 links, no marks | 43.7 / 53.3 | 63.5 | 42.8 / 53.6 | 52.2 → 50.9 | 1034 → 1034 |
+| Real vault, 30 links, 60 marks | 1288.4 / 1418.4 | 1447.2 | 1357.6 / 1484.0 | 1394.2 → 1479.6 | 1415 → 12374 |
+| Real vault, no links | 2736.4 / 3918.5 | 3561.0 | 2818.4 / 4448.9 | 1436.4 → 1461.7 | 1379 → 1379 |
+
+**The 20% gate passes.** With every link marked in the real vault, p95 rises 5% and CPU
+p95 6%. The last row ran while other builds took the CPU: its wall p95 rises 14%, its CPU
+p95 2%. The Mac and Athena were not measured.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

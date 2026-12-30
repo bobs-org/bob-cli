@@ -17,7 +17,7 @@ a counts tasks, not agents: each open #task whose own line links an agent in nee
 
 The last line, ✉, is not a walk. It counts the email tasks behind Obsidian's envelope: the ones that are new or have a reply, and the ones that are due again. See docs/mail-link-marks.md for what counts.
 
-In JSON, t and a are the top-level today_walk and agent_walk objects, the envelope is gmail_tasks, and the walks array stays s, w, b.
+In JSON, t and a are the top-level today_walk and agent_walk objects, the envelope is gmail_tasks, and the walks array stays s, w, b. link_marks lists the links in today's ledger whose task was unblocked today or frees others when it closes.
 
 The command is read-only: it never stamps a task, never walks a queue, and never writes the vault. See docs/walks.md for the predicates, labels, and JSON schema.
 

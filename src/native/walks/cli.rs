@@ -92,7 +92,8 @@ pub(crate) fn build_cli() -> ClapCommand {
             docs/mail-link-marks.md for what counts.\n\n\
             In JSON, t and a are the top-level today_walk and agent_walk \
             objects, the envelope is gmail_tasks, and the walks array stays \
-            s, w, b.\n\n\
+            s, w, b. link_marks lists the links in today's ledger whose task \
+            was unblocked today or frees others when it closes.\n\n\
             The command is read-only: it never stamps a task, never \
             walks a queue, and never writes the vault. See docs/walks.md \
             for the predicates, labels, and JSON schema.",

@@ -164,8 +164,9 @@ that task. Bob decides each mark and sends it as data. Bob Mac Capture draws wha
 gets and decides nothing.
 
 So far `bob capture-pomodoros --tasks` sends them, as `marks` on
-[agenda rows](capture.md#agenda-marks). An older client ignores the key. A client that
-gets no `marks` draws the row as before.
+[agenda rows](capture.md#agenda-marks), and `bob walks` sends the two
+[planning marks](#mark-planning), as [`link_marks`](walks.md#link-marks). An older client
+ignores the keys. A client that gets no marks draws the row as before.
 
 ### Fields {#mark-fields}
 
@@ -174,23 +175,25 @@ every field that does not apply.
 
 | Field | Value |
 | --- | --- |
-| `kind` | `event_time`, `in_progress`, `agent`, `todo` or `off_clock` |
+| `kind` | `event_time`, `in_progress`, `agent`, `todo`, `unblocked`, `frees` or `off_clock` |
 | `place` | `before` or `after` the title |
 | `order` | The draw order, the same in every report. A client places the marks it makes itself, such as `woken`, by the same numbers |
 | `glyph` | `robot` or `in_progress` |
 | `badge` | The pip in the glyph's corner: `ask`, `cross`, `check`, `ring`, `dot` or `dashed` |
 | `symbol` | An SF Symbol for a client without its own drawing of `glyph` |
-| `text` | Text to draw exactly as sent, such as `@apollo` or `⚠ TODO 2` |
+| `text` | Text to draw exactly as sent, such as `@apollo`, `⚠ TODO 2` or `🔑 1` |
 | `hue` | The machine's color name from [`agents.machines`](reference/configuration.md#agents) |
 | `text_warning` | `true` when `text` names a machine that nothing in the settings has |
 | `tone` | Color of the glyph: `accent`, `good`, `warn` or `bad`. Without it, quiet ink |
 | `badge_tone` | Color of the pip when it differs from `tone` |
 | `style` | `pill`, `dashed`, `todo` or `todo_armed`. A `pill` with a `tone` is a capsule filled with 14% of it |
-| `label` | Hover and VoiceOver text. Always present |
+| `label` | Hover and VoiceOver text. Always present. A `frees` label has several lines |
 | `then` | What the mark becomes by itself: `at`, `badge` and `label`. From the instant `at` on, use its `badge` and `label`; all else stays |
 
-A client must skip a mark whose `kind` it does not know, and still draw one that has an
-unknown `glyph`, `badge`, `hue` or `style` with what is left of it.
+A client draws a mark whose `kind` it does not know from the other fields, so a new kind
+needs no new client. It also draws a mark that has an unknown `glyph`, `badge`, `hue` or
+`style` with what is left of it: `symbol` in place of the glyph, then `text`. It skips a
+mark that leaves nothing to draw.
 
 Labels give clock times, such as `since 22:31`, never ages. The same facts therefore
 give the same bytes a minute later. A time on another day has its date.
@@ -219,6 +222,26 @@ state or from more notes: what the agent [waits for](reference/plugins/agent-wai
 the run's progress and summary, and whether a change to the task was sent.
 
 Without a usable `agents.machines` list, no mark names a machine. The robot stays.
+
+### Planning marks {#mark-planning}
+
+Two marks say what order to work in. They need every task in the vault, done ones
+included, so `bob walks` computes them from the one scan it already makes.
+
+| Mark | `text` | When | `label` |
+| --- | --- | --- | --- |
+| `unblocked` | `🔓` | The task is not closed, and a task it depends on was done today | `Unblocked today by ✓ Fix apollo machine! +1 more` |
+| `frees` | `🔑 1` | Closing the task frees others, by the [count rule](frees-marks.md#the-count-rule) | The [tooltip](frees-marks.md#tooltip-aria-label-obsidian-tooltip-never-contains) |
+
+- **Which links.** Those of the [frees mark](frees-marks.md#which-links-get-the-mark): a
+  plain, unstruck Task Link under an open Pomodoro of today's note. An embed gets
+  neither, even beside a plain link to the same task.
+- **Done today** means a Done task whose `[completion::]` is today. A cancelled task
+  unblocks nothing here. The mark shows even while another prerequisite is open.
+- **The names** are the prerequisites done today, in the order of `[dependsOn::]`. The
+  label has the first and counts the rest.
+- **Not sure, no mark.** A note name that two notes share, and a block ID that two tasks
+  in the note share, get neither mark.
 
 ### Which marks go where {#mark-surfaces}
 
@@ -254,7 +277,8 @@ it is left out.
 ### Shared fixtures {#mark-fixtures}
 
 `tests/fixtures/task_link_marks/` in bob-cli holds `catalog.json`, the table above with
-each mark's plugin renderer, and `vectors.json`, notes with the exact marks they give. A
+each mark's plugin renderer, and `vectors.json`, notes with the exact marks they give. The
+vectors' `walks_cases` are whole vaults with the exact `link_marks` of today's ledger. A
 new Task Link mark in the daily note needs a catalog row that says where the panel draws
 it, or why it does not.
 

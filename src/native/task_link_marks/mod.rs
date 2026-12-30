@@ -9,6 +9,7 @@
 //! A mark that cannot be decided is left out, and takes no other mark with it.
 
 mod agent;
+pub(crate) mod planning;
 
 use std::{
     cell::OnceCell,
@@ -111,6 +112,8 @@ pub(crate) enum MarkKind {
     InProgress,
     Agent,
     Todo,
+    Unblocked,
+    Frees,
     OffClock,
 }
 
@@ -122,6 +125,8 @@ impl MarkKind {
             Self::InProgress => 30,
             Self::Agent => 40,
             Self::Todo => 50,
+            Self::Unblocked => 60,
+            Self::Frees => 70,
             Self::OffClock => 90,
         }
     }
@@ -129,7 +134,11 @@ impl MarkKind {
     fn place(self) -> Place {
         match self {
             Self::EventTime | Self::InProgress => Place::Before,
-            Self::Agent | Self::Todo | Self::OffClock => Place::After,
+            Self::Agent
+            | Self::Todo
+            | Self::Unblocked
+            | Self::Frees
+            | Self::OffClock => Place::After,
         }
     }
 }

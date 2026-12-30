@@ -1582,3 +1582,155 @@ fn snoozed_lane_excess_drops_without_changing_whole_plan_lane() {
     assert_eq!(family(&walks, "w")["attention"], false);
     assert_eq!(planned_json(&temp, &day, &["plan"])["pending"]["count"], 11);
 }
+
+fn planning_vectors() -> Value {
+    serde_json::from_str(
+        &fs::read_to_string(fixture("task_link_marks/vectors.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+/// The `walks_cases` of the shared mark vectors, which bob-plugins runs
+/// through its own 🔓 and 🔑 models.
+#[test]
+fn planning_vectors_mark_the_links_of_todays_ledger() {
+    let vectors = planning_vectors();
+    let defaults = &vectors["walks_defaults"];
+    let now = defaults["now"].as_str().unwrap();
+    let catalog: Value = serde_json::from_str(
+        &fs::read_to_string(fixture("task_link_marks/catalog.json")).unwrap(),
+    )
+    .unwrap();
+    let mut failures = Vec::new();
+    for case in vectors["walks_cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        let temp = empty_vault(&format!("bob-cli-walks-link-marks-{id}"));
+        let vault = vault_dir(&temp);
+        for (path, contents) in case["notes"].as_object().unwrap() {
+            write_file(&vault.join(path), contents.as_str().unwrap());
+        }
+        write_file(&temp.path().join("bob.yml"), "timezone: UTC\n");
+        let before = vault_bytes(&vault);
+        let (_, walks) = run_today_json(&temp, &["walks"], now, None);
+        assert_eq!(vault_bytes(&vault), before, "{id}: vault changed");
+        assert_eq!(walks["schema_version"], 1, "{id}");
+        assert_eq!(walks["walks"].as_array().unwrap().len(), 3, "{id}");
+
+        // An empty list is left out.
+        let expected = &case["expect"]["link_marks"];
+        let got = match walks.get("link_marks") {
+            Some(got) => {
+                assert_ne!(got, &serde_json::json!([]), "{id}");
+                got.clone()
+            }
+            None => serde_json::json!([]),
+        };
+        if got != *expected {
+            failures.push(format!(
+                "{id}: {}\n  want {expected}\n  got  {got}",
+                case["about"]
+            ));
+        }
+        for mark in got
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|link| link["marks"].as_array().unwrap())
+        {
+            let entry = catalog["marks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["kind"] == mark["kind"])
+                .unwrap();
+            assert_eq!(entry["surfaces"]["agenda"]["from"], "walks", "{id}");
+            assert_eq!(entry["order"], mark["order"], "{id}");
+            assert_eq!(entry["place"], mark["place"], "{id}");
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A client joins the two reports by line, path, and block ID.
+#[test]
+fn link_marks_name_the_rows_of_the_agenda() {
+    let temp = empty_vault("bob-cli-walks-link-marks-agenda");
+    let vault = vault_dir(&temp);
+    write_file(
+        &vault.join("2026/20261117.md"),
+        "## Pomodoros\n\n\
+         - [ ] () — READ\n\
+         \t- [[a#^one]]\n\
+         \t- [[work/b|B]]\n\
+         \t- [[#^own|Mine]]\n\
+         - [ ] () — BUILD\n\
+         \t- [[work/b#^two]]#\n\
+         \t- 🍅 [[a#^one]]\n\n\
+         ## Tasks\n\n\
+         - [ ] #task Mine [id:: own] ^own\n",
+    );
+    write_file(&vault.join("a.md"), "- [ ] #task One [id:: one] ^one\n");
+    write_file(
+        &vault.join("work/b.md"),
+        "- [?] #task Two [id:: two] [dependsOn:: one] ^two\n\
+         - [?] #task Three [dependsOn:: own] ^three\n\
+         - [?] #task Four [dependsOn:: two] ^four\n",
+    );
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    let marked: Vec<_> = walks["link_marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| {
+            (
+                link["ledger_line"].as_u64().unwrap(),
+                link["path"].as_str().unwrap().to_owned(),
+                link["block_id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let (_, agenda) =
+        run_today_json(&temp, &["capture-pomodoros", "--tasks"], NOW, None);
+    let rows: Vec<_> = agenda["pomodoros"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|entry| entry["items"].as_array().unwrap())
+        .map(|item| {
+            (
+                item["ledger_line"].as_u64().unwrap(),
+                item["relative_target"].as_str().unwrap().to_owned(),
+                item["block_id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(marked, rows, "{agenda}");
+    assert_eq!(marked.len(), 4, "{walks}");
+}
+
+/// Without today's ledger or the shared scan there is nothing to mark.
+#[test]
+fn link_marks_need_todays_ledger_and_the_scan() {
+    let temp = empty_vault("bob-cli-walks-link-marks-missing");
+    let vault = vault_dir(&temp);
+    write_file(
+        &vault.join("a.md"),
+        "- [ ] #task One [id:: one] ^one\n\
+         - [?] #task Two [dependsOn:: one] ^two\n",
+    );
+    let marks = |day_file: Option<&str>| {
+        let (_, walks) = run_today_json(&temp, &["walks"], NOW, day_file);
+        walks.get("link_marks").cloned()
+    };
+    assert_eq!(marks(None), None);
+    let ledger = "## Pomodoros\n\n- [ ] () — READ\n\t- [[a#^one]]\n";
+    write_file(&vault.join("2026/20261117.md"), ledger);
+    assert!(marks(None).is_some());
+    write_file(&vault.join("2026/20261116.md"), ledger);
+    assert_eq!(marks(Some("2026/20261116.md")), None);
+    write_file(
+        &temp.path().join("bob.yml"),
+        "freshness:\n  interval: soon\n",
+    );
+    assert_eq!(marks(None), None);
+}

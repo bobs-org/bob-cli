@@ -5,6 +5,10 @@ mirror lives in bob-ledger-tools: `src/141b-frees-marks.js` (pure core),
 `src/271b-plugin-frees-marks.js` (Live Preview extension, Reading view, refresh,
 and toggle). Its tests run the conformance vectors below verbatim in
 `scripts/test-ledger-tools-frees-marks.cjs`. There is no api namespace.
+The Rust mirror is `src/native/task_link_marks/planning.rs`. `bob walks` sends its marks
+as [`link_marks`](walks.md#link-marks) for Bob Mac Capture's idle agenda. Both mirrors run
+the `walks_cases` of `tests/fixtures/task_link_marks/vectors.json`, which hold FL1–FL14,
+FC1–FC16, and most of FT.
 
 Decided for v1 (`bob-cli-g1`): the pill is compact (`pill_text = compact`). It reads
 `🔑 N` — about half as wide as spelling the word out — and its meaning comes from
@@ -273,8 +277,9 @@ Deferred with triggers:
 
 - A separate `🪢 N` "starts after this" segment for relation successors. Trigger:
   `relations.successor_labels` is configured and Bryan asks.
-- Echoes in Bob Mac Capture's idle agenda, the Task Card, and nav pickers. Trigger:
-  Bryan asks. It needs a Rust/JSON count, because the Mac is a thin client.
+- Echoes on the Task Card and in nav pickers. Trigger: Bryan asks. Bob Mac Capture's
+  agenda draws the mark from [`bob walks`](walks.md#link-marks). Its previews and pickers
+  leave it out, because a keystroke cannot wait for every task in the vault.
 - Joint unlocks: "frees 1 with ^y" when two of today's planned tasks together free a
   dependent.
 - Links under closed entries, other daily notes, and prose links.

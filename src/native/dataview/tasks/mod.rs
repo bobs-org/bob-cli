@@ -119,8 +119,13 @@ pub(crate) struct RichTask {
     pub(crate) scheduled: Option<NaiveDate>,
     pub(crate) due: Option<NaiveDate>,
     pub(crate) start: Option<NaiveDate>,
+    pub(crate) done: Option<NaiveDate>,
     pub(crate) is_recurring: bool,
     pub(crate) is_blocked: bool,
+    /// The `[id::]` that other tasks depend on. Empty when it has none.
+    pub(crate) id: String,
+    /// The `[id::]` of each prerequisite, in the order of the field.
+    pub(crate) depends_on: Vec<String>,
     pub(crate) tags: Vec<String>,
     pub(crate) block_id: Option<String>,
 }
@@ -295,8 +300,11 @@ fn rich_task(task: &task::Task, settings: &TasksSettings) -> RichTask {
         scheduled: task.scheduled.as_ref().and_then(TaskDate::valid_date),
         due: task.due.as_ref().and_then(TaskDate::valid_date),
         start: task.start.as_ref().and_then(TaskDate::valid_date),
+        done: task.done.as_ref().and_then(TaskDate::valid_date),
         is_recurring: task.is_recurring,
         is_blocked: task.is_blocked,
+        id: task.id.clone(),
+        depends_on: task.depends_on.clone(),
         tags: task.tags.clone(),
         block_id: task.block_id.clone(),
     }

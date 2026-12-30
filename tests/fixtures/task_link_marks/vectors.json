@@ -1697,5 +1697,771 @@
         ]
       }
     }
+  ],
+  "walks_defaults": {
+    "now": "2026-11-02T12:00:00",
+    "timezone": "UTC",
+    "daily": "2026/20261102.md"
+  },
+  "walks_cases": [
+    {
+      "id": "WK1",
+      "about": "Only a plain, unstruck Task Link under an open Pomodoro wears a mark (FL1 to FL9, FL11 to FL14).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n\t- 🍅 [[sase#^a]]\n\t- [[sase#^a]] #\n\t- [[sase#^a]]#\n\t- ~~[[sase#^a]]~~\n\t- ![[sase#^a]]\n\t- read [[sase#^a]] first\n\t\t- [[sase#^a]]\n\t- [[sase#^a|Read it]]\n\t- [[#^own]]\n- [ ] (**1210-1235** [t:: 25m]) — BUILD\n\t- [[sase#^a]]\n- [x] (**0800-0815** [t:: 15m])\n\t- [[sase#^a]]\n- [ ] () — CODE\n\t- [[sase#^b]]\n\t```\n\t- [[sase#^a]]\n\t```\n\n## Events\n\n- [[sase#^a]]\n\n## Tasks\n\n- [ ] #task Mine [id:: own] ^own\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n- [ ] #task Free nothing [id:: b] ^b\n",
+        "web.md": "- [?] #task E [dependsOn:: own] ^e\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 5,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 6,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 7,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 12,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 13,
+            "path": "2026/20261102.md",
+            "block_id": "own",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• E · web"
+              }
+            ]
+          },
+          {
+            "ledger_line": 15,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK2",
+      "about": "The same ledger on another day wears none (FL10).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n",
+        "2026/20261101.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK3",
+      "about": "One dependent waits on this task alone (FC1).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK4",
+      "about": "A dependent that waits on another open task is not freed (FC2).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x,y] ^d\n- [ ] #task Y [id:: y] ^y\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK5",
+      "about": "A dependent whose other prerequisite is done is freed (FC3).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x,y] ^d\n- [x] #task Y [id:: y] [completion:: 2026-10-30] ^y\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK6",
+      "about": "A dependent scheduled for tomorrow stays Blocked (FC4).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] [scheduled:: 2026-11-03] ^d\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK7",
+      "about": "A dependent scheduled for today is freed (FC5).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] [scheduled:: 2026-11-02] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK8",
+      "about": "A dependent of a blocked project stays Blocked (FC6).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D #prj_is_blocked [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK9",
+      "about": "A project counts as one (FC7).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n",
+        "sase_blog.md": "- [?] #task Blog about SASE [dependsOn:: x] ^prj\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• 🧩 sase_blog project"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK10",
+      "about": "A hidden dependent is freed and says so (FC8).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D #hide [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase · hidden"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK11",
+      "about": "A task without an ID frees nothing (FC9).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK12",
+      "about": "A done task wears no mark (FC10).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [x] #task Read it [id:: x] [completion:: 2026-11-02] ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK13",
+      "about": "Closed dependents do not count (FC11).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [x] #task D [dependsOn:: x] [completion:: 2026-11-01] ^d\n- [-] #task E [dependsOn:: x] ^e\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK14",
+      "about": "A prerequisite that no task has never blocks (FC12).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x,zzz] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK15",
+      "about": "Dependents that also wait on other work come last in the label (FC13).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task Free 3 [dependsOn:: x] ^f3\n- [?] #task Free 1 [dependsOn:: x] ^f1\n- [?] #task Free 2 [dependsOn:: x] ^f2\n- [?] #task Wait 1 [dependsOn:: x,y] ^w1\n- [?] #task Wait 2 [dependsOn:: x,y] ^w2\n- [ ] #task Y [id:: y] ^y\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 3",
+                "label": "Closing this frees 3 tasks\n• Free 1 · sase\n• Free 2 · sase\n• Free 3 · sase\nAlso blocks 2 waiting on other work"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK16",
+      "about": "The label names three tasks and counts the rest, in the order of the BLOCKS row (FC14).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task Same note Z [dependsOn:: x] ^z\n- [?] #task Same note B [dependsOn:: x] ^B\n",
+        "web.md": "- [?] #task Web [dependsOn:: x] ^w\n",
+        "dev.md": "- [?] #task Dev [dependsOn:: x] ^d\n",
+        "Cash.md": "- [?] #task Cash [dependsOn:: x] ^c\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 5",
+                "label": "Closing this frees 5 tasks\n• Same note B · sase\n• Same note Z · sase\n• Cash · Cash\n+2 more"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK17",
+      "about": "A dependent that is not marked Blocked yet still counts (FC15).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [ ] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK18",
+      "about": "A task never frees itself (FC16).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] [dependsOn:: x] ^a\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK19",
+      "about": "A dependent without a block ID is on no BLOCKS row, so it does not count.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x]\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK20",
+      "about": "A dependent in the daily note is in this note (FT2).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n\n## Tasks\n\n- [?] #task Pack [dependsOn:: x] ^pack\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 2",
+                "label": "Closing this frees 2 tasks\n• D · sase\n• Pack · this note"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK21",
+      "about": "Titles are cleaned and cut to 48 (FT3, FT4, FT5).",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi [dependsOn:: x] ^d1\n- [?] #task Ask [[people/ada#^x|Ada]] about [[web/site.md]] **now** #work [created_at:: 2026-10-01T10:00] [[agents/2026/agent-example|🤖 agent-example]] [dependsOn:: x] ^d2\n- [?] #task Explain a :: b [dependsOn:: x] ^d3\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 3",
+                "label": "Closing this frees 3 tasks\n• abcdefghi abcdefghi abcdefghi abcdefghi abcdefg… · sase\n• Ask Ada about site now · sase\n• Explain a : b · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK22",
+      "about": "Two notes with the same name are ambiguous, so the link wears nothing.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[dup#^a]]\n",
+        "sase.md": "",
+        "x/dup.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n",
+        "y/dup.md": "- [/] #task Read it [id:: z] ^a\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK23",
+      "about": "A full path picks one of two notes with the same name.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[x/dup#^a]]\n",
+        "x/dup.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n",
+        "y/dup.md": "- [ ] #task Other ^a\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "x/dup.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · dup"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK24",
+      "about": "Two tasks with the linked block ID are ambiguous.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n- [ ] #task Again [id:: x2] ^a\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK25",
+      "about": "A prerequisite done today unblocked this task.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [ ] #task Read it [dependsOn:: p] ^a\n",
+        "web.md": "- [x] #task Fix apollo machine! [id:: p] [completion:: 2026-11-02] ^p\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ Fix apollo machine!"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK26",
+      "about": "The label names the first prerequisite done today, in the order of the field, and counts the others.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [ ] #task Read it [dependsOn:: r,p,q,s] ^a\n- [x] #task P [id:: p] [completion:: 2026-11-02] ^p\n- [x] #task Q [id:: q] [completion:: 2026-11-02] ^q\n- [x] #task S [id:: s] [completion:: 2026-11-02] ^s\n- [x] #task R [id:: r] [completion:: 2026-11-01] ^r\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ P +2 more"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK27",
+      "about": "A prerequisite done yesterday, or cancelled today, says nothing.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [ ] #task Read it [dependsOn:: p,q] ^a\n- [x] #task P [id:: p] [completion:: 2026-11-01] ^p\n- [-] #task Q [id:: q] [cancelled:: 2026-11-02] ^q\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK28",
+      "about": "A prerequisite done today shows even while another is open.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [?] #task Read it [dependsOn:: p,q] ^a\n- [ ] #task Q [id:: q] ^q\n- [x] #task P [id:: p] [completion:: 2026-11-02] ^p\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ P"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK29",
+      "about": "A done or cancelled task wears no unblocked mark.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n\t- [[sase#^b]]\n",
+        "sase.md": "- [x] #task Read it [dependsOn:: p] [completion:: 2026-11-02] ^a\n- [-] #task Skip it [dependsOn:: p] ^b\n- [x] #task P [id:: p] [completion:: 2026-11-02] ^p\n"
+      },
+      "expect": {
+        "link_marks": []
+      }
+    },
+    {
+      "id": "WK30",
+      "about": "A prerequisite without words is named by its ID.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n",
+        "sase.md": "- [ ] #task Read it [dependsOn:: p] ^a\n- [x] #task [[agents/2026/agent-example|🤖 agent-example]] [id:: p] [completion:: 2026-11-02] ^p\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ p"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK31",
+      "about": "A task can be both: unblocked today, and the last blocker of another. Each link to it says so, and an embed says nothing.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\n\n- [ ] () — READ\n\t- [[sase#^a]]\n\t- ![[sase#^a]]\n- [ ] () — BUILD\n\t- [[sase#^a]]\n",
+        "sase.md": "- [*] #task Read it [id:: x] [dependsOn:: p] ^a\n- [?] #task D [dependsOn:: x] ^d\n- [x] #task P [id:: p] [completion:: 2026-11-02] ^p\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ P"
+              },
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          },
+          {
+            "ledger_line": 7,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "unblocked",
+                "place": "after",
+                "order": 60,
+                "text": "🔓",
+                "label": "Unblocked today by ✓ P"
+              },
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "WK32",
+      "about": "An indented link in a ledger with Windows line endings keeps its line.",
+      "notes": {
+        "2026/20261102.md": "## Pomodoros\r\n\r\n- [ ] () — READ\r\n\t- [[sase#^a]]\r\n",
+        "sase.md": "- [/] #task Read it [id:: x] ^a\n- [?] #task D [dependsOn:: x] ^d\n"
+      },
+      "expect": {
+        "link_marks": [
+          {
+            "ledger_line": 4,
+            "path": "sase.md",
+            "block_id": "a",
+            "marks": [
+              {
+                "kind": "frees",
+                "place": "after",
+                "order": 70,
+                "text": "🔑 1",
+                "label": "Closing this frees 1 task\n• D · sase"
+              }
+            ]
+          }
+        ]
+      }
+    }
   ]
 }

@@ -24,3 +24,6 @@ Every mark that Obsidian draws beside a Task Link in the daily note, in draw ord
   a task that waits for dispatch), and the exact `marks`.
 - `TR`, `TP` and `TM` cases carry the numbers of the plugin's own tests for "Task link
   agent marks". `MK` cases cover the other marks and the row rules.
+- `walks_defaults` and `walks_cases`: the clock and daily note, then whole vaults with
+  the exact `link_marks` that `bob walks` reports for that day's ledger. `WK` cases cover
+  🔓 and 🔑, with the FL, FC and FT rows of `docs/frees-marks.md` they come from.

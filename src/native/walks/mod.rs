@@ -15,6 +15,9 @@
 //! Obsidian's Gmail envelope rides along as the top-level `gmail_tasks` (see
 //! [`gmail`]). It is not a bracket walk, so it has no family.
 //!
+//! The planning marks of today's Task Links ride along too, as `link_marks`
+//! (see [`link_marks`]), because only this report reads every task.
+//!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
 //! order (PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
@@ -23,6 +26,7 @@
 pub(crate) mod agents;
 pub(crate) mod cli;
 mod gmail;
+mod link_marks;
 
 use std::{fs, io, path::Path};
 
@@ -53,6 +57,7 @@ use super::{
     pomodoro,
 };
 use agents::AgentNotes;
+use link_marks::LinkMarks;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -110,6 +115,9 @@ pub(crate) struct WalkReport {
     pub(crate) agent_walk: FamilyReport,
     /// The Gmail envelope, or why the scan behind it failed.
     pub(crate) gmail_tasks: Result<gmail::Counts, String>,
+    /// The links in today's ledger that wear a planning mark. Empty when the
+    /// scan failed too: `s` says why.
+    pub(crate) link_marks: Vec<LinkMarks>,
 }
 
 pub(crate) enum VaultError {
@@ -173,6 +181,10 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
             agent_notes.as_mut().map_err(|reason| &*reason),
         ),
         gmail_tasks,
+        link_marks: snapshot
+            .as_ref()
+            .map(link_marks::of_today)
+            .unwrap_or_default(),
     })
 }
 
@@ -599,7 +611,7 @@ pub(crate) fn long_day_label(date: NaiveDate) -> String {
 
 impl WalkReport {
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "ok": true,
             "schema_version": SCHEMA_VERSION,
             "date": self.date.format("%Y-%m-%d").to_string(),
@@ -607,7 +619,11 @@ impl WalkReport {
             "today_walk": family_json(&self.today_walk),
             "agent_walk": family_json(&self.agent_walk),
             "gmail_tasks": gmail_json(&self.gmail_tasks),
-        })
+        });
+        if !self.link_marks.is_empty() {
+            value["link_marks"] = json!(self.link_marks);
+        }
+        value
     }
 }
 

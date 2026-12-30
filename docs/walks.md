@@ -223,6 +223,31 @@ The order of the **due again** lines can differ from Obsidian's during a walk.
 Obsidian remembers where each note was, so its lines can keep their old order
 after you answer one. The counts do not differ.
 
+## Link marks
+
+`link_marks` holds the planning marks of the Task Links in today's saved ledger: 🔓 for
+a task that was unblocked today, and 🔑 for one that frees others when it closes.
+[Planning marks](task-link-marks.md#mark-planning) decides which links get one and what
+it says. They are not a walk. They are here because this report already reads every task
+in the vault, which the [agenda](capture.md#agenda-marks) does not.
+
+| Field | Value |
+| --- | --- |
+| `ledger_line` | The link's 1-based line in the daily note, as in the agenda |
+| `path` | The linked task's note, vault-relative with `.md`: the agenda's `relative_target` |
+| `block_id` | The linked task's block ID |
+| `marks` | At least one mark, in draw order. [Their fields](task-link-marks.md#mark-fields) are the agenda's |
+
+- The first three fields together name one agenda row. A client adds the marks to that
+  row in the order of `order`. It ignores an entry with no such row, because the agenda
+  can be newer than this report.
+- `date` says which day the ledger is for. Never add the marks to another day's rows.
+- Every link has its own entry, even when several lead to one task. Links without a mark
+  have none.
+- The key is left out when no link has a mark. It is also left out when there is no
+  ledger for today or the scan behind `s` failed.
+- `bob walks` does not print these marks for people.
+
 ## Labels
 
 bob owns the labels, byte-for-byte equal to the walker footer's push
@@ -235,6 +260,7 @@ New optional fields keep version 1; only a breaking change bumps it.
 `walks` is always `s`, `w`, `b`. `today_walk` is the `t` family object;
 `agent_walk` is the `a` family object. `gmail_tasks` is the
 [Gmail envelope](#gmail-tasks). Older versions of `bob` omit any of the three.
+[`link_marks`](#link-marks) is there only when a link has a mark.
 `tier` and `label` are non-null exactly
 when `attention` is true. An available `t` carries
 `"counts": {"links": N, "cap": N, "excess": N}`. An available `a` carries
@@ -312,7 +338,30 @@ evaluation used. Unavailable families add `reason` and omit family extras.
       "lines": ["↩ Ada · 9d — job", "New · Bo — job", "↩ Cy · 2d — job", "+1 more"]
     },
     "due": null
-  }
+  },
+  "link_marks": [
+    {
+      "ledger_line": 12,
+      "path": "sase.md",
+      "block_id": "epic-chain",
+      "marks": [
+        {
+          "kind": "unblocked",
+          "place": "after",
+          "order": 60,
+          "text": "🔓",
+          "label": "Unblocked today by ✓ Fix apollo machine!"
+        },
+        {
+          "kind": "frees",
+          "place": "after",
+          "order": 70,
+          "text": "🔑 1",
+          "label": "Closing this frees 1 task\n• Review the runs · sase"
+        }
+      ]
+    }
+  ]
 }
 ```
 
@@ -440,6 +489,10 @@ with the exact expected `gmail_tasks` object. bob-plugins tests against a
 byte-identical copy: it replays every step through its live indicator and
 compares the counts and the whole tooltip.
 
+WK1–WK32, the [link marks](#link-marks) vectors, are the `walks_cases` of
+`tests/fixtures/task_link_marks/vectors.json`. Each is a small vault with the exact
+`link_marks` array. bob-plugins runs them through the models behind its own 🔓 and 🔑.
+
 W `excess` expectations are bob-only, because the walker footer renders no
 `w` count.
 
@@ -449,6 +502,7 @@ W `excess` expectations are bob-only, because the walker footer renders no
 - [Plan budget, Today, and lanes](plan.md)
 - [Today marks](today-marks.md)
 - [Agent notes](agents.md)
+- [Task link marks in the capture panel](task-link-marks.md#capture-panel)
 - [Agent walk keys and toast](reference/plugins/agent-walk.md)
 - [Mail link marks and the Gmail task indicator](mail-link-marks.md)
 - [Bank](bank.md)
