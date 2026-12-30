@@ -40,8 +40,8 @@ Preview ID and name writes with `-d`.
 and their blank lines). Edits use `task_blocks`, `pomodoro_blocks` or `section_blocks`.
 
 [`todo_marks`](../capture.md#preview-todos) locates [TODOs](../task-todos.md)
-by preview or task block line. The task line carries `todo` and, without
-preview rows, `task_line_todo_marks`.
+by preview or task-block line (`todo`, `task_line_todo_marks`).
+[`marks`](../capture.md#preview-marks) adds task marks (plus `link_range` on ledger links).
 Requirement rows in `task_blocks`, `capture-pomodoros --tasks` and
 `pull_in.groups[].rows[]` include [`req.created_at`](../task-instants.md#requirement-readers)
 only for valid timestamps (`YYYY-MM-DDTHH:MM`).

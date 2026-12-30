@@ -15,6 +15,7 @@ use std::{
     cell::LazyCell,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use super::*;
@@ -34,8 +35,8 @@ struct StagedNote {
     text: String,
     /// The byte offset where each line starts.
     starts: Vec<usize>,
-    scan: NoteTaskScan,
-    todos: NoteTodos,
+    scan: Rc<NoteTaskScan>,
+    todos: Rc<NoteTodos>,
 }
 
 /// A task this capture created.
@@ -71,7 +72,7 @@ impl StagedTodos {
         &mut self,
         path: &Path,
         text: &str,
-        scan: NoteTaskScan,
+        scan: Rc<NoteTaskScan>,
         settings: &NoteTaskSettings,
     ) -> &StagedNote {
         #[cfg(test)]
@@ -80,13 +81,26 @@ impl StagedTodos {
         let note = StagedNote {
             text: text.to_owned(),
             starts: std::iter::once(0).chain(ends).collect(),
-            todos: NoteTodos::read(text, Some(&scan), settings),
+            todos: Rc::new(NoteTodos::read(text, Some(&scan), settings)),
             scan,
         };
         self.notes
             .entry(path.to_path_buf())
             .insert_entry(note)
             .into_mut()
+    }
+
+    /// Cached scan and TODOs for `(path, text)`, if [`StagedTodos`] already
+    /// read this exact note text.
+    pub(super) fn cached_note(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Option<(Rc<NoteTaskScan>, Rc<NoteTodos>)> {
+        self.notes
+            .get(path)
+            .filter(|note| note.text == text)
+            .map(|note| (Rc::clone(&note.scan), Rc::clone(&note.todos)))
     }
 
     /// The note at `path`, whose final text is `text`. This compares all of
@@ -101,7 +115,7 @@ impl StagedTodos {
         if known {
             return &self.notes[path];
         }
-        let scan = note_tasks::scan(text, settings);
+        let scan = Rc::new(note_tasks::scan(text, settings));
         self.read(path, text, scan, settings)
     }
 
@@ -112,7 +126,7 @@ impl StagedTodos {
         &mut self,
         path: &Path,
         text: &str,
-        scan: NoteTaskScan,
+        scan: Rc<NoteTaskScan>,
         settings: &NoteTaskSettings,
         blocks: impl Iterator<Item = &'a mut TaskBlockJson>,
     ) {
@@ -140,14 +154,14 @@ impl StagedTodos {
     /// edit, once every row shows its final text.
     pub(super) fn mark_new_tasks(
         &mut self,
-        tasks: impl IntoIterator<Item = NewTask>,
+        tasks: &[NewTask],
         items: &mut [PlannedCaptureItem],
         blocks: &[TaskBlockJson],
         planner: &CaptureBatchPlanner,
         bob_dir: &Path,
         settings: &NoteTaskSettings,
     ) {
-        let mut by_note: BTreeMap<PathBuf, Vec<NewTask>> = BTreeMap::new();
+        let mut by_note: BTreeMap<PathBuf, Vec<&NewTask>> = BTreeMap::new();
         for task in tasks {
             by_note.entry(task.note.clone()).or_default().push(task);
         }
@@ -236,7 +250,7 @@ impl StagedNote {
 }
 
 /// The 0-based final lines that `blocks` show, by note.
-fn carded_lines(
+pub(super) fn carded_lines(
     blocks: &[TaskBlockJson],
     bob_dir: &Path,
 ) -> HashMap<PathBuf, HashSet<usize>> {
@@ -252,7 +266,7 @@ fn carded_lines(
 }
 
 /// Whether a row of a block diff is a line of the final note.
-fn is_final(row: &BlockLineJson) -> bool {
+pub(super) fn is_final(row: &BlockLineJson) -> bool {
     row.change != BlockLineChange::Removed
 }
 
@@ -260,7 +274,10 @@ fn is_final(row: &BlockLineJson) -> bool {
 /// own line; the block may since have gained, lost, or changed other lines.
 /// A line text that is not equally often in both proves nothing, and neither
 /// does a new order, so those rows have no match.
-fn matching_lines(rows: &[&str], block: &[&str]) -> Vec<Option<usize>> {
+pub(super) fn matching_lines(
+    rows: &[&str],
+    block: &[&str],
+) -> Vec<Option<usize>> {
     if rows.first() != block.first() {
         return vec![None; rows.len()];
     }

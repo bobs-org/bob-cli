@@ -444,6 +444,27 @@ pub(crate) fn parse_event_span(line: &str) -> Option<EventSpan> {
     parse_event_task_line(line).map(|parsed| parsed.span)
 }
 
+/// Leading `**HHMM-HHMM**` span on any checkbox row in `## Events`, with
+/// `#task` optional (matching `docs/event-link-times.md` EL7).
+pub(crate) fn parse_checkbox_event_span(line: &str) -> Option<EventSpan> {
+    let mut body = line.trim_start_matches([' ', '\t']).strip_prefix("- ")?;
+    body = body.strip_prefix('[')?;
+    let close = body.find(']')?;
+    let mut status_chars = body.get(..close)?.chars();
+    status_chars.next()?;
+    if status_chars.next().is_some() {
+        return None;
+    }
+    body = body.get(close + 1..)?.trim_start_matches([' ', '\t']);
+    if let Some(rest) = body.strip_prefix("#task")
+        && (rest.is_empty() || rest.starts_with([' ', '\t']))
+    {
+        body = rest.trim_start_matches([' ', '\t']);
+    }
+    let (span, _) = parse_bold_span(body)?;
+    Some(span)
+}
+
 struct ParsedEventTask<'a> {
     status: char,
     span: EventSpan,

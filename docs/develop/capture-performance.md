@@ -366,6 +366,9 @@ compare paired relative runs.
 | Warm pickers and `capture-related` open 0 agent notes on unchanged inputs and ≤1 per distinct changed agent note; `LINK_TASK_FALLBACK_READS` and `dependency-task-facts` opens stay 0, and `RELATED_BODY_OPENS` opens 0 living notes (only the in-window archive once per related call) | complete-*, capture-related | `warm_cache_opens_zero_agent_notes_and_edit_refreshes_complete_and_related` |
 | Closed/archived rows and unmarked vaults omit `marks` (with 0 agent-note opens on unmarked vaults and closed `capture-related` matches); clock and machine-config updates resolve at response time with 0 agent-note opens | complete-*, capture-related | `all_capture_complete_task_pickers_attach_agent_marks_and_strip_links`, `response_time_clock_and_machine_config_updates_reopen_zero_agent_notes`, `unmarked_vault_omits_marks_and_touches_zero_agent_notes` |
 | Warm, cold, and `BOB_NO_CACHE=1` picker and `capture-related` outputs stay byte-identical; read-only completion writes no `agent-note-facts.json` | complete-*, capture-related | `warm_cold_and_no_cache_outputs_are_byte_identical_and_read_only_writes_nothing` |
+| Plain and irrelevant capture previews do zero mark scans and zero untouched note, agent, or clock-policy reads | dry-run plain/start/note-edit | `plain_preview_shares_one_settings_read_and_no_other_loads`, `no_relevant_rows_means_no_extra_mark_reads` in `capture/tests/preview_context.rs` |
+| Repeated Pomodoro links (N vs 4N) keep untouched-note, agent, and clock-policy reads at 1 and structural scans flat | dry-run start/close | `repeated_links_keep_mark_reads_and_structural_scans_flat` in `capture/tests/preview_context.rs` |
+| Preview marks never enter vault writes or confirmation digests (`agent_todo.digest`, `offer.key`), and unmarked rows stay byte-identical | dry-run, commit | `marks_stay_out_of_writes_and_confirmation_digests` in `capture/tests/preview_marks.rs` |
 | Large picker filters hold last-good rows; the delayed cue never flashes on a fast answer; held rows cannot be accepted; first-open intent survives typing | picker-hold | `testLargeFilterHoldsRowsAndRejectsStaleAccept`, `testFastLargeFilterNeverShowsCue`, `testTypingBeforeFirstSettleKeepsOpenIntent`, `testUnrelatedSourceClearsHeldRows`, `testCaretChangeRejectsFinishedPreparation` |
 | Gap Note draft/recall stays in the Gap Note owner; the panel publishes only open/save/dismiss shell visibility | gap-note | `testFillInsteadPrefillsPinnedCaptureWithoutClosingPanel` |
 | Pending Close/Start labels stay truthful while submit stays refused | pending-preview-labels | `testInvalidBareXSelectionBlocksSubmissionAndClearsStaleCard`, `testStartPendingListPreviewsTrimmedDraftWithStartDisabled`, `testClosePendingListPreviewsTrimmedDraftWithCloseDisabled`, `testLogPendingPreviewsTrimmedDraftWithCloseDisabled` |
@@ -1231,6 +1234,49 @@ the Mac budgets.
 - `capture-related` was already over its 50 ms budget and does not move.
 - `*` and `!` now keep the cached `done/` entries of `dependency-task-facts`. Before, each
   one evicted them, and the next `&`, `~`, or `((` read every `done/` note again.
+
+## Task marks in capture previews {#preview-marks}
+
+[Task marks in capture results](../capture.md#preview-marks) attach `marks` (and
+`link_range` on dedicated `pomodoro_blocks[].lines[]` Task Links) across dry-run and
+real capture JSON. `PreviewMarks` reuses staged planner reads, `NoteTaskScan`, and
+`NoteTodos`, and reads each untouched target, agent, or clock-policy note at most once
+per batch. `capture_pomodoro_start` and `capture_pomodoro_close` also cache per-note
+`NoteTaskScan` (with in-place single-line updates in `ClosePlanner`) so multi-link
+sessions scan each target note once instead of once per link.
+
+Release A/B, Apollo, 2026-12-30: `c7e905110` versus this change. The harness builds
+throwaway 1,014-line `work.md` vaults (marked: 5 agent notes, `offclock: true` parent
+area, 10 linked `[/]` tasks with TODOs and agent links plus a timed `#off` Event Task;
+unmarked: the same shape without marks). Each binary, plus a second copy of the
+baseline as a control (all three copied identically before timing), ran 40 times in
+random order after 3 warmups, with private caches. The host was busy, so CPU p95 is
+included alongside wall time. No Mac or Athena run was made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | CPU p95, before → after (ms) | stdout bytes | Rows (marked) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dry-run-link` (marked) | 234.5 / 319.8 | 299.7 | 170.9 / 196.4 | 317.4 → 195.2 | 2988 → 9708 | 13 (13) |
+| `dry-run-link` (unmarked) | 283.2 / 346.6 | 342.5 | 177.5 / 218.4 | 340.1 → 216.2 | 3093 → 3093 | 13 (0) |
+| `dry-run-start` (marked, 11 links) | 198.0 / 272.7 | 249.2 | 41.5 / 54.1 | 266.6 → 53.1 | 5060 → 13747 | 23 (21) |
+| `dry-run-start` (unmarked, 11 links) | 216.3 / 339.5 | 329.0 | 41.4 / 99.1 | 303.2 → 56.8 | 4871 → 4871 | 23 (0) |
+| `dry-run-close` (marked, 10 tasks + event) | 408.1 / 502.3 | 522.6 | 145.5 / 185.1 | 501.6 → 182.6 | 10354 → 22185 | 34 (30) |
+| `dry-run-close` (unmarked, 10 tasks) | 750.8 / 1599.1 | 1791.7 | 414.2 / 931.3 | 939.6 → 514.7 | 9090 → 9090 | 25 (0) |
+| `dry-run-note-edit` (marked, 1,014 lines) | 90.7 / 200.0 | 219.9 | 94.2 / 202.0 | 101.1 → 100.8 | 1915 → 2286 | 2 (1) |
+| `dry-run-note-edit` (unmarked, 1,014 lines) | 71.5 / 95.9 | 101.9 | 75.0 / 102.6 | 92.3 → 102.0 | 1698 → 1698 | 2 (0) |
+| `dry-run-plain` (unmarked) | 13.3 / 16.9 | 16.4 | 12.8 / 16.6 | 16.2 → 15.5 | 1267 → 1267 | 1 (0) |
+
+`bench_capture --note-vault 1014` (`-w 2 -r 20`, same binaries, private caches) also
+measured `dry-run-note-edit`:
+
+- Marked (`@work+ship TODO: verify`): 101.0 / 116.3 ms → 91.3 / 98.1 ms p50 / p95
+  (−15.6% p95; 1752 → 1853 bytes, card 2 rows).
+- Unmarked (`@work+ship TADO: verify`): 83.7 / 102.9 ms → 79.9 / 105.5 ms p50 / p95
+  (+2.5% p95; 1655 bytes identical, card 2 rows).
+
+**The 20% gate passes.** Every unmarked control keeps its exact bytes, and the largest
+p95 rise is +7.0% on `dry-run-note-edit` (unmarked), inside the control copy's own
++6.3% spread (while marked `dry-run-note-edit` is +1.0% wall, −0.3% CPU). The multi-link
+`link`, `start`, and `close` lanes are 37–80% faster because of per-note scan reuse.
 
 ## Related
 

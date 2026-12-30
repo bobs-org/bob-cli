@@ -499,6 +499,7 @@ fn merge_offer_row(
             settled_ordinal: None,
         }),
         relation: None,
+        marks: Vec::new(),
     }
 }
 

@@ -67,6 +67,15 @@ pub(super) struct BlockLineJson {
     /// The whole task's TODO count, on a task's own line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) todo: Option<TodoPill>,
+    /// Task Link / task-title marks in draw order (`docs/task-link-marks.md`).
+    /// Omitted when empty so unmarked rows stay byte-identical.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
+    /// Half-open UTF-8 byte range of the Task Link in `text` on dedicated
+    /// `pomodoro_blocks[].lines[]` rows that carry `marks`. Includes
+    /// surrounding `~~`, excludes `🍅 ` and trailing ` #`. Omitted elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) link_range: Option<[usize; 2]>,
 }
 
 /// Which `%c` site wrote one block row: `item` is the 0-based batch item
@@ -115,6 +124,8 @@ impl BlockLineJson {
             answer: None,
             todo_marks: Vec::new(),
             todo: None,
+            marks: Vec::new(),
+            link_range: None,
         }
     }
 }

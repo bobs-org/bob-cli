@@ -619,6 +619,7 @@ impl TaskBlockTracker {
         planner: &CaptureBatchPlanner,
         clip_lines: &super::clip_blocks::ClipLineTracker,
         todos: &mut StagedTodos,
+        preview_marks: &mut PreviewMarks,
     ) -> Vec<TaskBlockJson> {
         let settings = &self.settings;
         // A moved task's before-image is in the note it came from, which can
@@ -781,11 +782,22 @@ impl TaskBlockTracker {
                     },
                 ));
             }
+            let final_scan = std::rc::Rc::new(final_note.scan);
             todos.mark_blocks(
                 &target,
                 final_text,
-                final_note.scan,
+                std::rc::Rc::clone(&final_scan),
                 settings,
+                ordered[first_of_note..].iter_mut().map(|(_, block)| block),
+            );
+            let cached_todos = todos
+                .cached_note(&target, final_text)
+                .map(|(_, cached)| cached);
+            preview_marks.mark_task_blocks(
+                &target,
+                final_text,
+                final_scan,
+                cached_todos,
                 ordered[first_of_note..].iter_mut().map(|(_, block)| block),
             );
         }
@@ -1664,7 +1676,7 @@ mod tests {
         let mut planner = CaptureBatchPlanner::default();
         planner.ensure_loaded(&absolute).expect("load");
         let settings = note_tasks::read_settings(dir.path());
-        let mut tracker = TaskBlockTracker::new(settings);
+        let mut tracker = TaskBlockTracker::new(settings.clone());
         // Before the toggle, nothing is tracked.
         let pre = tracker.snapshot_pre(&planner);
         planner
@@ -1688,10 +1700,13 @@ mod tests {
                 role: TaskBlockRole::SubBullet,
             }],
         );
+        let mut preview_marks =
+            PreviewMarks::new(dir.path(), settings, Default::default());
         let blocks = tracker.finish(
             &planner,
             &super::super::clip_blocks::ClipLineTracker::default(),
             &mut StagedTodos::default(),
+            &mut preview_marks,
         );
         assert_eq!(blocks.len(), 1);
         let block = &blocks[0];
@@ -1754,11 +1769,17 @@ mod tests {
                 })
                 .collect();
             let mut todos = StagedTodos::default();
+            let mut preview_marks = PreviewMarks::new(
+                dir.path(),
+                settings.clone(),
+                Default::default(),
+            );
             let before = test_structure_passes();
             let blocks = tracker.finish(
                 &planner,
                 &super::super::clip_blocks::ClipLineTracker::default(),
                 &mut todos,
+                &mut preview_marks,
             );
             let passes = test_structure_passes() - before;
             assert_eq!(blocks.len(), cards);

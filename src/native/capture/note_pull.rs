@@ -407,6 +407,7 @@ pub(super) fn plan_note_pull_item(
                         parent_text: None,
                         drawer: None,
                         task_line_todos: Default::default(),
+                        marks: Vec::new(),
                         preview_rows: Vec::new(),
                         parent_status_symbol: None,
                         parent_status_name: None,
@@ -689,6 +690,7 @@ pub(super) fn plan_note_pull_item(
                 parent_text: None,
                 drawer: None,
                 task_line_todos: Default::default(),
+                marks: Vec::new(),
                 preview_rows: Vec::new(),
                 parent_status_symbol: None,
                 parent_status_name: None,
@@ -1135,6 +1137,7 @@ pub(super) fn plan_note_pull_item(
                 settled_ordinal: offer.settled_ordinal,
             }),
             relation: None,
+            marks: Vec::new(),
         });
     }
 
@@ -1191,6 +1194,7 @@ pub(super) fn plan_note_pull_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

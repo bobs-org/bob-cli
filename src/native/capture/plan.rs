@@ -128,6 +128,9 @@ pub(super) struct PlannedCaptureBatch {
     /// per read.
     #[cfg(test)]
     pub(super) todo_reads: Vec<PathBuf>,
+    /// Accounting for preview mark reads and scans in tests.
+    #[cfg(test)]
+    pub(super) mark_stats: PreviewMarksStats,
     /// The notes the planner read from disk, one entry per read.
     #[cfg(test)]
     pub(super) note_opens: Vec<PathBuf>,
@@ -717,6 +720,11 @@ fn plan_capture_batch_once(
         crate::native::task_status_hooks::read_tasks_settings(&request.bob_dir);
     let mut task_tracker = TaskBlockTracker::new(task_settings.clone());
     let mut section_tracker = SectionBlockTracker::new(task_settings.clone());
+    let mut preview_marks = PreviewMarks::new(
+        &request.bob_dir,
+        task_settings.clone(),
+        agents_config.clone().unwrap_or_default(),
+    );
     // Clip provenance for block rows; idle unless an item carries `%c`.
     let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
     // Every typed relation of the batch, project rows included. Links bob
@@ -1132,6 +1140,7 @@ fn plan_capture_batch_once(
                     member_trims,
                     &mut clip_reservations,
                     &mut clip_snapshot,
+                    &mut preview_marks,
                 )
                 .map_err(|mut error| {
                     error.message =
@@ -1410,6 +1419,7 @@ fn plan_capture_batch_once(
                 draft_mint,
                 forward_blocked,
                 &mut project_rows,
+                &mut preview_marks,
             )
             .map_err(|mut error| {
                 error.message = format!("{error_context}: {}", error.message);
@@ -1625,6 +1635,7 @@ fn plan_capture_batch_once(
         now,
         &day_file,
         &mut warnings,
+        &mut preview_marks,
     )?;
     let pass2_day_steps = planner.take_day_steps();
     settle_deferred_pomodoro_links(
@@ -1701,6 +1712,9 @@ fn plan_capture_batch_once(
                 || super::offer_verdicts::find_offer_row(&items, &verdict.key)
                     .is_some()
         });
+    // Capture marks on unblocked, still-blocked, relation-held, and offered
+    // rows before immediate `-x`/`-X` offer verdicts mutate any offered task.
+    preview_marks.mark_offer_and_unblocked_rows(&mut items, &planner);
     let mut offer_closes = super::offer_verdicts::plan_offer_verdict_post_pass(
         &immediate,
         &mut items,
@@ -1917,6 +1931,9 @@ fn plan_capture_batch_once(
             &keep_moving_trace,
             &all_project_moves,
         );
+        // Mark any offer rows newly released by `close_after` before
+        // deferred verdicts run; already-verdicted rows keep pre-verdict marks.
+        preview_marks.mark_offer_and_unblocked_rows(&mut items, &planner);
     }
     if !deferred.is_empty() {
         let before = task_tracker.snapshot_pre(&planner);
@@ -1950,14 +1967,18 @@ fn plan_capture_batch_once(
     let final_day = planner.peek_text(&day_file);
     let successor_reasons = surviving_successor_link_reasons(&items);
     clip_lines.catch_up(&planner);
-    let pomodoro_blocks = block_tracker.finish_with_successor_reasons(
+    let mut pomodoro_blocks = block_tracker.finish_with_successor_reasons(
         final_day.as_deref(),
         &successor_reasons,
         clip_lines.marks_for(&day_file),
     );
     let mut staged_todos = StagedTodos::default();
-    let task_blocks =
-        task_tracker.finish(&planner, &clip_lines, &mut staged_todos);
+    let task_blocks = task_tracker.finish(
+        &planner,
+        &clip_lines,
+        &mut staged_todos,
+        &mut preview_marks,
+    );
     let section_blocks = section_tracker.finish(&planner, &clip_lines);
     // The BLOCKS kill-switch warning surfaces once per batch, and only
     // when a dependency write consulted the switch (§14.10). Plain
@@ -2099,6 +2120,7 @@ fn plan_capture_batch_once(
         &planner,
         &request.bob_dir,
     );
+    preview_marks.mark_project_links(&mut items, &planner);
     super::dependencies::finalize_dependency_previews(
         &mut planner,
         &request.bob_dir,
@@ -2135,12 +2157,26 @@ fn plan_capture_batch_once(
         &request.bob_dir,
     );
     staged_todos.mark_new_tasks(
-        new_tasks,
+        &new_tasks,
         &mut items,
         &task_blocks,
         &planner,
         &request.bob_dir,
         &task_settings,
+    );
+    preview_marks.mark_new_tasks(
+        &new_tasks,
+        &mut items,
+        &task_blocks,
+        &planner,
+        &staged_todos,
+    );
+    preview_marks.mark_pomodoro_blocks(
+        &mut pomodoro_blocks,
+        final_day.as_deref(),
+        &day_file,
+        today,
+        &planner,
     );
     questions.locate(&items);
     refuse_repeated_row_ids(&planner, &request.bob_dir, &row_claims)?;
@@ -2187,6 +2223,8 @@ fn plan_capture_batch_once(
         graph_scan_counts: dependency_ctx.graph_scan_counts(),
         #[cfg(test)]
         todo_reads: staged_todos.reads,
+        #[cfg(test)]
+        mark_stats: preview_marks.stats(),
         req_owners,
         req_write_plan,
         req_jump,
@@ -3005,6 +3043,7 @@ fn apply_forward_draft_edges(
     now: chrono::NaiveDateTime,
     day_file: &Path,
     warnings: &mut Vec<CaptureWarning>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<StagedLines, CaptureError> {
     let mut lines = StagedLines::default();
     for owned in edges.chunk_by(|left, right| left.owner == right.owner) {
@@ -3027,6 +3066,7 @@ fn apply_forward_draft_edges(
             now,
             warnings,
             &mut lines,
+            preview_marks,
         )
         .map_err(|mut error| {
             let context = capture_error_context(parsed.index + 1, parsed);
@@ -3057,6 +3097,7 @@ fn write_forward_edges(
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
     lines: &mut StagedLines,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<(), CaptureError> {
     let bob_dir = request.bob_dir.as_path();
     let endpoint = |occurrence: &DraftOccurrence, raw: &str| {
@@ -3146,6 +3187,7 @@ fn write_forward_edges(
         owner_kind,
         now,
         warnings,
+        preview_marks,
     )?;
     reports.settle_offers(planner, bob_dir);
     reports.hand_over_lines(planner, bob_dir, lines);
@@ -5317,6 +5359,7 @@ fn plan_ref_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -5524,6 +5567,7 @@ pub(super) fn plan_capture_item(
     draft_locally_referenced: bool,
     forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
     // `%f` has no Today link by design, so `@route:id` becomes `@route^id`.
@@ -5637,6 +5681,7 @@ pub(super) fn plan_capture_item(
         draft_locally_referenced,
         forward_blocked,
         project_rows,
+        preview_marks,
     )?;
     if let (Some(clock), Some(when)) = (clock, when.as_ref()) {
         super::snooze::add_to_item(
@@ -6168,6 +6213,7 @@ fn plan_capture_item_inner(
     draft_locally_referenced: bool,
     forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Albums never host tasks: an inline `@route` naming an album refuses
     // before the item stages anything, leaving files unchanged. Record,
@@ -6393,6 +6439,7 @@ fn plan_capture_item_inner(
         draft_locally_referenced,
         forward_blocked,
         project_rows,
+        preview_marks,
     )?;
     if let Some(edit) = edit {
         edit.attach_to_notes(&mut planned, planner, task_settings)?;
@@ -6425,6 +6472,7 @@ fn plan_capture_item_body(
     draft_locally_referenced: bool,
     forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let defer_pomodoro_link =
         forward_blocked && is_new_pomodoro_link_item(&parsed_item.parsed);
@@ -6541,6 +6589,7 @@ fn plan_capture_item_body(
                 planner,
                 warnings,
                 dependency_ctx,
+                preview_marks,
             )?;
             apply_existing_marker_after_gesture(
                 task_theme_context,
@@ -6566,6 +6615,7 @@ fn plan_capture_item_body(
             planner,
             warnings,
             dependency_ctx,
+            preview_marks,
         );
     }
     if let CaptureKind::TaskComplete {
@@ -6587,6 +6637,7 @@ fn plan_capture_item_body(
             dependency_ctx,
             warnings,
             recorded_past_windows,
+            preview_marks,
         );
     }
     if let CaptureKind::PomodoroClose { spec } = parsed.kind.clone() {
@@ -6609,6 +6660,7 @@ fn plan_capture_item_body(
             task_theme_context,
             clip_reservations,
             clip_snapshot,
+            preview_marks,
         );
     }
     if let CaptureKind::PomodoroStart {
@@ -6617,7 +6669,7 @@ fn plan_capture_item_body(
         pomodoro_name_is_literal,
     } = parsed.kind.clone()
     {
-        return plan_pomodoro_start_item(
+        let mut planned = plan_pomodoro_start_item(
             request,
             parsed,
             spec,
@@ -6627,7 +6679,14 @@ fn plan_capture_item_body(
             today,
             planner,
             warnings,
-        );
+        )?;
+        if let Some(start) = planned.result.pomodoro_start.as_mut() {
+            if let Some(tasks) = start.tasks.as_mut() {
+                preview_marks.mark_start_tasks(tasks, planner);
+            }
+            preview_marks.mark_start_tasks(&mut start.dropped, planner);
+        }
+        return Ok(planned);
     }
     if let CaptureKind::PomodoroAdjust { spec } = parsed.kind.clone() {
         return plan_pomodoro_adjust_item(
@@ -6796,6 +6855,7 @@ fn plan_capture_item_body(
             planner,
             warnings,
             dependency_ctx,
+            preview_marks,
         );
     }
     if let CaptureKind::TaskToggle { block_id, intent } = &parsed.kind {
@@ -6808,6 +6868,8 @@ fn plan_capture_item_body(
         let created = date_string(today);
         let relative_target = relative_target(Some(route));
         let target = request.bob_dir.join(&relative_target);
+        let pre_marks = preview_marks
+            .title_marks_for_mutating_block_id(planner, &target, block_id);
         // Explicit `#type` retypes before the toggle so Ensure Next places
         // the Task Link by the resulting type.
         let marker_retype = if let Some(marker) = parsed.type_marker.clone() {
@@ -6904,6 +6966,7 @@ fn plan_capture_item_body(
                 parent_text: None,
                 drawer: None,
                 task_line_todos: Default::default(),
+                marks: pre_marks,
                 preview_rows: Vec::new(),
                 parent_status_symbol: None,
                 parent_status_name: None,
@@ -7024,6 +7087,7 @@ fn plan_capture_item_body(
                 close_spec,
                 dependency_ctx,
                 task_theme_context,
+                preview_marks,
             );
         }
         reject_pomodoro_link_conflicts(&parsed, request)?;
@@ -7033,6 +7097,8 @@ fn plan_capture_item_body(
             )
         })?;
         let target = request.bob_dir.join(relative_target(Some(route)));
+        let pre_marks = preview_marks
+            .title_marks_for_mutating_block_id(planner, &target, block_id);
         let ledger_target = match pomodoro_name.as_deref() {
             Some(name) if *pomodoro_name_is_literal => {
                 capture_task_toggle::PomodoroLinkTarget::LiteralName(name)
@@ -7073,6 +7139,7 @@ fn plan_capture_item_body(
             Some(task_theme_context),
             marker_retype.is_some(),
         )?;
+        planned.result.marks = pre_marks;
         let marker_retype_applied = marker_retype.is_some();
         if let Some((original, applied)) = marker_retype {
             let marker = parsed.type_marker.as_ref().ok_or_else(|| {
@@ -7181,6 +7248,7 @@ fn plan_capture_item_body(
                 parent_start: clip_parent_start,
                 parent_end: clip_parent_end,
             },
+            preview_marks,
         )?;
         return Ok(planned);
     }
@@ -7203,6 +7271,7 @@ fn plan_capture_item_body(
             clip_parent_start,
             clip_parent_end,
             project_rows,
+            preview_marks,
         );
     }
     if matches!(parsed.kind, CaptureKind::NotePull { .. }) {
@@ -8315,6 +8384,7 @@ fn plan_capture_item_body(
                     parent_text: Some(details.parent_text.clone()),
                     drawer: details.drawer.clone(),
                     task_line_todos: Default::default(),
+                    marks: Vec::new(),
                     preview_rows: Vec::new(),
                     parent_status_symbol: Some(details.parent_status_symbol),
                     parent_status_name: Some(
@@ -8536,6 +8606,7 @@ fn plan_capture_item_body(
                 parent_start: clip_parent_start,
                 parent_end: clip_parent_end,
             },
+            preview_marks,
         );
     }
     let mut created_section: Option<String> = None;
@@ -8660,6 +8731,7 @@ fn plan_capture_item_body(
                     close_dependencies,
                     dependency_ctx,
                     task_theme_context,
+                    preview_marks,
                 );
             }
             // PDG4/PDG5: a Blocked `:` task stays unlinked. The close arm
@@ -8986,6 +9058,7 @@ fn plan_capture_item_body(
             owner_kind,
             now,
             warnings,
+            preview_marks,
         )?;
         let reports = staged.writes;
         let close = staged.close;
@@ -9322,6 +9395,7 @@ fn plan_capture_item_body(
                 }),
             drawer: sub_bullet.and_then(|edit| edit.drawer.clone()),
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows,
             parent_status_symbol: sub_bullet
                 .map(|edit| edit.parent_status_symbol),
@@ -10224,6 +10298,7 @@ fn plan_link_note_bullets(
     task_theme_context: &mut CaptureTaskThemeContext,
     link_plan: &mut PlannedCaptureItem,
     clip: MultiNoteClip<'_>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<(), CaptureError> {
     // A header `%c` (or `--clip`) files clip notes on the linked task even
     // without authored bullets.
@@ -10265,6 +10340,7 @@ fn plan_link_note_bullets(
         task_theme_context,
         None,
         clip,
+        preview_marks,
     )?;
     link_plan.result.notes = notes_plan.result.notes;
     link_plan.result.drawers = notes_plan.result.drawers;
@@ -10572,6 +10648,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
         SubBulletTarget,
     )>,
     clip: MultiNoteClip<'_>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     refuse_multi_note_markers(&parsed, request)?;
     let CaptureKind::SubBullet {
@@ -11030,6 +11107,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             owner_kind,
             now,
             warnings,
+            preview_marks,
         )?;
         let reports = staged.writes;
         let close = staged.close;
@@ -11153,6 +11231,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             parent_text,
             drawer: item_drawer,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: first_parent_status_symbol,
             parent_status_name: first_parent_status_name,

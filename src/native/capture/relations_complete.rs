@@ -37,6 +37,7 @@ pub(super) fn plan_relation_completes(
     existing_owner: bool,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<RelationCompleteReports, CaptureError> {
     let configured: Vec<String> = ctx
         .complete_labels()
@@ -72,6 +73,7 @@ pub(super) fn plan_relation_completes(
             existing_owner,
             now,
             warnings,
+            preview_marks,
         )? {
             if complete.effect == RelationCompleteEffect::Completed {
                 reports.pomodoro_refs.extend(
@@ -183,6 +185,7 @@ fn plan_source_complete(
     existing_owner: bool,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<Option<PlannedSourceComplete>, CaptureError> {
     let bob_dir = &request.bob_dir;
     let first_source = updates[group[0].update_index].source.clone();
@@ -272,6 +275,7 @@ fn plan_source_complete(
                 warnings,
                 &[],
                 false,
+                preview_marks,
             )?;
             for edge in group {
                 updates[edge.update_index].complete_effect =
@@ -407,6 +411,7 @@ fn plan_source_complete(
                 warnings,
                 &[],
                 false,
+                preview_marks,
             )?;
             for edge in group {
                 updates[edge.update_index].complete_effect =
@@ -490,6 +495,7 @@ fn empty_complete_summary() -> TaskCompleteSummaryJson {
         action: "already_done",
         completion_date: None,
         text: String::new(),
+        marks: Vec::new(),
         subtasks: Vec::new(),
         subtasks_left_open: Vec::new(),
         recurrence: None,

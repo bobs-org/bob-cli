@@ -194,6 +194,9 @@ pub(super) struct PomodoroCloseTaskJson {
     #[serde(skip)]
     pub(super) typed_work_log_detail_clips: Vec<Vec<Vec<String>>>,
     pub(super) warning: Option<String>,
+    /// Pre-close task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
     /// How many of the batch's `agent_starts[]` this row names.
     #[serde(skip)]
     pub(super) starts_agents: usize,
@@ -898,6 +901,9 @@ pub(super) struct ProjectTaskLinkJson {
     pub(super) block_link: String,
     pub(super) text: String,
     pub(super) task_line: String,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -926,6 +932,9 @@ pub(super) struct ProjectNoteMovedTask {
     pub(super) not_linked: Option<String>,
     pub(super) detail: Option<String>,
     pub(super) via: String,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1071,6 +1080,11 @@ pub(crate) struct CaptureItemResult {
     pub(super) task_line: String,
     #[serde(flatten)]
     pub(super) task_line_todos: TaskLineTodosJson,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`): pre-change
+    /// marks on toggle/link items, or final marks on `task_line` when a new
+    /// task has no `preview_rows` (such as a new project's `^prj`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
     /// Exact rows of a newly written contiguous block. Existing-block
     /// edits continue to use the batch block diffs instead.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1368,6 +1382,10 @@ pub(super) struct PreviewRowJson {
     /// The whole task's TODO count, on a task's own row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) todo: Option<TodoPill>,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`). Omitted
+    /// when empty or when a task block already shows the row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 impl PreviewRowJson {
@@ -1382,6 +1400,7 @@ impl PreviewRowJson {
             role,
             todo_marks: Vec::new(),
             todo: None,
+            marks: Vec::new(),
         }
     }
 
@@ -1833,6 +1852,9 @@ pub(super) struct TaskCompleteSummaryJson {
     /// box with the configured global filter, inline fields, and the
     /// trailing block ID removed. Same string the human output prints.
     pub(super) text: String,
+    /// Pre-complete task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
     pub(super) subtasks: Vec<TaskCompleteSubtaskJson>,
     pub(super) subtasks_left_open: Vec<TaskCompleteLeftOpenJson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1881,6 +1903,9 @@ pub(super) struct TaskCompleteSubtaskJson {
     pub(super) previous_status_name: String,
     pub(super) status_symbol: char,
     pub(super) status_name: String,
+    /// Pre-complete task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 /// One descendant left open by a `task_complete` item.
@@ -1893,6 +1918,9 @@ pub(super) struct TaskCompleteLeftOpenJson {
     pub(super) status_symbol: char,
     pub(super) status_name: String,
     pub(super) reason: String,
+    /// Pre-complete task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 /// Ledger retirement for a `task_complete` item, omitted when the daily
@@ -1984,6 +2012,9 @@ pub(super) struct RelationHeldJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
     pub(super) relation: RelationMetaJson,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 /// One dependent unblocked by a `task_complete` item: linked into its
@@ -2016,6 +2047,10 @@ pub(super) struct TaskCompleteUnblockedJson {
     /// Winning or second-reason relation metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) relation: Option<RelationMetaJson>,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`), captured
+    /// before any offer verdict mutates the task.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 /// One predecessor behind an unblocked row.
@@ -2318,6 +2353,9 @@ pub(super) struct TaskCompleteStillBlockedJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) project: Option<String>,
     pub(super) trigger: &'static str,
+    /// Task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 /// Whether this update is the item's own `&` write or a `*` target.
@@ -4193,6 +4231,7 @@ pub(super) fn unblocked_row_json(
         hide_removed: dependent.hide_removed,
         offer: dependent.offer.as_ref().map(offer_json),
         relation: dependent.relation.as_ref().map(relation_meta_from_info),
+        marks: Vec::new(),
     }
 }
 
@@ -4278,6 +4317,7 @@ pub(super) fn relation_held_row_json(
             held.event,
             &held.triggering_targets,
         ),
+        marks: Vec::new(),
     }
 }
 
@@ -10011,6 +10051,7 @@ mod tests {
             typed_work_log_clips: Vec::new(),
             typed_work_log_detail_clips: Vec::new(),
             warning: None,
+            marks: Vec::new(),
             starts_agents: 0,
         }
     }
@@ -10125,6 +10166,7 @@ mod tests {
             action: "completed",
             completion_date: Some("2026-10-28".to_string()),
             text: text.to_string(),
+            marks: Vec::new(),
             subtasks: Vec::new(),
             subtasks_left_open: Vec::new(),
             recurrence: None,
@@ -10189,6 +10231,7 @@ mod tests {
                 settled_ordinal: None,
             }),
             relation: None,
+            marks: Vec::new(),
         }
     }
 
@@ -10237,6 +10280,7 @@ mod tests {
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

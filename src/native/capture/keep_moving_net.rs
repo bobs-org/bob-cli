@@ -584,6 +584,7 @@ mod tests {
             hide_removed: false,
             offer: None,
             relation: None,
+            marks: Vec::new(),
         };
         assert_eq!(row_project(&row), "n.md");
         row.note_path = "elsewhere.md".to_string();

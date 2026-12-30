@@ -1656,6 +1656,9 @@ pub(super) struct PomodoroStartTaskJson {
     /// when 0 (always 0 on kept rows).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) nested_lines: u32,
+    /// Pre-start task-title marks in draw order (`docs/task-link-marks.md`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<crate::native::task_link_marks::Mark>,
 }
 
 fn is_zero(value: &u32) -> bool {

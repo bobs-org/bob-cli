@@ -180,6 +180,51 @@ impl NoteTaskScan {
         }
     }
 
+    /// Update one already-scanned task line in place after a single-line
+    /// status or metadata edit (preserving line count, indentation, and block
+    /// ID). Returns `false` if the line can no longer be parsed as a task with
+    /// the same block ID so the caller falls back to a full rescan.
+    pub(crate) fn update_task_line_in_place(
+        &mut self,
+        line_index: usize,
+        replacement: &str,
+        settings: &NoteTaskSettings,
+    ) -> bool {
+        if replacement.contains('\n') || replacement.contains('\r') {
+            return false;
+        }
+        let Ok(idx) = self
+            .tasks
+            .binary_search_by_key(&line_index, |task| task.line_index)
+        else {
+            return false;
+        };
+        let Some(parsed) = parse_task_line(replacement, settings) else {
+            return false;
+        };
+        let block_id = collect_done::trailing_block_id_in_line(replacement);
+        let task = &mut self.tasks[idx];
+        if task.indentation != parsed.indentation || task.block_id != block_id {
+            return false;
+        }
+        task.status_symbol = parsed.status_symbol;
+        task.status_name = status_name(settings, parsed.status_symbol);
+        task.status_type = settings
+            .status_types
+            .get(&parsed.status_symbol)
+            .copied()
+            .unwrap_or(TaskStatusType::Todo);
+        task.description = clean_description(
+            parsed.body,
+            &settings.global_filter,
+            block_id.as_deref(),
+        );
+        task.digest = line_digest(replacement);
+        task.task_kind = is_ref_task_kind(parsed.body, &settings.global_filter)
+            .then_some("ref");
+        true
+    }
+
     /// Resolve a task ref whose line component is one-based.
     pub(crate) fn by_ref(&self, line: usize, digest: &str) -> RefLookup<'_> {
         if line > 0

@@ -182,6 +182,7 @@ impl ProjectRowPlan {
         planner: &mut CaptureBatchPlanner,
         now: chrono::NaiveDateTime,
         warnings: &mut Vec<CaptureWarning>,
+        preview_marks: &mut PreviewMarks,
     ) -> Result<ProjectRowWrites, CaptureError> {
         let bob_dir = request.bob_dir.as_path();
         let day_file = pomodoro::day_file_for(bob_dir);
@@ -262,6 +263,7 @@ impl ProjectRowPlan {
                     RelationOwnerKind::Staged,
                     now,
                     warnings,
+                    preview_marks,
                 )?;
                 reports.settle_offers(planner, bob_dir);
                 reports.hand_over_lines(planner, bob_dir, &mut writes.lines);

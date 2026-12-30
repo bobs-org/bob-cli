@@ -172,6 +172,7 @@ pub(super) fn plan_project_note_item(
     clip_parent_start: usize,
     clip_parent_end: usize,
     rows: &mut ProjectRowPlan,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let CaptureKind::ProjectNote {
         block_id,
@@ -1237,6 +1238,7 @@ pub(super) fn plan_project_note_item(
             ),
             text: task.text.clone(),
             task_line: task.task_line.clone(),
+            marks: Vec::new(),
         })
         .collect::<Vec<_>>();
     let mut task_theme = None;
@@ -1470,6 +1472,7 @@ pub(super) fn plan_project_note_item(
                     ),
                     text: named.text.clone(),
                     task_line: named.task_line.clone(),
+                    marks: Vec::new(),
                 });
                 // Actual placement for Offer selected new offers (successors
                 // preview/link). Explicit `:` tasks and Create need none.
@@ -1753,6 +1756,7 @@ pub(super) fn plan_project_note_item(
                         block_link: format!("[[{stem}#^{block_id}]]"),
                         text: entry.text.clone(),
                         task_line: final_task_line.clone(),
+                        marks: Vec::new(),
                     });
                     entry.not_linked = None;
                     entry.detail = detail;
@@ -1762,6 +1766,7 @@ pub(super) fn plan_project_note_item(
                     block_link: format!("[[{stem}#^{block_id}]]"),
                     text: execution.moved_tasks[moved_idx].text.clone(),
                     task_line: final_task_line.clone(),
+                    marks: Vec::new(),
                 });
                 // Successor-link info for Offer selected moved offers
                 // (picked rows appear twice: successors with link + task_links).
@@ -1946,6 +1951,7 @@ pub(super) fn plan_project_note_item(
         planner,
         now,
         warnings,
+        preview_marks,
     )?;
 
     // Re-resolve every moved root by stable block-ID identity after the
@@ -2100,6 +2106,7 @@ pub(super) fn plan_project_note_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -2270,6 +2277,7 @@ pub(super) fn plan_project_note_item(
                                         settled_ordinal: offer.settled_ordinal,
                                     }),
                                     relation: None,
+                                    marks: Vec::new(),
                                 };
                             }
                             let placement = if offer.selected {
@@ -2397,6 +2405,7 @@ pub(super) fn plan_project_note_item(
                                     settled_ordinal: offer.settled_ordinal,
                                 }),
                                 relation: None,
+                                marks: Vec::new(),
                             }
                         })
                         .collect()
@@ -2880,6 +2889,7 @@ fn execute_project_note_moves(
             not_linked: None,
             detail,
             via,
+            marks: Vec::new(),
         });
         planner.record_moved_origin(
             source_path,
@@ -3599,6 +3609,11 @@ mod tests {
     ) -> Result<PlannedCaptureItem, CaptureError> {
         let mut clip_reservations = capture_clip::ClipReservations::default();
         let mut clip_snapshot = plan::ClipSnapshot::empty();
+        let mut preview_marks = PreviewMarks::new(
+            &harness.request.bob_dir,
+            note_tasks::read_settings(&harness.request.bob_dir),
+            Default::default(),
+        );
         plan_project_note_item(
             &harness.request,
             parsed,
@@ -3617,6 +3632,7 @@ mod tests {
             0,
             0,
             &mut ProjectRowPlan::default(),
+            &mut preview_marks,
         )
     }
 

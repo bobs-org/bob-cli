@@ -1,7 +1,7 @@
 //! Linked-task resolution and close-plan composition.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -22,7 +22,8 @@ use super::super::{
     capture_language::CloseLogEntry,
     capture_task_toggle, capture_work_log,
     note_tasks::{
-        self, BlockIdLookup, NoteTask, NoteTaskSettings, TaskStatusType,
+        self, BlockIdLookup, NoteTask, NoteTaskScan, NoteTaskSettings,
+        TaskStatusType,
     },
     pomodoro,
     task_complete::tree::{
@@ -290,6 +291,7 @@ struct ClosePlanner<'a, V> {
     work_log_stamp: String,
     staged: BTreeMap<PathBuf, String>,
     originals: BTreeMap<PathBuf, String>,
+    scans: HashMap<(PathBuf, bool), NoteTaskScan>,
     task_indices: BTreeMap<TaskKey, usize>,
     unresolved_indices: BTreeMap<String, usize>,
     tasks: Vec<PomodoroCloseTask>,
@@ -333,6 +335,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             work_log_stamp,
             staged,
             originals,
+            scans: HashMap::new(),
             task_indices: BTreeMap::new(),
             unresolved_indices: BTreeMap::new(),
             tasks: Vec::new(),
@@ -364,6 +367,30 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
 
     fn save_file(&mut self, path: &Path, contents: String) {
         self.staged.insert(path.to_path_buf(), contents);
+        self.scans.remove(&(path.to_path_buf(), false));
+        self.scans.remove(&(path.to_path_buf(), true));
+    }
+
+    fn lookup_cached(
+        &mut self,
+        path: &Path,
+        allow_non_task: bool,
+        block_id: &str,
+    ) -> Result<Option<Result<NoteTask, String>>, PomodoroClosePlanError> {
+        let key = (path.to_path_buf(), allow_non_task);
+        if !self.scans.contains_key(&key) {
+            let Some(contents) = self.read_file(path)? else {
+                return Ok(None);
+            };
+            let settings = if allow_non_task {
+                &self.all_task_settings
+            } else {
+                &self.settings
+            };
+            self.scans
+                .insert(key.clone(), note_tasks::scan(&contents, settings));
+        }
+        Ok(Some(lookup_task_in_scan(&self.scans[&key], block_id)))
     }
 
     fn warn(&mut self, message: String) {
@@ -442,8 +469,9 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         }
 
         let relative_target = self.relative_target(&path);
-        let contents = self.read_file(&path)?;
-        let Some(contents) = contents else {
+        let Some(lookup) =
+            self.lookup_cached(&path, allow_non_task, target.block_id)?
+        else {
             let warning = format!(
                 "{} resolves to {relative_target}, which cannot be read; the target was left unchanged",
                 target.block_link
@@ -460,12 +488,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             );
             return Ok(None);
         };
-        let settings = if allow_non_task {
-            &self.all_task_settings
-        } else {
-            &self.settings
-        };
-        match lookup_task(&contents, settings, target.block_id) {
+        match lookup {
             Ok(note_task) => {
                 let index = self.tasks.len();
                 self.tasks.push(PomodoroCloseTask {
@@ -581,15 +604,9 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         key: &TaskKey,
         allow_non_task: bool,
     ) -> Result<Option<NoteTask>, PomodoroClosePlanError> {
-        let Some(contents) = self.read_file(&key.0)? else {
-            return Ok(None);
-        };
-        let settings = if allow_non_task {
-            &self.all_task_settings
-        } else {
-            &self.settings
-        };
-        Ok(lookup_task(&contents, settings, &key.1).ok())
+        Ok(self
+            .lookup_cached(&key.0, allow_non_task, &key.1)?
+            .and_then(Result::ok))
     }
 
     fn replace_task_line(
@@ -609,7 +626,24 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         if contents == updated {
             return Ok(false);
         }
-        self.save_file(&key.0, updated);
+        self.staged.insert(key.0.clone(), updated);
+        for allow_non_task in [false, true] {
+            let cache_key = (key.0.clone(), allow_non_task);
+            let settings = if allow_non_task {
+                &self.all_task_settings
+            } else {
+                &self.settings
+            };
+            if let Some(scan) = self.scans.get_mut(&cache_key)
+                && !scan.update_task_line_in_place(
+                    task.line_index,
+                    &replacement,
+                    settings,
+                )
+            {
+                self.scans.remove(&cache_key);
+            }
+        }
         Ok(true)
     }
 
@@ -821,14 +855,12 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
                     return Ok(false);
                 }
             };
-        let Some(contents) = self.read_file(&path)? else {
+        let Some(Ok(task)) =
+            self.lookup_cached(&path, true, &target.block_id)?
+        else {
             return Ok(false);
         };
-        let Ok(task) = super::lookup_task(
-            &contents,
-            &self.all_task_settings,
-            &target.block_id,
-        ) else {
+        let Some(contents) = self.read_file(&path)? else {
             return Ok(false);
         };
         let Some(line) = crate::native::task_complete::tree::line_text_at(
@@ -852,20 +884,19 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
                     return Ok(None);
                 }
             };
-        let Some(contents) = self.read_file(&path)? else {
+        let Some(lookup) = self.lookup_cached(&path, true, &target.block_id)?
+        else {
             return Ok(None);
         };
-        let task = super::lookup_task(
-            &contents,
-            &self.all_task_settings,
-            &target.block_id,
-        )
-        .map_err(|_| {
+        let task = lookup.map_err(|_| {
             PomodoroClosePlanError::VaultRead(format!(
                 "recurring Pomodoro target #^{} went missing",
                 target.block_id
             ))
         })?;
+        let Some(contents) = self.read_file(&path)? else {
+            return Ok(None);
+        };
         let key = self.register_reference(
             CloseTaskRef {
                 from_path: self.day_path,
@@ -961,12 +992,10 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         for (key, _first_source_line, note_groups) in groups {
             let mut cursor = None;
             for note_roots in note_groups {
-                let Some(contents) = self.read_file(&key.0)? else {
+                let Some(task) = self.task_for_key(&key, false)? else {
                     continue;
                 };
-                let Some(task) =
-                    lookup_task(&contents, &self.settings, &key.1).ok()
-                else {
+                let Some(contents) = self.read_file(&key.0)? else {
                     continue;
                 };
                 let Some(write) = capture_work_log::write_work_log_group(
@@ -1509,6 +1538,11 @@ fn remaining_close_clock_facts<V: CloseVault>(
         &mut event_rows,
         &mut resolver,
     );
+    let mut same_note_scans: [Option<NoteTaskScan>; 2] = [None, None];
+    let mut note_scans: HashMap<
+        (PathBuf, bool),
+        Option<(String, NoteTaskScan)>,
+    > = HashMap::new();
     ledger
         .classified_links
         .iter()
@@ -1531,11 +1565,14 @@ fn remaining_close_clock_facts<V: CloseVault>(
                 link,
                 &settings,
                 &all_settings,
+                &mut same_note_scans,
+                &mut note_scans,
             )
         })
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_close_clock_fact<V: CloseVault, S: HomeSource>(
     vault: &V,
     resolver: &mut HomeResolver<S>,
@@ -1546,6 +1583,8 @@ fn resolve_close_clock_fact<V: CloseVault, S: HomeSource>(
     link: &super::ledger::ClassifiedLink,
     settings: &NoteTaskSettings,
     all_settings: &NoteTaskSettings,
+    same_note_scans: &mut [Option<NoteTaskScan>; 2],
+    note_scans: &mut HashMap<(PathBuf, bool), Option<(String, NoteTaskScan)>>,
 ) -> CloseClockFact {
     let unresolved = CloseClockFact {
         fact: LinkFact { off_clock: None },
@@ -1553,16 +1592,15 @@ fn resolve_close_clock_fact<V: CloseVault, S: HomeSource>(
         text: None,
         resolution: None,
     };
+    let embedded = link.role == LedgerLinkRole::Embedded;
+    let lookup_settings = if embedded { all_settings } else { settings };
     if link.path_part.is_empty() {
         if let Some(event) = close_event_row_by_id(events, &link.block_id) {
             return close_fact_from_event(event, &link.raw_target);
         }
-        let lookup_settings = if link.role == LedgerLinkRole::Embedded {
-            all_settings
-        } else {
-            settings
-        };
-        return match lookup_task(contents, lookup_settings, &link.block_id) {
+        let scan = same_note_scans[usize::from(embedded)]
+            .get_or_insert_with(|| note_tasks::scan(contents, lookup_settings));
+        return match lookup_task_in_scan(scan, &link.block_id) {
             Ok(task) => close_fact_from_task(
                 resolver,
                 day_relative,
@@ -1580,22 +1618,22 @@ fn resolve_close_clock_fact<V: CloseVault, S: HomeSource>(
             return unresolved;
         }
     };
-    let note = match vault.read_latest(&path) {
-        Ok(Some(note)) => note,
-        _ => return unresolved,
+    let cache_key = (path.clone(), embedded);
+    let entry = note_scans.entry(cache_key).or_insert_with(|| {
+        let note = vault.read_latest(&path).ok()??;
+        let scan = note_tasks::scan(&note, lookup_settings);
+        Some((note, scan))
+    });
+    let Some((note, scan)) = entry.as_ref() else {
+        return unresolved;
     };
-    let lookup_settings = if link.role == LedgerLinkRole::Embedded {
-        all_settings
-    } else {
-        settings
-    };
-    match lookup_task(&note, lookup_settings, &link.block_id) {
+    match lookup_task_in_scan(scan, &link.block_id) {
         Ok(task) => {
             let residence = path.strip_prefix(vault.bob_dir()).unwrap_or(&path);
             close_fact_from_task(
                 resolver,
                 residence,
-                &note,
+                note,
                 task.line_index,
                 &task.description,
                 &link.raw_target,
@@ -2007,6 +2045,13 @@ pub(crate) fn lookup_task(
     block_id: &str,
 ) -> Result<NoteTask, String> {
     let scan = note_tasks::scan(contents, settings);
+    lookup_task_in_scan(&scan, block_id)
+}
+
+pub(crate) fn lookup_task_in_scan(
+    scan: &NoteTaskScan,
+    block_id: &str,
+) -> Result<NoteTask, String> {
     match scan.by_block_id(block_id) {
         BlockIdLookup::Found(task) => Ok(task.clone()),
         BlockIdLookup::NotATask {

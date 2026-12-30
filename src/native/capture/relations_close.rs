@@ -440,6 +440,7 @@ pub(super) fn plan_item_relations(
     owner_kind: RelationOwnerKind,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<ItemRelationReports, CaptureError> {
     super::relations::refuse_dependency_plain_link_overlap(
         ctx,
@@ -468,6 +469,7 @@ pub(super) fn plan_item_relations(
         owner_kind == RelationOwnerKind::Existing,
         now,
         warnings,
+        preview_marks,
     )?;
     explain_close_after_links(
         ctx,
@@ -500,6 +502,7 @@ fn plan_relation_close_effects(
     existing_owner: bool,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<RelationCloseReports, CaptureError> {
     // Load both lists once so overlap and complete-label warnings share
     // the established once-per-batch path with cancel diagnostics.
@@ -561,6 +564,7 @@ fn plan_relation_close_effects(
         existing_owner,
         now,
         warnings,
+        preview_marks,
     )?;
     // Refresh to final staged positions after close inserts logs or
     // removes rows, then attach to both effects. Block tracking retains

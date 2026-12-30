@@ -541,6 +541,8 @@ mod tests {
             #[cfg(test)]
             todo_reads: Vec::new(),
             #[cfg(test)]
+            mark_stats: Default::default(),
+            #[cfg(test)]
             note_opens: Vec::new(),
             record_folders: Vec::new(),
             record_files_opened: 0,

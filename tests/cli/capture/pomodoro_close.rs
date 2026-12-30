@@ -1419,6 +1419,18 @@ fn capture_pomodoro_close_reports_full_blocks() {
                         "text": "\t- [[bob#^capture-stop]]",
                         "depth": 1,
                         "change": "added",
+                        "marks": [
+                            {
+                                "kind": "in_progress",
+                                "place": "before",
+                                "order": 30,
+                                "glyph": "in_progress",
+                                "symbol": "circle.lefthalf.filled",
+                                "tone": "warn",
+                                "label": "In progress",
+                            }
+                        ],
+                        "link_range": [3, 24],
                     },
                     {
                         "text": "\t- [[bob#^web-capture]]",
@@ -1743,6 +1755,18 @@ fn capture_pomodoro_close_link_reports_already_current() {
                 "text": "\t- [[bob#^capture-stop]]",
                 "depth": 1,
                 "change": "added",
+                "marks": [
+                    {
+                        "kind": "in_progress",
+                        "place": "before",
+                        "order": 30,
+                        "glyph": "in_progress",
+                        "symbol": "circle.lefthalf.filled",
+                        "tone": "warn",
+                        "label": "In progress",
+                    }
+                ],
+                "link_range": [3, 24],
             },
             {
                 "text": "\t- [[bob#^web-capture]]",

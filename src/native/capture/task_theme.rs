@@ -1248,6 +1248,10 @@ impl CaptureTaskThemeContext {
         let mut scratch = Vec::new();
         let mut seen = BTreeSet::new();
         let mut link_types = BTreeMap::new();
+        let mut note_scans: std::collections::HashMap<
+            PathBuf,
+            Option<(String, note_tasks::NoteTaskScan)>,
+        > = std::collections::HashMap::new();
         for index in range {
             let stripped =
                 capture_pomodoro_close::strip_pomodoro_markers(lines[index]);
@@ -1264,12 +1268,17 @@ impl CaptureTaskThemeContext {
                 else {
                     continue;
                 };
-                let Ok(Some(contents)) = vault.read_latest(&path) else {
+                let entry =
+                    note_scans.entry(path.clone()).or_insert_with(|| {
+                        let contents = vault.read_latest(&path).ok()??;
+                        let scan = note_tasks::scan(&contents, &settings);
+                        Some((contents, scan))
+                    });
+                let Some((contents, scan)) = entry.as_ref() else {
                     continue;
                 };
-                let Ok(task) = capture_pomodoro_close::lookup_task(
-                    &contents,
-                    &settings,
+                let Ok(task) = capture_pomodoro_close::lookup_task_in_scan(
+                    scan,
                     &token.block_id,
                 ) else {
                     continue;

@@ -139,6 +139,25 @@ fn plain_preview_shares_one_settings_read_and_no_other_loads() {
         "plain preview must not read snapshot bytes: {:?}",
         batch.snapshot_read_counts
     );
+    assert!(
+        batch.mark_stats.disk_note_reads.is_empty(),
+        "plain preview must not read untouched notes for marks: {:?}",
+        batch.mark_stats.disk_note_reads
+    );
+    assert!(
+        batch.mark_stats.agent_reads.is_empty(),
+        "plain preview must not read agent notes for marks: {:?}",
+        batch.mark_stats.agent_reads
+    );
+    assert!(
+        batch.mark_stats.clock_reads.is_empty(),
+        "plain preview must not read clock-policy notes for marks: {:?}",
+        batch.mark_stats.clock_reads
+    );
+    assert_eq!(
+        batch.mark_stats.note_scans, 0,
+        "plain preview must perform zero mark scans"
+    );
 }
 
 #[test]
@@ -466,4 +485,167 @@ fn a_link_list_reads_the_parent_notes_once() {
         .collect::<Vec<_>>();
     assert_eq!(parents, ["sase", "books", "sase"]);
     assert_eq!(scans, 1);
+}
+
+#[test]
+fn no_relevant_rows_means_no_extra_mark_reads() {
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    for draft in ["=BUILD", "buy milk", "@sase+foo plain note"] {
+        let batch = plan_and_budget(&vault, draft);
+        assert!(
+            batch.mark_stats.disk_note_reads.is_empty(),
+            "{draft}: unexpected disk note reads {:?}",
+            batch.mark_stats.disk_note_reads
+        );
+        assert!(
+            batch.mark_stats.agent_reads.is_empty(),
+            "{draft}: unexpected agent reads {:?}",
+            batch.mark_stats.agent_reads
+        );
+        assert!(
+            batch.mark_stats.clock_reads.is_empty(),
+            "{draft}: unexpected clock reads {:?}",
+            batch.mark_stats.clock_reads
+        );
+        assert_eq!(
+            batch.mark_stats.note_scans, 0,
+            "{draft}: expected zero mark scans"
+        );
+    }
+}
+
+#[test]
+fn repeated_links_keep_mark_reads_and_structural_scans_flat() {
+    use crate::native::markdown::test_structure_passes;
+
+    fn run_with_links(
+        count: usize,
+        draft: &str,
+        running: bool,
+    ) -> (PlannedCaptureBatch, usize) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        let vault = temp.path().join("vault");
+        let write = |rel: &str, text: &str| {
+            let path = vault.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("dirs");
+            std::fs::write(path, text).expect("write");
+        };
+        write(
+            ".obsidian/plugins/obsidian-tasks-plugin/data.json",
+            r##"{"globalFilter":"#task","statusSettings":{"coreStatuses":[{"symbol":" ","name":"Todo","type":"TODO"},{"symbol":"/","name":"In Progress","type":"IN_PROGRESS"},{"symbol":"x","name":"Done","type":"DONE"}],"customStatuses":[]}}"##,
+        );
+        write("area.md", "---\ntype: \"[[area]]\"\noffclock: true\n---\n");
+        let tasks: String = (0..count)
+            .map(|i| {
+                format!("- [/] #task TODO: work {i} [[agents/2026/a1]] ^t{i}\n")
+            })
+            .collect();
+        write(
+            "work.md",
+            &format!(
+                "---\ntype: \"[[project]]\"\nparent: \"[[area]]\"\n---\n## Tasks\n{tasks}"
+            ),
+        );
+        write(
+            "agents/2026/a1.md",
+            "---\nagent: a1\nrun: r1\norigin: dispatch\ndispatch_host: apollo\nstate: running\nstate_since: 2026-10-24T07:50:00+00:00\nobserved_at: 2026-10-24T07:55:00+00:00\nevidence: 0\n---\n",
+        );
+        let links: String = (0..count)
+            .map(|i| format!("\t- [[work#^t{i}]]\n"))
+            .collect();
+        let header = if running {
+            "- [ ] (**0800-0830** [t:: 30m]) — BUILD\n"
+        } else {
+            "- [ ] () — BUILD\n"
+        };
+        let day_file = vault.join("2026/20261024.md");
+        write(
+            "2026/20261024.md",
+            &format!("## Pomodoros\n{header}{links}"),
+        );
+        let config = temp.path().join("config.yml");
+        std::fs::write(
+            &config,
+            concat!(
+                "agents:\n  folder: agents\n  machines:\n",
+                "    - name: apollo\n      color: orange\n",
+                "themes:\n  BUILD: yellow\n",
+            ),
+        )
+        .expect("config");
+        let _guard = TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_DAY_FILE", Some(day_file.as_os_str())),
+            ("BOB_NOW", Some(std::ffi::OsStr::new("2026-10-24 08:25:00"))),
+            ("TZ", Some(std::ffi::OsStr::new("UTC0"))),
+        ]);
+        let before = test_structure_passes();
+        let batch = plan_and_budget(&vault, draft);
+        let passes = test_structure_passes() - before;
+        (batch, passes)
+    }
+
+    // Repeat N=3 then 4N=12 links with the same target, agent, and clock-policy notes
+    // across both a Pomodoro start (`=BUILD`) and a Pomodoro close (`x`, all carried).
+    for (draft, running) in [("=BUILD", false), ("x", true)] {
+        let (small, small_passes) = run_with_links(3, draft, running);
+        let (large, large_passes) = run_with_links(12, draft, running);
+
+        // Sanity-check that marks were actually attached to all 3 / 12 links.
+        let count_marked_ledger = |batch: &PlannedCaptureBatch| {
+            batch
+                .pomodoro_blocks
+                .iter()
+                .flat_map(|b| &b.lines)
+                .filter(|r| !r.marks.is_empty() && r.link_range.is_some())
+                .count()
+        };
+        assert!(count_marked_ledger(&small) >= 3, "{draft}");
+        assert!(count_marked_ledger(&large) >= 12, "{draft}");
+
+        assert_eq!(
+            small.mark_stats.disk_note_reads.len(),
+            1,
+            "{draft}: small disk note reads {:?}",
+            small.mark_stats.disk_note_reads
+        );
+        assert_eq!(
+            large.mark_stats.disk_note_reads.len(),
+            1,
+            "{draft}: large disk note reads {:?}",
+            large.mark_stats.disk_note_reads
+        );
+        assert_eq!(
+            small.mark_stats.agent_reads.len(),
+            1,
+            "{draft}: small agent reads {:?}",
+            small.mark_stats.agent_reads
+        );
+        assert_eq!(
+            large.mark_stats.agent_reads.len(),
+            1,
+            "{draft}: large agent reads {:?}",
+            large.mark_stats.agent_reads
+        );
+        assert_eq!(
+            small.mark_stats.clock_reads.len(),
+            1,
+            "{draft}: small clock reads {:?}",
+            small.mark_stats.clock_reads
+        );
+        assert_eq!(
+            large.mark_stats.clock_reads.len(),
+            1,
+            "{draft}: large clock reads {:?}",
+            large.mark_stats.clock_reads
+        );
+        assert_eq!(
+            small.mark_stats.note_scans, large.mark_stats.note_scans,
+            "{draft}: mark scans must stay flat from N to 4N"
+        );
+        assert_eq!(
+            small_passes, large_passes,
+            "{draft}: whole-preview structural scans must stay flat from N={small_passes} to 4N={large_passes}"
+        );
+    }
 }

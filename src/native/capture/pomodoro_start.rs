@@ -1299,6 +1299,7 @@ pub(super) fn plan_pomodoro_start_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -1574,6 +1575,7 @@ fn plan_override_restart_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -2210,6 +2212,7 @@ fn plan_override_swap_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -2592,6 +2595,7 @@ fn start_task_json(
         status_name: task.status_name.clone(),
         warning: task.warning.clone(),
         nested_lines,
+        marks: Vec::new(),
     }
 }
 
@@ -3032,6 +3036,7 @@ fn plan_named_pomodoro_start_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

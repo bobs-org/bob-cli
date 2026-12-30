@@ -512,6 +512,7 @@ pub(super) fn build_close_summary_json(
                 typed_work_log_clips: clips,
                 typed_work_log_detail_clips: detail_clips,
                 warning: task.warning.clone(),
+                marks: Vec::new(),
                 starts_agents: 0,
             }
         })
@@ -1372,6 +1373,7 @@ pub(super) fn plan_close_successors(
                 .as_ref()
                 .map(|path| display_relative(path)),
             trigger: blocked.trigger,
+            marks: Vec::new(),
         })
         .collect::<Vec<_>>();
     // Task blocks: successors keep the unblocked role, as for `!`;
@@ -1675,6 +1677,7 @@ fn plan_reset_link_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -1858,6 +1861,7 @@ fn plan_reset_task_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -2009,6 +2013,7 @@ fn plan_reset_whole_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -2598,6 +2603,7 @@ pub(super) fn plan_pomodoro_close_item(
     task_theme_context: &mut CaptureTaskThemeContext,
     clip_reservations: &mut capture_clip::ClipReservations,
     clip_snapshot: &mut ClipSnapshot,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     reject_pomodoro_close_conflicts(&parsed, request)?;
     let clip_outcome = plan_and_expand_close_log_clips(
@@ -2694,6 +2700,7 @@ pub(super) fn plan_pomodoro_close_item(
                 warnings.push(warning.clone().into());
             }
         }
+        preview_marks.mark_close_tasks(&mut summary.tasks, planner);
         stage_close_plan(planner, &plan)?;
         // Recovery plus successor linking on the post-close day text
         // (§12): successors land in the closed entry's continuation.
@@ -2785,6 +2792,7 @@ pub(super) fn plan_pomodoro_close_item(
                 parent_text: None,
                 drawer: None,
                 task_line_todos: Default::default(),
+                marks: Vec::new(),
                 preview_rows: Vec::new(),
                 parent_status_symbol: None,
                 parent_status_name: None,
@@ -2898,6 +2906,7 @@ pub(super) fn plan_pomodoro_close_item(
             warnings.push(warning.clone().into());
         }
     }
+    preview_marks.mark_close_tasks(&mut summary.tasks, planner);
     stage_close_plan(planner, &plan)?;
     // Recovery plus successor linking on the post-close day text
     // (§12): successors land in the closed entry's continuation.
@@ -2991,6 +3000,7 @@ pub(super) fn plan_pomodoro_close_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -3345,6 +3355,7 @@ pub(super) fn plan_pomodoro_close_link_item(
     close_spec: PomodoroCloseSpec,
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     reject_pomodoro_link_conflicts(&parsed, request)?;
     let selection = selection_from_spec(&close_spec);
@@ -3770,6 +3781,7 @@ pub(super) fn plan_pomodoro_close_link_item(
             warnings.push(warning.clone().into());
         }
     }
+    preview_marks.mark_close_tasks(&mut summary.tasks, planner);
     stage_close_plan(planner, &plan)?;
     // Recovery plus successor linking on the post-close day text
     // (§12): successors land in the closed entry's continuation.
@@ -3899,6 +3911,7 @@ pub(super) fn plan_pomodoro_close_link_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -3981,6 +3994,7 @@ pub(super) fn plan_pomodoro_close_task_item(
     close_dependencies: Option<(String, PlannedDependencyUpdateParts)>,
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let selection = selection_from_spec(close_spec);
     // Body-bearing `<text> @route:block-id=x`: today's `:` new-task capture
@@ -4175,6 +4189,7 @@ pub(super) fn plan_pomodoro_close_task_item(
             warnings.push(warning.clone().into());
         }
     }
+    preview_marks.mark_close_tasks(&mut summary.tasks, planner);
     stage_close_plan(planner, &plan)?;
     // Recovery plus successor linking on the post-close day text
     // (§12): successors land in the closed entry's continuation.
@@ -4331,6 +4346,7 @@ pub(super) fn plan_pomodoro_close_task_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

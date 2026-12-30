@@ -8,7 +8,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     path::{Path, PathBuf},
 };
@@ -17,8 +17,9 @@ use super::{
     capture::{leading_spaces_or_tabs_len, line_spans, LineSpan},
     capture_pomodoro_close::{
         bare_embedded_link, bare_plain_link, clock_resolver, close_task_text,
-        join_numbers, lookup_task, range_is_struck, strikethrough_inner_spans,
-        strip_pomodoro_markers, sub_bullet_range, wikilink_tokens, CloseVault,
+        join_numbers, lookup_task_in_scan, range_is_struck,
+        strikethrough_inner_spans, strip_pomodoro_markers, sub_bullet_range,
+        wikilink_tokens, CloseVault,
     },
     capture_task_toggle::child_block_end_line,
     clock_tags::line_clock_tag,
@@ -216,10 +217,19 @@ pub(crate) fn resolve_queued_links<V: CloseVault>(
     let settings = note_tasks::read_settings(vault.bob_dir());
     let mut all_settings = settings.clone();
     all_settings.global_filter.clear();
+    let mut scans: HashMap<(PathBuf, bool), Option<note_tasks::NoteTaskScan>> =
+        HashMap::new();
     links
         .iter()
         .map(|link| {
-            resolve_one(vault, day_path, link, &settings, &all_settings)
+            resolve_one(
+                vault,
+                day_path,
+                link,
+                &settings,
+                &all_settings,
+                &mut scans,
+            )
         })
         .collect()
 }
@@ -230,6 +240,7 @@ fn resolve_one<V: CloseVault>(
     link: &StartLink,
     settings: &note_tasks::NoteTaskSettings,
     all_settings: &note_tasks::NoteTaskSettings,
+    scans: &mut HashMap<(PathBuf, bool), Option<note_tasks::NoteTaskScan>>,
 ) -> StartTaskRow {
     let unresolved =
         |relative_target: Option<String>, warning: String| StartTaskRow {
@@ -261,24 +272,26 @@ fn resolve_one<V: CloseVault>(
         }
     };
     let relative_target = relative_name(vault.bob_dir(), &path);
-    let contents = match vault.read_latest(&path) {
-        Ok(Some(contents)) => contents,
-        _ => {
-            return unresolved(
-                Some(relative_target.clone()),
-                format!(
-                    "{} resolves to {relative_target}, which cannot be read",
-                    link.block_link
-                ),
-            );
-        }
-    };
     let lookup_settings = if link.embedded {
         all_settings
     } else {
         settings
     };
-    match lookup_task(&contents, lookup_settings, &link.block_id) {
+    let cache_key = (path.clone(), link.embedded);
+    let scan = scans.entry(cache_key).or_insert_with(|| {
+        let contents = vault.read_latest(&path).ok()??;
+        Some(note_tasks::scan(&contents, lookup_settings))
+    });
+    let Some(scan) = scan.as_ref() else {
+        return unresolved(
+            Some(relative_target.clone()),
+            format!(
+                "{} resolves to {relative_target}, which cannot be read",
+                link.block_link
+            ),
+        );
+    };
+    match lookup_task_in_scan(scan, &link.block_id) {
         Ok(task) => StartTaskRow {
             index: link.index,
             block_link: link.block_link.clone(),
@@ -330,6 +343,9 @@ pub(crate) struct LinkClockContext<'a, V: CloseVault + ?Sized> {
             super::capture_pomodoro_close::CloseVaultHomeSource<'a, V>,
         >,
     >,
+    same_note_scans: [Option<note_tasks::NoteTaskScan>; 2],
+    note_scans:
+        HashMap<(PathBuf, bool), Option<(String, note_tasks::NoteTaskScan)>>,
 }
 
 impl<'a, V: CloseVault + ?Sized> LinkClockContext<'a, V> {
@@ -363,6 +379,8 @@ impl<'a, V: CloseVault + ?Sized> LinkClockContext<'a, V> {
             all_settings,
             events: event_rows,
             resolver,
+            same_note_scans: [None, None],
+            note_scans: HashMap::new(),
         }
     }
 
@@ -376,6 +394,8 @@ impl<'a, V: CloseVault + ?Sized> LinkClockContext<'a, V> {
             link,
             &self.settings,
             &self.all_settings,
+            &mut self.same_note_scans,
+            &mut self.note_scans,
         )
     }
 
@@ -416,6 +436,7 @@ pub(crate) fn resolve_session_clock_links<V: CloseVault + ?Sized>(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_clock_fact<V: CloseVault + ?Sized, S: HomeSource>(
     vault: Option<&V>,
     resolver: Option<&mut HomeResolver<S>>,
@@ -425,12 +446,22 @@ fn resolve_clock_fact<V: CloseVault + ?Sized, S: HomeSource>(
     link: &StartLink,
     settings: &note_tasks::NoteTaskSettings,
     all_settings: &note_tasks::NoteTaskSettings,
+    same_note_scans: &mut [Option<note_tasks::NoteTaskScan>; 2],
+    note_scans: &mut HashMap<
+        (PathBuf, bool),
+        Option<(String, note_tasks::NoteTaskScan)>,
+    >,
 ) -> CountedLinkFact {
     let unresolved = CountedLinkFact {
         fact: LinkFact { off_clock: None },
         block_link: link.block_link.clone(),
         text: None,
         resolution: None,
+    };
+    let lookup_settings = if link.embedded {
+        all_settings
+    } else {
+        settings
     };
     if link.path_part.is_empty() {
         if let Some(event) = event_row_by_id(events, &link.block_id) {
@@ -440,12 +471,9 @@ fn resolve_clock_fact<V: CloseVault + ?Sized, S: HomeSource>(
                 resolver.is_none(),
             );
         }
-        let lookup_settings = if link.embedded {
-            all_settings
-        } else {
-            settings
-        };
-        return match lookup_task(contents, lookup_settings, &link.block_id) {
+        let scan = same_note_scans[usize::from(link.embedded)]
+            .get_or_insert_with(|| note_tasks::scan(contents, lookup_settings));
+        return match lookup_task_in_scan(scan, &link.block_id) {
             Ok(task) => clock_fact_from_task(
                 resolver,
                 day_relative,
@@ -471,22 +499,22 @@ fn resolve_clock_fact<V: CloseVault + ?Sized, S: HomeSource>(
             return unresolved;
         }
     };
-    let note = match vault.read_latest(&path) {
-        Ok(Some(note)) => note,
-        _ => return unresolved,
+    let cache_key = (path.clone(), link.embedded);
+    let entry = note_scans.entry(cache_key).or_insert_with(|| {
+        let note = vault.read_latest(&path).ok()??;
+        let scan = note_tasks::scan(&note, lookup_settings);
+        Some((note, scan))
+    });
+    let Some((note, scan)) = entry.as_ref() else {
+        return unresolved;
     };
-    let lookup_settings = if link.embedded {
-        all_settings
-    } else {
-        settings
-    };
-    match lookup_task(&note, lookup_settings, &link.block_id) {
+    match lookup_task_in_scan(scan, &link.block_id) {
         Ok(task) => {
             let residence = path.strip_prefix(vault.bob_dir()).unwrap_or(&path);
             clock_fact_from_task(
                 resolver,
                 residence,
-                &note,
+                note,
                 task.line_index,
                 &task.description,
                 &link.block_link,

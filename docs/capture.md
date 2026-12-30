@@ -11415,6 +11415,8 @@ Field rules:
 - Additive `todo_marks` and `todo`: the row's unfinished TODOs, and the count on a
   task's own line ([TODO marks in results](#preview-todos)). `removed` rows never
   carry them, and on `changed` rows they describe `text`, not `before`.
+- Additive `marks` (and `link_range` on dedicated `pomodoro_blocks` Task Links):
+  [task marks in results](#preview-marks). `removed` rows never carry them.
 - Additive `merge_in_pending`: on dry-run JSON failures
   whose code is `incomplete_merge_in`, the failure envelope also carries
   `merge_in_pending: {item, need, sources[]}`, mirroring
@@ -11483,6 +11485,25 @@ The task text in a result shows its unfinished [TODOs](task-todos.md) with the
 - Empty fields are omitted, so a result without a TODO has none of them.
 
 The human output is the same with or without a TODO.
+
+#### Task marks in results {#preview-marks}
+
+Rows about a task in `bob capture -f json` (dry run and real run alike) carry
+`marks` in draw order using the shared
+[task-link-marks field table](task-link-marks.md#mark-fields). Empty `marks`
+lists are omitted, so unmarked rows stay byte-identical.
+
+| Where | Snapshot & rules |
+| --- | --- |
+| [`pomodoro_blocks[].lines[]`](#pomodoro-blocks) | Final staged notes. Dedicated direct-child (`depth == 1`, non-removed) Task Links get `marks` (`event_time`, `in_progress`, `agent`, `todo`, `off_clock`) plus `link_range`: a half-open UTF-8 byte pair `[start, end]` in `text` that includes surrounding `~~` and excludes leading `🍅 ` and trailing ` #` (omitted when `marks` is empty). Skips removed rows, embeds (`![[…]]`), prose, deeper bullets, frontmatter, fenced blocks, and `%%` comments. `in_progress` (`◐`) requires an unstruck link under today's open Pomodoro and a `[/]` task; `event_time` and `off_clock` also apply to struck links and closed sessions ([Event link times](event-link-times.md), [Off-clock link chips](off-clock-link-chips.md)). Link TODO pills say `TODO N` (`style: "todo"`), reserving `⚠ TODO N` (`todo_armed`) for the armed task itself |
+| [`task_blocks[].lines[]`](#task-blocks) | Final staged notes. Non-removed task lines get `marks` (`agent`, `todo` with `todo_armed` on armed tasks) |
+| `preview_rows[]`, item-level `marks`, and project links | Final staged notes (`agent`, `todo`): newly created tasks' `preview_rows[]` (deduplicated against `task_blocks` like [TODO marks in results](#preview-todos)), item-level `marks` for `task_line` when a new task has no `preview_rows` (such as a new project's `^prj`), and `project_note.task_links[]` / `project_note.moved_tasks[]` after project moves settle |
+| Card, unblocked, and offer rows | Pre-change facts captured before each close, start, toggle, link, completion, or `-x`/`-X` offer verdict mutates the task (`agent`, `todo`): `pomodoro_close.tasks[]`, `pomodoro_past.close.tasks[]`, `pomodoro_start.tasks[]`, `pomodoro_start.dropped[]`, item-level `marks` on `task_toggle` and `pomodoro_link` (without close), `task_complete` (`marks`, `subtasks[].marks`, `subtasks_left_open[].marks`, including `relation_completes[].task_complete`), and unblocked / still-blocked / relation-held / offer rows (`unblocked`, `keep_moving`, `relation_successors`, `relation_held`, `still_blocked`, `project_note.successors`, `note_pull.successors`, `merge_offers`) |
+
+- Marks reuse batch-staged reads and read untouched target, agent, and
+  clock-policy notes from disk at most once per batch.
+- Marks are display-only: they never appear in vault writes and never enter
+  confirmation digests (`agent_todo.digest`, `mail_close.digest`, `offer.key`).
 
 #### Open notes
 

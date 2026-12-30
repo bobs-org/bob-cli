@@ -173,6 +173,7 @@ mod tests {
                 settled_ordinal,
             }),
             relation: None,
+            marks: Vec::new(),
         }
     }
 

@@ -164,9 +164,11 @@ that task. Bob decides each mark and sends it as data. Bob Mac Capture draws wha
 gets and decides nothing.
 
 `bob capture-pomodoros --tasks` sends them on [agenda rows](capture.md#agenda-marks),
-`bob capture-complete` sends agent marks on [task picker rows](capture.md#picker-marks),
-and `bob capture-related` sends them on [open similar-task rows](capture.md#related-marks),
-all as `marks`. `bob walks` sends the two [planning marks](#mark-planning), as
+`bob capture -f json` sends them on
+[preview rows, blocks, and cards](capture.md#preview-marks), `bob capture-complete` sends
+agent marks on [task picker rows](capture.md#picker-marks), and `bob capture-related`
+sends them on [open similar-task rows](capture.md#related-marks), all as `marks`.
+`bob walks` sends the two [planning marks](#mark-planning), as
 [`link_marks`](walks.md#link-marks). An older client ignores the keys. A client that gets
 no marks draws the row as before.
 
@@ -266,9 +268,6 @@ mark, because a session counts time by the task it links.
 
 A task's own row warns when an armed task still has TODOs: `⚠ TODO 2` in style
 `todo_armed`. A link to it in the ledger says `TODO 2`, as in Obsidian.
-
-This table is the plan for all three surfaces; the preview column does not hold until
-preview reports send `marks`.
 
 ### What a mark costs {#mark-cost}
 

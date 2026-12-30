@@ -3890,6 +3890,7 @@ pub(super) fn plan_dependency_only_item(
     planner: &mut CaptureBatchPlanner,
     warnings: &mut Vec<CaptureWarning>,
     ctx: &mut DependencyContext,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let (route, block_id) = match target {
         ParsedDependencyTarget {
@@ -3997,6 +3998,7 @@ pub(super) fn plan_dependency_only_item(
             RelationOwnerKind::Existing,
             now,
             warnings,
+            preview_marks,
         )?;
         let reports = staged.writes;
         let close = staged.close;
@@ -4086,6 +4088,7 @@ pub(super) fn plan_dependency_only_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

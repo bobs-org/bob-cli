@@ -1773,6 +1773,7 @@ pub(super) fn record_one_member(
     trims: Vec<super::output::PomodoroPastTrimJson>,
     clip_reservations: &mut capture_clip::ClipReservations,
     clip_snapshot: &mut super::plan::ClipSnapshot,
+    preview_marks: &mut super::preview_marks::PreviewMarks,
 ) -> Result<super::plan::PlannedCaptureItem, CaptureError> {
     let (mut target_index, resolved_name, source, suggestion_warning) = target;
     if let Some(warning) = suggestion_warning {
@@ -1985,6 +1986,8 @@ pub(super) fn record_one_member(
     for warning in extra_warnings.iter() {
         warnings.push(CaptureWarning::from(warning.clone()));
     }
+    // Capture pre-close marks before `stage_close_plan` mutates the tasks.
+    preview_marks.mark_close_tasks(&mut summary.tasks, planner);
     // Stage close effects.
     stage_close_plan(planner, &plan)?;
     // Successor recovery/offers on the post-close text.
@@ -2344,6 +2347,7 @@ pub(super) fn record_one_member(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

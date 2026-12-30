@@ -55,6 +55,7 @@ pub(super) fn plan_task_complete_item(
     dependency_ctx: &mut DependencyContext,
     warnings: &mut Vec<CaptureWarning>,
     recorded_past_windows: &[(i64, i64)],
+    preview_marks: &mut PreviewMarks,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     reject_task_complete_conflicts(parsed, request, raw)?;
     let outcome = complete_existing_task(
@@ -69,6 +70,7 @@ pub(super) fn plan_task_complete_item(
         warnings,
         recorded_past_windows,
         true,
+        preview_marks,
     )?;
     let summary = outcome.summary.clone();
     let status_changed =
@@ -118,6 +120,7 @@ pub(super) fn plan_task_complete_item(
             parent_text: None,
             drawer: None,
             task_line_todos: Default::default(),
+            marks: Vec::new(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -200,6 +203,7 @@ pub(super) fn complete_existing_task(
     warnings: &mut Vec<CaptureWarning>,
     recorded_past_windows: &[(i64, i64)],
     apply_took: bool,
+    preview_marks: &mut PreviewMarks,
 ) -> Result<CompleteExistingTaskOutcome, CaptureError> {
     let bob_dir = &request.bob_dir;
     let settings = note_tasks::read_settings(bob_dir);
@@ -212,9 +216,15 @@ pub(super) fn complete_existing_task(
     let rel_display = display_relative(&relative);
     // Current staged text for the note.
     let contents = current_note_text(planner, &absolute)?;
-    let scan = note_tasks::scan(&contents, &settings);
+    let scan = std::rc::Rc::new(note_tasks::scan(&contents, &settings));
     let task = lookup_staged_task(&scan, &rel_display, block_id)?;
     let task_line_index = task.line_index;
+    let root_marks = preview_marks.title_marks_with_scan(
+        &absolute,
+        &contents,
+        std::rc::Rc::clone(&scan),
+        task_line_index,
+    );
     let previous_task_line = contents
         .lines()
         .nth(task_line_index)
@@ -291,6 +301,7 @@ pub(super) fn complete_existing_task(
             action: "already_done",
             completion_date: None,
             text: clean_text,
+            marks: Vec::new(),
             subtasks: Vec::new(),
             subtasks_left_open: Vec::new(),
             recurrence: None,
@@ -415,6 +426,31 @@ pub(super) fn complete_existing_task(
             ));
         }
     };
+    // Capture pre-close marks for subtasks and left-open rows before
+    // `outcome.changed_files` mutates them.
+    let subtask_marks: Vec<Vec<crate::native::task_link_marks::Mark>> = outcome
+        .closed_subtasks
+        .iter()
+        .map(|closed| {
+            preview_marks.title_marks_at_line(
+                planner,
+                &closed.absolute_path,
+                closed.line.saturating_sub(1),
+            )
+        })
+        .collect();
+    let left_open_marks: Vec<Vec<crate::native::task_link_marks::Mark>> =
+        outcome
+            .left_open
+            .iter()
+            .map(|left| {
+                preview_marks.title_marks_at_line(
+                    planner,
+                    &left.absolute_path,
+                    left.line.saturating_sub(1),
+                )
+            })
+            .collect();
     // Stage tree post-images. No per-file preimage recheck: the tree
     // close read the same staged snapshot, and nothing else staged these
     // paths in between, so the check would compare staged text with
@@ -790,7 +826,8 @@ pub(super) fn complete_existing_task(
     let subtasks = outcome
         .closed_subtasks
         .iter()
-        .map(|closed| TaskCompleteSubtaskJson {
+        .zip(subtask_marks)
+        .map(|(closed, marks)| TaskCompleteSubtaskJson {
             note_path: display_relative(&PathBuf::from(
                 closed.relative_path.clone(),
             )),
@@ -805,12 +842,14 @@ pub(super) fn complete_existing_task(
             previous_status_name: closed.previous_status_name.clone(),
             status_symbol: closed.status_symbol,
             status_name: closed.status_name.clone(),
+            marks,
         })
         .collect::<Vec<_>>();
     let left_open = outcome
         .left_open
         .iter()
-        .map(|left| TaskCompleteLeftOpenJson {
+        .zip(left_open_marks)
+        .map(|(left, marks)| TaskCompleteLeftOpenJson {
             note_path: display_relative(&PathBuf::from(
                 left.relative_path.clone(),
             )),
@@ -824,6 +863,7 @@ pub(super) fn complete_existing_task(
             status_symbol: left.status_symbol,
             status_name: left.status_name.clone(),
             reason: left.reason.as_str().to_string(),
+            marks,
         })
         .collect::<Vec<_>>();
     let clean_row_text = |text: &str, block_id: &str| {
@@ -897,6 +937,7 @@ pub(super) fn complete_existing_task(
                 .as_ref()
                 .map(|path| display_relative(path)),
             trigger: blocked.trigger,
+            marks: Vec::new(),
         })
         .collect::<Vec<_>>();
     // Clean display text for the root task with the configured global
@@ -932,6 +973,7 @@ pub(super) fn complete_existing_task(
         action: "completed",
         completion_date: Some(completion_date.clone()),
         text: root_text,
+        marks: root_marks,
         subtasks,
         subtasks_left_open: left_open,
         recurrence,

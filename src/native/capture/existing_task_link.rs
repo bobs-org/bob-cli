@@ -156,6 +156,8 @@ pub(crate) fn link_existing_task(
             #[cfg(test)]
             todo_reads: Vec::new(),
             #[cfg(test)]
+            mark_stats: Default::default(),
+            #[cfg(test)]
             note_opens: Vec::new(),
             #[cfg(test)]
             record_folders: Vec::new(),
