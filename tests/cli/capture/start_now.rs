@@ -182,6 +182,28 @@ fn start_now_promises_overlapping_meet_with_late_join_clamp() {
 }
 
 #[test]
+fn start_now_ignores_a_session_that_took_no_time() {
+    // The same input as the shared `late-join-ignores-…` vector: the zero
+    // inside the meeting moves neither the promise nor the write.
+    let temp = TempDir::new("bob-cli-start-now-zero-inside-meet");
+    let vault = temp.path().join("vault");
+    let day = vault.join("2026/20261129.md");
+    write_file(
+        &day,
+        concat!(
+            "## Events\n",
+            "- [ ] #task **1300-1400** Review ^review\n",
+            "## Pomodoros\n",
+            "- [x] (**1250-1310** [t:: 20m]) — BOB\n",
+            "- [x] (**1315-1315** [t:: 0m]) — QUESTION\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^review]]\n",
+        ),
+    );
+    check_promise(&vault, &day, "2026-11-29 13:15:00", "(**1310-1400**");
+}
+
+#[test]
 fn start_now_promises_off_clock_meet_run() {
     // Off-clock MEET: the interval matches the run; only the clock key differs.
     // Gap Time is clock-blind, so the promised gap still matches the ledger.

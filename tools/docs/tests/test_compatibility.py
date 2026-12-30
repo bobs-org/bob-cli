@@ -154,7 +154,8 @@ def _fixture_root(root: Path) -> Path:
         '# Capture\n\n<a id="tags"></a>Stub.\n\n<a id="task-edit"></a>Stub.\n'
         '\n<a id="agent-homes"></a>Stub.\n'
         '\n<a id="naming-a-requirement-or-note"></a>Stub.\n'
-        '\n<a id="sase-recipes"></a>Stub.\n',
+        '\n<a id="sase-recipes"></a>Stub.\n'
+        '\n<a id="sessions-that-take-no-time"></a>Stub.\n',
     )
     _write(root / "docs/alpha.md", "# Alpha contract\n")
     for stub in ("start/index.md", "start/install.md", "start/obsidian.md", "start/mac-capture.md"):

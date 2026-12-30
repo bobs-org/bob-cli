@@ -1137,6 +1137,10 @@ fn build_result_inner(
             super::pomodoros::pomodoro_past_segment_candidates(
                 bob_dir,
                 &field.query,
+                capture_language::past_segment_takes_no_time(
+                    raw_text,
+                    field.replacement.0,
+                ),
             )?
         }
         CompletionContext::WorkLog => {

@@ -68,9 +68,13 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 66` revision. Clients can use it to distinguish
+additive top-level `grammar: 67` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 66 is a breaking change for capture editor clients: a
+envelope. Grammar 67 is additive: `x=` accepts a block count of `0`
+(`x=question0`) for a past session that
+[takes no time](../capture.md#sessions-that-take-no-time), and reports it as
+`blocks: 0` with `minutes: 0`. It used to be refused as `invalid_pomodoro_past`.
+Grammar 66 is a breaking change for capture editor clients: a
 standalone indented `%sase:` or `%sase!` [recipe line](../capture.md#sase-recipes)
 beneath a task's first line is now accepted as equal to the inline tail (which
 remains valid), while `expand_sase_directive` and `auto_apply.lead` change edit

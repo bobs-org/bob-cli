@@ -94,9 +94,12 @@ pub(super) fn pomodoro_past_candidates(
 /// `edge: end` row with a `~n+` replacement and prefix-match the far-edge
 /// clock of every stretch whose end pin is executable (`~HHMM+`), dropping
 /// tail/head rows.
+///
+/// `takes_no_time` is true for a typed `0` count, which never needs `!`.
 pub(super) fn pomodoro_past_segment_candidates(
     bob_dir: &Path,
     query: &str,
+    takes_no_time: bool,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
     let today = crate::native::env::current_datetime().date();
     let canonical = bob_dir.join(format!(
@@ -126,7 +129,7 @@ pub(super) fn pomodoro_past_segment_candidates(
             PickerRow::Legacy(segment) => {
                 let (replacement, edge) =
                     segment_replacement(segment, end_edge);
-                segment_candidate(segment, replacement, edge)
+                segment_candidate(segment, replacement, edge, takes_no_time)
             }
             PickerRow::Clock(clock) => {
                 let note = notes.as_ref().and_then(|join| {
@@ -308,6 +311,7 @@ fn segment_candidate(
     segment: &Segment,
     replacement: String,
     edge: PastSegmentEdge,
+    takes_no_time: bool,
 ) -> PastSegmentCandidate {
     let kind = match segment.kind {
         SegmentKind::Pomodoro => PastSegmentKind::Pomodoro,
@@ -324,7 +328,7 @@ fn segment_candidate(
         start: format_segment_hhmm(segment.start),
         end: format_segment_hhmm(segment.end),
         minutes: segment.end - segment.start,
-        needs_repair: segment.kind == SegmentKind::Pomodoro,
+        needs_repair: segment.kind == SegmentKind::Pomodoro && !takes_no_time,
         index: segment.index,
         name: segment.name.clone(),
         line: segment.line,

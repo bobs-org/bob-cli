@@ -123,7 +123,8 @@ automatic Blocked-to-Ready recovery writes `[unblocked::]` (see \
 docs/task-dependencies.md §13). \
 Closed, child-bearing rows in the selected daily ledger coalesce when they \
 are adjacent, continuous, on the same clock, and have the same normalized \
-type components and child indentation; MEET rows never coalesce. A join is \
+type components and child indentation; MEET rows and rows that took no time \
+(`2215-2215`) never coalesce. A join is \
 accepted only when it preserves every linked task's and type component's \
 credited minutes, and reconcile repeats the pass to a fixed point for an \
 idempotent result. \

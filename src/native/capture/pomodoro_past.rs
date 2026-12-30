@@ -115,6 +115,12 @@ fn ceil5(minutes: i64) -> i64 {
     ((minutes + 4) / 5) * 5
 }
 
+/// A typed `0` count (`x=question0`): the session is recorded but takes no
+/// time.
+fn takes_no_time(spec: &PomodoroPastSpec) -> bool {
+    spec.blocks_typed && spec.blocks == 0
+}
+
 pub(super) fn compute_preflight(
     specs: &[PomodoroPastSpec],
     now: NaiveDateTime,
@@ -242,6 +248,13 @@ fn make_member_window(
     anchor: &str,
     now_min: i64,
 ) -> MemberWindow {
+    // A zero at the next midnight would read `0000-0000`, the start of today,
+    // and sort first. Keep it in the last five-minute slot instead.
+    let (start, end) = if takes_no_time(spec) && end == 1440 {
+        (1435, 1435)
+    } else {
+        (start, end)
+    };
     let window_start = format_hhmm(start);
     let window_end = format_hhmm(end);
     let closed_min = std::cmp::min(end, now_min);
@@ -631,7 +644,7 @@ pub(super) fn compute_pinned_preflight(
     let mut members = Vec::with_capacity(specs.len());
     for (idx, (spec, window)) in specs.iter().zip(laid.iter()).enumerate() {
         let minutes = (window.end - window.start).max(0) as u64;
-        if minutes == 0 {
+        if minutes == 0 && !takes_no_time(spec) {
             return Err(CaptureError::usage(format_layout_error(
                 specs,
                 &timeline,
@@ -719,7 +732,7 @@ fn compute_clock_preflight(
     let mut members = Vec::with_capacity(specs.len());
     for (idx, (spec, window)) in specs.iter().zip(laid.iter()).enumerate() {
         let minutes = (window.end - window.start).max(0) as u64;
-        if minutes == 0 {
+        if minutes == 0 && !takes_no_time(spec) {
             return Err(CaptureError::usage(format_layout_error(
                 specs,
                 &timeline,
@@ -1046,11 +1059,11 @@ pub(super) fn preflight_overlaps(
     let rows = collect_timed_rows(pre_stack_contents);
     let now_min = preflight.now_truncated.hour() as i64 * 60
         + preflight.now_truncated.minute() as i64;
-    let stack_start =
-        preflight.members.first().map(|m| m.start_min).unwrap_or(0);
-    let mut stack_end = preflight
-        .members
-        .last()
+    // The time the stack covers. Members that take no time cover nothing, and
+    // one filed before midnight must not hide the end of the member before it.
+    let covering = || preflight.members.iter().filter(|m| m.minutes > 0);
+    let stack_start = covering().map(|m| m.start_min).min().unwrap_or(0);
+    let stack_end = covering()
         .map(|m| {
             if m.end_min == 0 && m.start_min != 0 {
                 1440
@@ -1058,10 +1071,8 @@ pub(super) fn preflight_overlaps(
                 m.end_min
             }
         })
+        .max()
         .unwrap_or(0);
-    if stack_end == 0 && stack_start != 0 {
-        stack_end = 1440;
-    }
     // Closed-row fates from the union of all stack windows.
     let mut fates: Vec<(usize, ClosedFate)> = Vec::new();
     for (idx, row) in rows.iter().enumerate() {

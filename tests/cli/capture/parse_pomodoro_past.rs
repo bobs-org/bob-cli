@@ -33,7 +33,7 @@ fn past_parse_reports_full_contract_and_grammar_14() {
     // Single unnamed past.
     let one = parse("x=3");
     assert_eq!(one["schema_version"], 1);
-    assert_eq!(one["grammar"], 66);
+    assert_eq!(one["grammar"], 67);
     assert_eq!(one["mode"], "pomodoro_past");
     assert_eq!(one["body"], "x=3");
     assert_eq!(one["section"], serde_json::Value::Null);
@@ -137,9 +137,33 @@ fn past_parse_reports_full_contract_and_grammar_14() {
 }
 
 #[test]
+fn past_parse_accepts_a_zero_count() {
+    for (typed, name) in [
+        ("x=0", serde_json::Value::Null),
+        ("x=fix0", serde_json::json!("FIX")),
+        ("x=0fix", serde_json::json!("FIX")),
+    ] {
+        let value = parse(typed);
+        assert_eq!(value["mode"], "pomodoro_past", "{typed}");
+        assert_eq!(value["diagnostics"], serde_json::json!([]), "{typed}");
+        assert_eq!(value["pomodoro_past"]["name"], name, "{typed}");
+        assert_eq!(value["pomodoro_past"]["blocks"], 0, "{typed}");
+        assert_eq!(value["pomodoro_past"]["minutes"], 0, "{typed}");
+        let counted = parse(&typed.replace('0', "1"));
+        assert_eq!(value["spans"], counted["spans"], "{typed}");
+    }
+    // Repair and selection still parse; capture itself refuses the `!`.
+    let value = parse("x=0!=1");
+    assert_eq!(value["diagnostics"], serde_json::json!([]));
+    assert_eq!(value["pomodoro_past"]["blocks"], 0);
+    assert_eq!(value["pomodoro_past"]["repair"], true);
+    assert_eq!(value["pomodoro_past"]["close"]["raw"], "1");
+}
+
+#[test]
 fn past_parse_reports_existing_task_lineup_and_link_spans() {
     let parsed = parse("x=lunch~1130 @love:lunch ^love:errands");
-    assert_eq!(parsed["grammar"], 66);
+    assert_eq!(parsed["grammar"], 67);
     assert_eq!(parsed["mode"], "pomodoro_past");
     assert_eq!(
         parsed["pomodoro_past"]["links"],
@@ -196,8 +220,7 @@ fn past_parse_teaching_errors_and_incomplete() {
         ("x=3fix2", "x=fix2"),
         ("x=deep-work", "x=#deep-work"),
         ("x=*3", "x==*3"),
-        ("x=0", "x=1"),
-        ("x=fix0", "x=fix1"),
+        ("x=build@0", "x=build0"),
         ("x=1!2", "x==1!2"),
         ("x=fix!2", "x=fix=!2"),
         ("x=3x", "x=3#"),

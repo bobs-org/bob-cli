@@ -256,7 +256,11 @@ pub(crate) fn plan_settle<S: HomeSource>(
         };
         let start = range.start_minutes as i32;
         let mut end = range.end_minutes as i32;
-        if end <= start {
+        if end == start {
+            // Equal endpoints take no time, so they block nothing.
+            continue;
+        }
+        if end < start {
             end += 24 * 60;
         }
         // Only same-day spans trim today's clusters.

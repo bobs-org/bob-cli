@@ -447,6 +447,13 @@ pub(crate) struct MemberLength {
     pub(crate) remaining_stretch: bool,
 }
 
+impl MemberLength {
+    /// A typed `0` count: the member marks the cursor and takes no time.
+    fn takes_no_time(&self) -> bool {
+        self.typed && self.requested_minutes == 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cut {
     Now,
@@ -460,6 +467,18 @@ pub(crate) struct Laid {
     pub(crate) end: i64,
     pub(crate) requested_minutes: u64,
     pub(crate) cut: Option<Cut>,
+}
+
+impl Laid {
+    /// A window that takes no time at `cursor`.
+    fn mark(cursor: i64) -> Self {
+        Self {
+            start: cursor,
+            end: cursor,
+            requested_minutes: 0,
+            cut: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +510,11 @@ fn layout_forward(
     let mut cursor = pin.at;
     let mut laid = Vec::with_capacity(members.len());
     for (member_index, member) in members.iter().enumerate() {
+        // A zero needs no room, so it fits exactly at the limit too.
+        if member.takes_no_time() && cursor <= limit {
+            laid.push(Laid::mark(cursor));
+            continue;
+        }
         if cursor >= limit {
             return Err(LayoutError::PastLimit {
                 member: member_index,
@@ -566,6 +590,10 @@ fn layout_backward(
     let mut reversed = Vec::with_capacity(members.len());
     for member_index in (0..members.len()).rev() {
         let member = members[member_index];
+        if member.takes_no_time() {
+            reversed.push(Laid::mark(cursor));
+            continue;
+        }
         let requested = minutes_i64(member.requested_minutes, member_index)?;
         let room_to_edge = cursor.saturating_sub(pin.far_edge);
         let mut start = if member.remaining_stretch {
@@ -978,6 +1006,52 @@ mod tests {
         assert_eq!(
             layout_run(&no_room, &[one(5, false)]),
             Err(LayoutError::NoRoom { member: 0 })
+        );
+    }
+
+    #[test]
+    fn a_typed_zero_marks_the_cursor_in_both_directions() {
+        let day = timeline(EXAMPLE, 553);
+        let spans = |pin: &Pin, members: &[MemberLength]| {
+            layout_run(pin, members)
+                .unwrap()
+                .iter()
+                .map(|laid| {
+                    assert_eq!(laid.cut, None);
+                    (laid.start, laid.end)
+                })
+                .collect::<Vec<_>>()
+        };
+        let zero = one(0, true);
+        let start = day.resolve(SegmentQuery::Start(2)).unwrap();
+        assert_eq!(
+            spans(&start, &[zero, one(5, true), zero, one(5, true), zero]),
+            [(480, 480), (480, 485), (485, 485), (485, 490), (490, 490)]
+        );
+        let end = day.resolve(SegmentQuery::End(2)).unwrap();
+        assert_eq!(
+            spans(&end, &[zero, one(5, true), zero, one(5, true), zero]),
+            [(500, 500), (500, 505), (505, 505), (505, 510), (510, 510)]
+        );
+        // Exactly at the forward limit a zero fits and nothing else does.
+        let tail = day.resolve(SegmentQuery::Tail).unwrap();
+        assert_eq!(
+            spans(&tail, &[one(15, true), zero, zero]),
+            [(540, 555), (555, 555), (555, 555)]
+        );
+        for late in [one(5, true), one(25, false), one(0, false)] {
+            assert_eq!(
+                layout_run(&tail, &[one(15, true), zero, late]),
+                Err(LayoutError::PastLimit { member: 2 })
+            );
+        }
+        let past = Pin {
+            at: 556,
+            ..tail.clone()
+        };
+        assert_eq!(
+            layout_run(&past, &[zero]),
+            Err(LayoutError::PastLimit { member: 0 })
         );
     }
 

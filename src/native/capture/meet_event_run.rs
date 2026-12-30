@@ -509,7 +509,8 @@ pub(crate) fn bare_start_final_interval_with<V: CloseVault + ?Sized>(
     Ok((provisional_start, provisional_end))
 }
 
-/// End, on the day's timeline, of today's latest closed timed session.
+/// End, on the day's timeline, of today's latest closed timed session. Rows
+/// with equal endpoints take no time, so they never move a MEET's start.
 fn latest_closed_end(contents: &str) -> Option<i32> {
     let scan = capture_pomodoros::scan(contents);
     let lines = line_spans(contents);
@@ -523,6 +524,9 @@ fn latest_closed_end(contents: &str) -> Option<i32> {
             let range = parse_adjustment_range(text)?;
             let start = i32::try_from(range.start_minutes).ok()?;
             let mut end = i32::try_from(range.end_minutes).ok()?;
+            if end == start {
+                return None;
+            }
             if end < start {
                 end += 24 * 60;
             }

@@ -133,9 +133,11 @@ fn scan_line_with_positions(
         }
         fn is_glued_drawer_or_r3_hash(body: &str, sigil: usize) -> bool {
             // Find the whitespace-delimited token containing this `#`.
+            // Step over the whole space: it can be wider than one byte, like
+            // the no-break space Option-Space types on a Mac.
             let token_start = body[..sigil]
                 .rfind(|c: char| c.is_whitespace())
-                .map(|i| i + 1)
+                .map(|i| i + char_len(body, i))
                 .unwrap_or(0);
             let token_end = body[sigil..]
                 .find(|c: char| c.is_whitespace())

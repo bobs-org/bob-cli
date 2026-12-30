@@ -112,6 +112,7 @@ mod pomodoro_past;
 mod pomodoro_past_clock;
 mod pomodoro_past_links;
 mod pomodoro_past_segment;
+mod pomodoro_past_zero;
 mod pomodoro_reset;
 mod pomodoro_shift;
 mod pomodoro_split;

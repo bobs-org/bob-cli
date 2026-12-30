@@ -107,6 +107,33 @@ fn settle_single_ended_off_clock_event() {
 }
 
 #[test]
+fn settle_ignores_sessions_that_took_no_time() {
+    let temp = TempDir::new("bob-cli-settle-zero-session");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_vault(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch #offclock [type:: MEET] ^lunch\n",
+            "\n## Pomodoros\n\n",
+            "- [x] (**0000-0000** [t:: 0m]) — QUESTION\n",
+            "- [x] (**1230-1230** [t:: 0m]) — QUESTION\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch]]\n",
+        ),
+    );
+    let json = settle_json(&vault, &daily, "2026-07-16 13:00");
+    assert_eq!(json["settled"][0]["minutes"], 60, "{json}");
+    let after = fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1200-1300** [off:: 60m]) — MEET"),
+        "{after}"
+    );
+}
+
+#[test]
 fn settled_meet_children_follow_the_note_indent_unit() {
     for (label, indent) in [("tabs", "\t"), ("two-spaces", "  ")] {
         let temp = TempDir::new(&format!("bob-cli-settle-indent-{label}"));

@@ -396,8 +396,8 @@ is eligible when it is a closed, child-bearing Pomodoro with the canonical
 `- [x] (**SSSS-EEEE** [t:: Nm]) — NAME` or
 `- [x] (**SSSS-EEEE** [off:: Nm]) — NAME` header. The bounds are four-digit
 same-day times, the duration is plain minutes, and the non-empty name has no
-trailing block ID. Open rows, placeholders, legacy bare spans, stopwatch or
-extra metadata, childless rows, and MEET rows stay unchanged.
+trailing block ID. Open rows, placeholders, legacy bare spans, rows whose start
+and end are the same minute, stopwatch or extra metadata, childless rows, and MEET rows stay unchanged.
 
 Adjacent eligible rows coalesce only when no other Pomodoro or nonblank
 column-zero line intervenes, the first end time exactly touches the next start,

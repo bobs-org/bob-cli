@@ -113,7 +113,7 @@ pub(crate) fn split_past_token(raw_token: &str) -> Option<PastSplit> {
 /// segment suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PastEValid {
-    /// Block count (default 5 when untyped).
+    /// Block count (default 5 when untyped; a typed `0` takes no time).
     pub(crate) blocks: u32,
     /// True when a count was typed (via `D` or `@D`).
     pub(crate) blocks_typed: bool,
@@ -259,7 +259,7 @@ pub(crate) fn validate_past_e(
         let at_count = if digits == 0 {
             "3"
         } else if after_at[..digits].trim_start_matches('0').is_empty() {
-            "1"
+            "0"
         } else {
             &after_at[..digits]
         };
@@ -359,18 +359,12 @@ pub(crate) fn validate_past_e(
             "`{raw_token}` gives the timing twice; keep one: `x={leading}{raw_name}{suffix}` or `x={raw_name}{trailing_text}{suffix}`"
         ));
     }
-    // Effective block count: the leading `N` or the trailing `N`.
+    // Effective block count: the leading `N` or the trailing `N`. A typed
+    // `0` is a count too: it records the minute reached and takes no time.
     let count_range = trailing.or((d_end > 0).then_some((0, d_end)));
     let blocks = match count_range {
         None => 5,
         Some((start, end)) => match e[start..end].parse::<u64>() {
-            Ok(0) => {
-                let rewrite =
-                    format!("x={}1{}{suffix}", &e[..start], &e[end..]);
-                return PastEOutcome::Invalid(format!(
-                    "a past Pomodoro needs at least one block: `{raw_token}` records nothing, write `{rewrite}`"
-                ));
-            }
             Ok(value) => match u32::try_from(value) {
                 Ok(blocks) => blocks,
                 Err(_) => {
@@ -436,6 +430,32 @@ pub(crate) fn partial_clock_suffix_range(
         }
         _ => None,
     }
+}
+
+/// True when the count before a segment suffix is a typed `0`
+/// (`x=question0~`), so the session takes no time wherever it lands.
+/// `segment_start` is the suffix's `~`, relative to the token. Digits inside
+/// a quoted name and digits of the suffix itself are never counts.
+pub(crate) fn takes_no_time_before_segment(
+    raw_token: &str,
+    split: &PastSplit,
+    segment_start: usize,
+) -> bool {
+    let Some(prefix) = segment_start
+        .checked_sub(2)
+        .and_then(|end| split.e_raw.get(..end))
+    else {
+        return false;
+    };
+    let before = PastSplit {
+        e_raw: prefix.to_string(),
+        e_end: segment_start,
+        ..split.clone()
+    };
+    matches!(
+        validate_past_e(raw_token, &before),
+        PastEOutcome::Valid(valid) if valid.blocks_typed && valid.blocks == 0
+    )
 }
 
 /// A lexed past name. `start..end` is relative to `E`: the name only for a

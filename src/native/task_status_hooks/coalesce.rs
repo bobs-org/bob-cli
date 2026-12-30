@@ -316,7 +316,9 @@ fn parse_header(line: &str) -> Option<Header> {
 
     let start_minutes = parse_hhmm(&start)?;
     let end_minutes = parse_hhmm(&end)?;
-    if start_minutes > end_minutes {
+    // Overnight rows never join. Neither do rows that take no time: they carry
+    // no credit to compare, so each keeps its own header and links.
+    if start_minutes >= end_minutes {
         return None;
     }
     let minutes = minutes_text.parse::<u32>().ok()?;
@@ -765,6 +767,14 @@ mod tests {
             (
                 "- [x] (**0900-0905** [t:: 5m]) — FIX\n  - [[bob#^x]]\n- [x] (**0905-0910** [t:: 5m]) — FIX\n\t- [[bob#^y]]\n",
                 "indentation",
+            ),
+            (
+                "- [x] (**0900-0900** [t:: 0m]) — FIX\n  - [[bob#^x]]\n- [x] (**0900-0900** [t:: 0m]) — FIX\n  - [[bob#^y]]\n",
+                "two rows that took no time",
+            ),
+            (
+                "- [x] (**0900-0905** [t:: 5m]) — FIX\n  - [[bob#^x]]\n- [x] (**0905-0905** [t:: 0m]) — FIX\n  - [[bob#^x]]\n",
+                "a row that took no time after one that did",
             ),
         ];
         for (rows, label) in cases {

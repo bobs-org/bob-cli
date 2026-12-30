@@ -85,6 +85,24 @@ fn marker_offsets_survive_unicode_and_escaped_text() {
 }
 
 #[test]
+fn a_wide_space_before_a_marker_never_splits_a_character() {
+    // Option-Space on a Mac types U+00A0, which is two bytes wide, and
+    // U+3000 is three.
+    for space in ['\u{a0}', '\u{3000}'] {
+        let raw = format!("Fix it{space}#fix");
+        let parse = editor(&raw);
+        let start = raw.len() - "#fix".len();
+        assert_eq!(parse.body, "Fix it", "{raw:?}");
+        assert_eq!(task_type_spans(&parse), vec![(start, raw.len())]);
+        assert!(parse.diagnostics.is_empty(), "{raw:?}");
+
+        for raw in [format!("{space}#fix"), format!("[{space}#")] {
+            editor(&raw);
+        }
+    }
+}
+
+#[test]
 fn incomplete_marker_needs_a_task_type_without_a_diagnostic() {
     for raw in ["Fix it #\"", "Fix it #\"DEEP", "Fix it #"] {
         let parse = editor(raw);

@@ -348,7 +348,7 @@ junk inbox task; accepting the picked task inserts its `!<note>:<block-id>` \
 token. JSON reports kind `task_complete` with an additive `task_complete` \
 object. Pass `-T/--took` with one answer (`0`, or a duration from the `x=` \
 grammar such as `1`, `3!`, `2~1245`, or `fix2`) to record that close's past \
-Pomodoro for the one `!note:id` item; without `-T` the close is unchanged. \
+Pomodoro (a bare `0` records none; `fix0` records one that takes no time) for the one `!note:id` item; without `-T` the close is unchanged. \
 Single-quote the argument: zsh history-expands `!`.\n\n\
 Append `&note:block-id` to make the captured task depend on an existing \
 task (`&foo:bar`; quote notes with spaces: `&\"Shopping List\":milk`). \
@@ -406,7 +406,9 @@ running session, `++[N]`/`--[N]` shifts it, and `x` stops the running one. \
 Mnemonic: `=` starts now, `x` stops now, `Nx` stops at N blocks, and `x=` records what already \
 happened. Before `x`: 5-minute blocks · after `x`: task numbers. A whole-item `x=` token records past work (`x=3`, `x=build`, \
 `x=build2 x=fix3`) ending at the next five-minute boundary; stack members \
-fill earlier windows backward. It never changes a running session, and `!` \
+fill earlier windows backward. A count of 0 (`x=question0`) records a session \
+that takes no time, such as `2215-2215`, so its links stay in the daily note. \
+It never changes a running session, and `!` \
 only permits trimming one edge of a closed row. Session operators may share one line when whitespace \
 separates them: `+2 x` means `+2`, blank line, `x`, and `x =` closes \
 then starts the next session. Quote `=` items in zsh, which expands a \

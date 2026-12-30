@@ -203,7 +203,10 @@ mod type_marker;
 /// beneath a task's first line (equal to inline tails), changes
 /// `expand_sase_directive` and `auto_apply.lead` to write that indented line,
 /// and attaches a `Make recipe line` rewrite to refused child `- %sase:` bullets.
-pub(crate) const GRAMMAR_REVISION: u32 = 66;
+/// Grammar 67 accepts a typed `0` as an `x=` block count (`x=question0`,
+/// `x=0question`, `x=0`): the session is recorded and takes no time. It was
+/// `invalid_pomodoro_past` before.
+pub(crate) const GRAMMAR_REVISION: u32 = 67;
 
 #[cfg(test)]
 mod tests;
@@ -229,6 +232,7 @@ pub(crate) use self::completion::completion_field_at_with;
 pub(crate) use self::completion::drawer_bullet_completion_at;
 pub(crate) use self::completion::merge_in_completion_role;
 pub(crate) use self::completion::notebook_section_bullet_completion_at;
+pub(crate) use self::completion::past_segment_takes_no_time;
 pub(crate) use self::completion::pomodoro_start_override_at;
 pub(crate) use self::completion::project_task_block_id_detail;
 pub(crate) use self::completion::project_task_move_detail;

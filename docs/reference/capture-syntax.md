@@ -148,7 +148,7 @@ prose (`Plan +5`, `= foo`) stay text. Uppercase `X` never closes.
 | `x=3-1`, `x=-2`, `x=3-` | No past offsets; write `x=3~1` or drop the dash (`x=3`) |
 | `x=NAME@N`, `x=<N>#BARE` | Retired past spellings; write `x=fix3` or `x=3fix` |
 | `x=*3`, `x=1!2` | Put close modifiers after a second `=` (`x==*3`, `x==1!2`) |
-| `x=0`, `x=build@0` | Need at least one block: `x=1`, `x=build1` |
+| `x=question0!` | `0` trims nothing; drop the `!` |
 | `x=/build`, `x=*build` | `x=` cannot split or merge a session |
 | `x=fix!2` | Use `x=fix=!2`; to repair too, use `x=fix!=!2` |
 | `x=3x` | Close-shaped name: write `x=3#x` |
@@ -163,7 +163,8 @@ Contract: [Retired close spellings](../capture.md#retired-close-spellings).
 five-minute blocks; `s` places it on today's timeline; `X` selects task outcomes.
 Counts flank bare names (`x=3fix`, `x=fix3`); names with `-`, trailing digits
 or `+`, or resembling close commands need `#` (`x=#c++`). Without `s`, records stack backward
-from the next five-minute boundary, defaulting to 25 minutes. `!` permits
+from the next five-minute boundary, defaulting to 25 minutes.
+`x=question0` [takes no time](../capture.md#sessions-that-take-no-time). `!` permits
 trimming older closed edges, never erasing or splitting rows.
 
 | Form | Placement |

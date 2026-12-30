@@ -1134,6 +1134,58 @@ fn pomodoro_start_name_field(
     })
 }
 
+/// An item's leading `x=` token whose `E` ends in a segment suffix.
+struct PastSegmentToken<'a> {
+    token: &'a str,
+    /// Offset of the token in the draft.
+    token_start: usize,
+    split: super::past::PastSplit,
+    /// The suffix, relative to the token.
+    segment: (usize, usize),
+}
+
+fn past_segment_token<'a>(
+    item: &CaptureItem<'a>,
+) -> Option<PastSegmentToken<'a>> {
+    let parent = item.lines.first()?;
+    let text = parent.raw.text.trim_start();
+    let token_len = super::item::past_token_len(text)?;
+    let token = &text[..token_len];
+    let token_start = parent.raw.start + parent.raw.text.len() - text.len();
+    let split = super::past::split_past_token(token)?;
+    let segment = match super::past::validate_past_e(token, &split) {
+        super::past::PastEOutcome::Valid(valid) => valid.segment_range?,
+        _ => super::past::partial_clock_suffix_range(token, &split)?,
+    };
+    Some(PastSegmentToken {
+        token,
+        token_start,
+        split,
+        segment,
+    })
+}
+
+/// True when the `x=` token whose segment suffix starts at `segment_start`
+/// has a typed `0` count (`x=question0~`). The picker then drops its
+/// `needs !` marks, because a session that takes no time never trims one.
+pub(crate) fn past_segment_takes_no_time(
+    raw_text: &str,
+    segment_start: usize,
+) -> bool {
+    split_capture_draft(raw_text)
+        .items
+        .iter()
+        .filter_map(past_segment_token)
+        .find(|found| found.token_start + found.segment.0 == segment_start)
+        .is_some_and(|found| {
+            super::past::takes_no_time_before_segment(
+                found.token,
+                &found.split,
+                found.segment.0,
+            )
+        })
+}
+
 /// Completion field for the segment suffix at the end of `E` (`~`, `~n`,
 /// `~n+`, `~~`, `~HHMM`, `~HHMM+`). The cursor must lie inside the suffix
 /// bytes (from its `~` through digits, `+`, or a second `~`, before `!` or
@@ -1145,17 +1197,12 @@ fn pomodoro_past_segment_field_at(
     item: &CaptureItem<'_>,
     cursor: usize,
 ) -> Option<CompletionField> {
-    let parent = item.lines.first()?;
-    let text = parent.raw.text.trim_start();
-    let token_len = super::item::past_token_len(text)?;
-    let token = &text[..token_len];
-    let token_start = parent.raw.start + parent.raw.text.len() - text.len();
-    let split = super::past::split_past_token(token)?;
-    let (seg_start_rel, seg_end_rel) =
-        match super::past::validate_past_e(token, &split) {
-            super::past::PastEOutcome::Valid(valid) => valid.segment_range?,
-            _ => super::past::partial_clock_suffix_range(token, &split)?,
-        };
+    let PastSegmentToken {
+        token,
+        token_start,
+        segment: (seg_start_rel, seg_end_rel),
+        ..
+    } = past_segment_token(item)?;
     let seg_start = token_start + seg_start_rel;
     let seg_end = token_start + seg_end_rel;
     if cursor < seg_start || cursor > seg_end {

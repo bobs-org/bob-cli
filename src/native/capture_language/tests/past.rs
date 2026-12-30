@@ -44,6 +44,14 @@ fn past_token_table_reports_expected_specs() {
         ("x=!=!", 5, false, None, true, "!"),
         ("x=3!=1", 3, true, None, true, "1"),
         ("x==0", 5, false, None, false, "0"),
+        // A typed `0` is a count that takes no time.
+        ("x=0", 0, true, None, false, ""),
+        ("x=00", 0, true, None, false, ""),
+        ("x=fix0", 0, true, Some("FIX"), false, ""),
+        ("x=0fix", 0, true, Some("FIX"), false, ""),
+        ("x=0#deep-work", 0, true, Some("DEEP-WORK"), false, ""),
+        ("x=0!=1", 0, true, None, true, "1"),
+        ("x=fix0=*3", 0, true, Some("FIX"), false, "*3"),
     ];
     for (typed, blocks, blocks_typed, name, repair, close_raw) in rows {
         let parsed = execute(typed).unwrap_or_else(|e| panic!("{typed}: {e}"));
@@ -76,6 +84,63 @@ fn past_token_table_reports_expected_specs() {
         assert_eq!(espec.close.raw, close_raw, "{typed}");
         assert_eq!(edit.section.as_deref(), name, "{typed}");
     }
+}
+
+#[test]
+fn past_zero_count_spans_and_stacks_like_any_count() {
+    for (zero, one) in [
+        ("x=0", "x=1"),
+        ("x=fix0", "x=fix1"),
+        ("x=0fix", "x=1fix"),
+        ("x=fix0~2", "x=fix1~2"),
+        ("x=0!=1", "x=1!=1"),
+    ] {
+        let zero = editor(zero);
+        let one = editor(one);
+        assert!(zero.diagnostics.is_empty(), "{:?}", zero.diagnostics);
+        assert_eq!(ranges(&zero), ranges(&one));
+        assert_eq!(editor_past(&zero).blocks, 0);
+    }
+    // It takes one position and adds nothing to its neighbours' offsets.
+    let draft = editor("x=fix1 x=question0 x=build2");
+    assert!(draft.diagnostics.is_empty(), "{:?}", draft.diagnostics);
+    let stacks: Vec<_> = draft
+        .items
+        .iter()
+        .map(|item| {
+            let stack = &item.pomodoro_past.as_ref().expect("past item").stack;
+            (stack.index, stack.size, stack.offset_blocks)
+        })
+        .collect();
+    assert_eq!(stacks, [(1, 3, 2), (2, 3, 2), (3, 3, 0)]);
+}
+
+#[test]
+fn past_segment_reads_the_count_before_the_suffix() {
+    use crate::native::capture_language::past_segment_takes_no_time;
+    for (draft, zero) in [
+        ("x=question0~", true),
+        ("x=0question~", true),
+        ("x=0~", true),
+        ("x=00~2+", true),
+        ("x=0#\"DEEP 1\"~~", true),
+        ("x=question0~08", true),
+        ("x=question1~", false),
+        ("x=question~", false),
+        ("x=~", false),
+        // Digits of the suffix or of a quoted name are not counts.
+        ("x=~0", false),
+        ("x=question~0", false),
+        ("x=#\"DEEP 0\"~", false),
+    ] {
+        let start = draft.find('~').expect("suffix");
+        assert_eq!(past_segment_takes_no_time(draft, start), zero, "{draft}");
+    }
+    // Each token of a draft is read on its own.
+    let draft = "x=fix1\n\nx=question0~";
+    let start = draft.rfind('~').expect("suffix");
+    assert!(past_segment_takes_no_time(draft, start));
+    assert!(!past_segment_takes_no_time(draft, 0));
 }
 
 #[test]
@@ -180,7 +245,9 @@ fn past_teaching_errors_name_token_and_rewrite() {
         ("x=fix@3", "x=fix3"),
         ("x=build@3", "x=build3"),
         ("x=build@", "x=build3"),
-        ("x=build@0", "x=build1"),
+        ("x=build@0", "x=build0"),
+        ("x=build@00~2", "x=build0~2"),
+        ("x=@0", "x=0"),
         ("x=@3", "x=3"),
         ("x=@", "x=3"),
         ("x=3@2", "x=3"),
@@ -198,10 +265,6 @@ fn past_teaching_errors_name_token_and_rewrite() {
         ("x=2#\"DEEP WORK\"@4", "x=4#\"DEEP WORK\""),
         ("x=#\"DEEP WORK\"@3", "x=3#\"DEEP WORK\""),
         ("x=*3", "x==*3"),
-        ("x=0", "x=1"),
-        ("x=fix0", "x=fix1"),
-        ("x=0fix", "x=1fix"),
-        ("x=0!=1", "x=1!=1"),
         ("x=1!2", "x==1!2"),
         ("x=!2", "x==!2"),
         ("x=fix!2", "x=fix=!2"),

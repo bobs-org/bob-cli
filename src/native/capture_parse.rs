@@ -490,7 +490,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 66` for the capture-language revision while \
+Success JSON reports `grammar: 67` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -504,7 +504,8 @@ canonical `tag` and its `hue` when the name is a catalog tag; bare `%o` and \
 set/clear edits on an explicit open `@route+id` target, alone or beside notes; \
 grammar 66 also accepts a standalone indented `%sase:` or `%sase!` recipe line \
 beneath a task's first line as equal to the inline tail (and attaches a \
-`Make recipe line` rewrite to a refused child `- %sase: …` bullet). Their raw payloads get \
+`Make recipe line` rewrite to a refused child `- %sase: …` bullet). Grammar 67 \
+accepts `0` as an `x=` block count (`x=question0`). Their raw payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
 mapping for marker offsets, structural indentation, and line endings; the `%sase:`, `%sase!`, \
 and unfinished `%sase` markers also get `directive` spans over the marker \
@@ -734,7 +735,7 @@ and block-ID spans: `@r:id=x1!2` and `^r:id=x1` stay 'pomodoro_link' (or \
 report `invalid_pomodoro_close` on the conflicting component or the precise \
 list range. A `@@` declaration never applies to close, `=`/`=<X>`, or \
 `=name` items, and neither is ever rewritten. \
-A whole-item `x=` past (`=` starts now, `x` stops now, `Nx` stops at N blocks, `x=` records what already happened: everything before the second `=` is time, everything after it is tasks) is lowercase only and must start an item or sit inside a same-line session chain; `X=3` and mid-body `Plan x=3` stay prose, while every `x=` token is claimed as valid, invalid, or unfinished, never prose. It reports mode 'pomodoro_past' with `section` carrying the typed name and a `pomodoro_past` object (`raw` exactly as typed, `name` (null when unnamed), `name_is_literal`, `blocks` (default 5), `minutes` (`blocks` times 5), `repair`, optional `segment` (`raw`, `kind` `tail`/`index`/`head`, optional 1-99 `index`, `edge` `start`/`end`), `stack` (`index` 1-based in typed order, `size`, `offset_blocks` summed from later members, plus `pin` `start`/`end` and `lead_blocks` summed from earlier members for pinned runs), and `close` in the existing close-spec shape including `log`). An optional segment suffix closes `E` (`x=~` starts where your last Pomodoro ended, `x=~n` starts at segment `n`, `x=~n+` ends at segment `n`, `x=~~` ends where your first Pomodoro starts); a run of `x=` items hangs from one place, so a start suffix goes on its first item and an end suffix on its last, and any other placement reports `invalid_pomodoro_past`. Names follow the `=name` rules: bare names need an ASCII letter, contain no `-`, do not end in a digit, and must not be close-shaped (digit-led needs `#`: `x=#2fa`; `x=2fa` starts FA for 10 minutes); a bare name takes one glued count on either side (`x=3fix`, `x=fix3`), and bytes `=name` rejects report its `Pomodoro name` wording; unquoted names end at `!`, `=`, `@`, `~`, `*`, `-`, and whitespace, while `#\"literal\"` quotes (straight or curly) canonicalize like `=#\"…\"`, match by key equality, and run through the closing quote (so `!`/`=` inside quotes are name content, not delimiters). The repair `!` binds to `E`, and everything after the second `=` goes to the close lexer unchanged (including `x=3=1,` needing `pomodoro_close_task` and `x= 2` needing `pomodoro_close_log_text`); an `x=` token counts as a close for chain ownership, inline entries, and child bullets. Spans cover `x=` plus a leading count (`pomodoro_past`), a trailing count (`pomodoro_past`), the name only (`pomodoro_name`), the suffix bytes (`pomodoro_past_segment`), the repair `!` (`pomodoro_past_repair`), the second `=` (`pomodoro_close`), plus the existing close sub-spans and `pomodoro_close_log_index` entries. Malformed `E` reports `invalid_pomodoro_past` (usage error from `bob capture`): past records have no offsets; a second count, zero count, close-shaped bare name, dashed bare name, retired `@` separator, redundant `#` prefix, malformed or misplaced segment suffix, or a second suffix in one run gets a teaching rewrite. Drop, park, and completion modifiers belong after a second `=`; `x=` cannot split or merge. Every rewrite preserves the typed count, name, repair `!`, and close part; oversized counts reuse the start `too large` wording; `x=#`/`x=3#`/`x=#\"DEEP` need `pomodoro_name`. \
+A whole-item `x=` past (`=` starts now, `x` stops now, `Nx` stops at N blocks, `x=` records what already happened: everything before the second `=` is time, everything after it is tasks) is lowercase only and must start an item or sit inside a same-line session chain; `X=3` and mid-body `Plan x=3` stay prose, while every `x=` token is claimed as valid, invalid, or unfinished, never prose. It reports mode 'pomodoro_past' with `section` carrying the typed name and a `pomodoro_past` object (`raw` exactly as typed, `name` (null when unnamed), `name_is_literal`, `blocks` (default 5; `0` takes no time), `minutes` (`blocks` times 5), `repair`, optional `segment` (`raw`, `kind` `tail`/`index`/`head`, optional 1-99 `index`, `edge` `start`/`end`), `stack` (`index` 1-based in typed order, `size`, `offset_blocks` summed from later members, plus `pin` `start`/`end` and `lead_blocks` summed from earlier members for pinned runs), and `close` in the existing close-spec shape including `log`). An optional segment suffix closes `E` (`x=~` starts where your last Pomodoro ended, `x=~n` starts at segment `n`, `x=~n+` ends at segment `n`, `x=~~` ends where your first Pomodoro starts); a run of `x=` items hangs from one place, so a start suffix goes on its first item and an end suffix on its last, and any other placement reports `invalid_pomodoro_past`. Names follow the `=name` rules: bare names need an ASCII letter, contain no `-`, do not end in a digit, and must not be close-shaped (digit-led needs `#`: `x=#2fa`; `x=2fa` starts FA for 10 minutes); a bare name takes one glued count on either side (`x=3fix`, `x=fix3`), and bytes `=name` rejects report its `Pomodoro name` wording; unquoted names end at `!`, `=`, `@`, `~`, `*`, `-`, and whitespace, while `#\"literal\"` quotes (straight or curly) canonicalize like `=#\"…\"`, match by key equality, and run through the closing quote (so `!`/`=` inside quotes are name content, not delimiters). The repair `!` binds to `E`, and everything after the second `=` goes to the close lexer unchanged (including `x=3=1,` needing `pomodoro_close_task` and `x= 2` needing `pomodoro_close_log_text`); an `x=` token counts as a close for chain ownership, inline entries, and child bullets. Spans cover `x=` plus a leading count (`pomodoro_past`), a trailing count (`pomodoro_past`), the name only (`pomodoro_name`), the suffix bytes (`pomodoro_past_segment`), the repair `!` (`pomodoro_past_repair`), the second `=` (`pomodoro_close`), plus the existing close sub-spans and `pomodoro_close_log_index` entries. Malformed `E` reports `invalid_pomodoro_past` (usage error from `bob capture`): past records have no offsets; a second count, close-shaped bare name, dashed bare name, retired `@` separator, redundant `#` prefix, malformed or misplaced segment suffix, or a second suffix in one run gets a teaching rewrite. Drop, park, and completion modifiers belong after a second `=`; `x=` cannot split or merge. Every rewrite preserves the typed count, name, repair `!`, and close part; oversized counts reuse the start `too large` wording; `x=#`/`x=3#`/`x=#\"DEEP` need `pomodoro_name`. \
 A '@^id@' marker already carries the project-note intent: it reports mode \
 'project_note' with a 'route' need until the \
 route is typed. A '@:id@' marker is the offer form: it reports mode \
@@ -6598,7 +6599,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 66);
+        assert_eq!(value["grammar"], 67);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6672,7 +6673,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 66);
+        assert_eq!(value["grammar"], 67);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7531,7 +7532,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 66);
+        assert_eq!(value["grammar"], 67);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

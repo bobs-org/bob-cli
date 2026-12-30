@@ -61,6 +61,16 @@
       "expected_off_clock": false
     },
     {
+      "id": "late-join-ignores-a-session-that-took-no-time",
+      "now": "2026-11-01 13:15:00",
+      "token": "=",
+      "day": "## Events\n- [ ] #task **1300-1400** Review ^review\n\n## Pomodoros\n- [x] (**1250-1310** [t:: 20m]) — BOB\n- [x] (**1315-1315** [t:: 0m]) — QUESTION\n- [ ] () — MEET\n  - [[#^review]]\n",
+      "expected_day": "## Events\n- [ ] #task **1300-1400** Review ^review\n\n## Pomodoros\n- [x] (**1250-1310** [t:: 20m]) — BOB\n- [x] (**1315-1315** [t:: 0m]) — QUESTION\n- [ ] (**1310-1400** [t:: 50m]) — MEET\n  - [[#^review]]\n",
+      "expected_span": "1310-1400",
+      "expected_source": "calendar",
+      "expected_off_clock": false
+    },
+    {
       "id": "running-event-starts-at-its-own-start",
       "now": "2026-11-01 13:15:00",
       "token": "=",
