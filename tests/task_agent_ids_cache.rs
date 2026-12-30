@@ -324,7 +324,7 @@ fn an_agent_note_change_reaches_every_picker_and_its_loss_keeps_the_line() {
     check(json!(["sase-281", "k3", "sase-7"]));
     let cache = harness.cache_file("agent-note-facts");
     let envelope = harness.read_envelope(&cache);
-    assert_eq!(envelope["namespace_schema"], 1);
+    assert_eq!(envelope["namespace_schema"], 2);
     assert_eq!(envelope["files"].as_object().unwrap().len(), 2);
 
     // Only the agent note changes, so the cached task rows stay as they are.

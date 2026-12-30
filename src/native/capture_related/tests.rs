@@ -860,6 +860,7 @@ fn cosine_is_symmetric_on_identical_titles() {
         status_symbol: ' ',
         status_name: "Todo".into(),
         status_type: "TODO",
+        status_type_enum: crate::native::note_tasks::TaskStatusType::Todo,
         closed: None,
         route: "dev".into(),
         locator: "dev".into(),
@@ -871,6 +872,7 @@ fn cosine_is_symmetric_on_identical_titles() {
         block_id_suggestions: Vec::new(),
         created: None,
         open: true,
+        agent: crate::native::task_link_marks::TaskAgentFacts::default(),
     };
     let scores = score::cosine_scores(&left, std::slice::from_ref(&right));
     assert!(scores[0] > 0.99, "{}", scores[0]);
@@ -1087,5 +1089,98 @@ fn notebook_notes_have_no_similar_band_while_mixed_drafts_keep_task_rows() {
     assert!(
         !mixed.items[0].matches.is_empty(),
         "task row keeps its band: {mixed:?}"
+    );
+}
+
+#[test]
+fn draft_related_shares_agent_notes_across_items_and_omits_closed_and_record_marks(
+) {
+    let (temp, config) = record_vault();
+    write_file(
+        &config,
+        "\
+timezone: UTC
+agents:
+  writer: apollo
+  machines:
+    - name: apollo
+      label: rendezvous server
+      color: orange
+",
+    );
+    write_file(
+        &temp.path().join("agents/2026/shared-run.md"),
+        "---\nagent: shared-run\nrun: run-s\norigin: dispatch\nstate: review\ndispatch_host: apollo\nevidence: 2\n---\n",
+    );
+    write_file(
+        &temp.path().join("agents/2026/closed-run.md"),
+        "---\nagent: closed-run\nrun: run-c\norigin: dispatch\nstate: needs_you\ndispatch_host: apollo\nevidence: 0\n---\n",
+    );
+    write_file(
+        &temp.path().join("dev.md"),
+        &area_note(
+            "Dev",
+            concat!(
+                "- [/] #task Install new UPS battery [[agents/2026/shared-run|🤖 shared-run]] ^ups\n",
+                "- [*] #task Replace backup UPS inverter [[agents/2026/shared-run|🤖 shared-run]] ^inverter\n",
+                "- [x] #task Retire old office printer [[agents/2026/closed-run|🤖 closed-run]] [completion:: 2026-10-19] ^printer\n",
+            ),
+        ),
+    );
+    age_tree(temp.path());
+    let cache_home = temp.path().join(".cache");
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-10-20 12:00:00"))),
+        ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+        ("BOB_NO_CACHE", None),
+    ]);
+    crate::native::task_link_marks::picker::reset_agent_note_body_opens(
+        temp.path(),
+    );
+
+    let draft = "Install new UPS battery @dev\n\nReplace backup UPS inverter @dev\n\nRetire old office printer @dev\n\nNinja Sushi Bar @eat/";
+    let result = super::draft::draft_related(&super::DraftRequest {
+        bob_dir: temp.path().to_path_buf(),
+        days: 30,
+        limit: 5,
+        draft: draft.to_string(),
+    });
+    assert_eq!(result.items.len(), 4, "{result:?}");
+
+    let ups_json =
+        serde_json::to_value(&result.items[0].matches[0]).expect("ups json");
+    assert_eq!(ups_json["title"], "Install new UPS battery");
+    assert_eq!(ups_json["marks"][0]["badge"], "check");
+    assert_eq!(ups_json["marks"][0]["text"], "@apollo");
+
+    let inv_json = serde_json::to_value(&result.items[1].matches[0])
+        .expect("inverter json");
+    assert_eq!(inv_json["title"], "Replace backup UPS inverter");
+    assert_eq!(inv_json["marks"][0]["badge"], "check");
+
+    let closed_json =
+        serde_json::to_value(&result.items[2].matches[0]).expect("closed json");
+    assert_eq!(closed_json["band"], "closed_duplicate");
+    assert!(
+        closed_json.get("marks").is_none(),
+        "closed duplicate must omit marks: {closed_json}"
+    );
+
+    let record_json =
+        serde_json::to_value(&result.items[3].matches[0]).expect("record json");
+    assert_eq!(record_json["scope"], "record");
+    assert!(
+        record_json.get("marks").is_none(),
+        "record match must omit marks: {record_json}"
+    );
+
+    // The shared agent note opened once across two matching items, and the
+    // closed task's agent note was never opened.
+    assert_eq!(
+        crate::native::task_link_marks::picker::agent_note_body_opens(
+            temp.path()
+        ),
+        vec!["agents/2026/shared-run.md".to_string()]
     );
 }

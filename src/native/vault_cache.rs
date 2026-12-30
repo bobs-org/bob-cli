@@ -169,6 +169,64 @@ where
         SystemTime::now,
         ob::try_admit_cache_write,
         false,
+        false,
+        parse,
+    )
+}
+
+/// Subset-retaining lenient variant for callers that only need a slice of a
+/// shared namespace (for example, linked agent notes of returned open rows).
+///
+/// Previously cached entries outside `paths` stay in the envelope instead of
+/// being evicted, and an unchanged subset never triggers a cache rewrite.
+pub(crate) fn load_namespace_subset_lenient<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_lenient_at(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        ob::try_admit_cache_write,
+        false,
+        true,
+        parse,
+    )
+}
+
+/// Read-only variant of [`load_namespace_subset_lenient`]: reuses warm
+/// entries and never writes cache files.
+pub(crate) fn load_namespace_subset_lenient_read_only<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_lenient_at::<T, ()>(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        || None,
+        true,
+        true,
         parse,
     )
 }
@@ -198,8 +256,51 @@ where
         SystemTime::now,
         || None,
         true,
+        false,
         parse,
     )
+}
+
+#[cfg(test)]
+static NAMESPACE_BODY_OPENS: std::sync::LazyLock<
+    std::sync::Mutex<BTreeMap<(PathBuf, String), Vec<String>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+#[cfg(test)]
+fn record_body_open(vault: &Path, namespace: &str, relative: &str) {
+    let key_vault =
+        fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
+    let mut map = NAMESPACE_BODY_OPENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    map.entry((key_vault, namespace.to_owned()))
+        .or_default()
+        .push(relative.to_owned());
+}
+
+#[cfg(test)]
+pub(crate) fn reset_namespace_body_opens(vault: &Path, namespace: &str) {
+    let key_vault =
+        fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
+    let mut map = NAMESPACE_BODY_OPENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    map.remove(&(key_vault, namespace.to_owned()));
+}
+
+#[cfg(test)]
+pub(crate) fn namespace_body_opens(
+    vault: &Path,
+    namespace: &str,
+) -> Vec<String> {
+    let key_vault =
+        fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
+    let map = NAMESPACE_BODY_OPENS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    map.get(&(key_vault, namespace.to_owned()))
+        .cloned()
+        .unwrap_or_default()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -212,6 +313,7 @@ fn load_namespace_lenient_at<T, Admission>(
     mut clock: impl FnMut() -> SystemTime,
     mut admit_cache_write: impl FnMut() -> Option<Admission>,
     read_only: bool,
+    retain_unrequested: bool,
     mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
 ) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
 where
@@ -232,13 +334,17 @@ where
     }
 
     if bypassed() {
-        return Ok(parse_inventory_lenient(vault, paths, &mut parse));
+        return Ok(parse_inventory_lenient(
+            vault, paths, namespace, &mut parse,
+        ));
     }
 
     let canonical_vault = fs::canonicalize(vault).ok();
     let build = BuildIdentity::current();
     let (Some(canonical_vault), Some(build)) = (canonical_vault, build) else {
-        return Ok(parse_inventory_lenient(vault, paths, &mut parse));
+        return Ok(parse_inventory_lenient(
+            vault, paths, namespace, &mut parse,
+        ));
     };
     let vault_identity = canonical_vault.to_string_lossy().into_owned();
     let input_sha256 = digest(input_fingerprint);
@@ -275,6 +381,8 @@ where
             let cached = session.peek(&relative);
             if cached.is_none() {
                 // Nothing can be reused or persisted: parse exactly as bypass.
+                #[cfg(test)]
+                record_body_open(vault, namespace, &relative);
                 match fs::read(path) {
                     Ok(contents) => match parse(path, &relative, &contents) {
                         Ok(facts) => {
@@ -296,6 +404,8 @@ where
                 continue;
             }
 
+            #[cfg(test)]
+            record_body_open(vault, namespace, &relative);
             let contents = match fs::read(path) {
                 Ok(contents) => contents,
                 Err(error) => {
@@ -330,6 +440,8 @@ where
         }
 
         let read_started = clock();
+        #[cfg(test)]
+        record_body_open(vault, namespace, &relative);
         let contents = (|| -> Result<Vec<u8>, CacheError> {
             let mut file = File::open(path)
                 .map_err(|error| CacheError::new(path, error))?;
@@ -388,7 +500,7 @@ where
         return Ok((output, errors));
     }
 
-    persist_session(
+    persist_session_with_policy(
         session,
         namespace,
         namespace_schema,
@@ -397,6 +509,7 @@ where
         build,
         &cache_root,
         &cache_path,
+        retain_unrequested,
         &mut admit_cache_write,
     );
     Ok((output, errors))
@@ -694,6 +807,7 @@ fn parse_inventory<T>(
 fn parse_inventory_lenient<T>(
     vault: &Path,
     paths: &[PathBuf],
+    namespace: &str,
     parse: &mut impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
 ) -> (BTreeMap<String, Vec<T>>, Vec<CacheError>) {
     let mut output = BTreeMap::new();
@@ -710,6 +824,9 @@ fn parse_inventory_lenient<T>(
             }
         };
         let relative = relative_path.to_string_lossy().replace('\\', "/");
+        #[cfg(test)]
+        record_body_open(vault, namespace, &relative);
+        let _ = namespace;
         let contents = match fs::read(path) {
             Ok(contents) => contents,
             Err(error) => {
@@ -856,6 +973,7 @@ fn load_valid_envelope<T: DeserializeOwned>(
         .then_some(envelope)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn persist_session<T, Admission>(
     session: EnvelopeSession<T>,
     namespace: &str,
@@ -869,8 +987,48 @@ fn persist_session<T, Admission>(
 ) where
     T: Serialize,
 {
-    if !session.needs_persist() {
+    persist_session_with_policy(
+        session,
+        namespace,
+        namespace_schema,
+        vault_identity,
+        input_sha256,
+        build,
+        cache_root,
+        cache_path,
+        false,
+        admit_cache_write,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_session_with_policy<T, Admission>(
+    session: EnvelopeSession<T>,
+    namespace: &str,
+    namespace_schema: u32,
+    vault_identity: String,
+    input_sha256: String,
+    build: BuildIdentity,
+    cache_root: &Path,
+    cache_path: &Path,
+    retain_unrequested: bool,
+    admit_cache_write: &mut impl FnMut() -> Option<Admission>,
+) where
+    T: Serialize,
+{
+    let needs_persist = if retain_unrequested {
+        session.changed
+    } else {
+        session.needs_persist()
+    };
+    if !needs_persist {
         return;
+    }
+    let mut files = session.entries;
+    if retain_unrequested {
+        for (path, entry) in session.leftover {
+            files.entry(path).or_insert(entry);
+        }
     }
     let envelope = Envelope {
         schema: ENVELOPE_SCHEMA,
@@ -880,7 +1038,7 @@ fn persist_session<T, Admission>(
         input_sha256,
         package_version: env!("CARGO_PKG_VERSION").to_string(),
         build,
-        files: session.entries,
+        files,
     };
     let Ok(bytes) = serialize_envelope(&envelope) else {
         return;
@@ -1784,6 +1942,7 @@ mod tests {
             || clock,
             || Some(()),
             read_only,
+            false,
             |path, _, bytes| {
                 parser_calls.fetch_add(1, Ordering::SeqCst);
                 let text = std::str::from_utf8(bytes).map_err(|error| {
@@ -1796,6 +1955,85 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn subset_lenient_retains_unrequested_entries_and_avoids_rewrites() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("A.md"), "alpha").unwrap();
+        fs::write(vault.join("B.md"), "beta").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let later = SystemTime::now() + Duration::from_secs(5);
+        let load = |paths: &[PathBuf], clock: SystemTime| {
+            load_namespace_lenient_at(
+                &vault,
+                paths,
+                "subset",
+                1,
+                b"subset-v1",
+                || clock,
+                || Some(()),
+                false,
+                true,
+                |path, _, bytes| {
+                    let text = std::str::from_utf8(bytes).map_err(|error| {
+                        CacheError::new(
+                            path,
+                            io::Error::new(io::ErrorKind::InvalidData, error),
+                        )
+                    })?;
+                    Ok(vec![text.to_string()])
+                },
+            )
+            .unwrap()
+        };
+
+        reset_namespace_body_opens(&vault, "subset");
+        let (both, errors) =
+            load(&[vault.join("A.md"), vault.join("B.md")], later);
+        assert!(errors.is_empty());
+        assert_eq!(both["A.md"], ["alpha"]);
+        assert_eq!(both["B.md"], ["beta"]);
+        assert_eq!(
+            namespace_body_opens(&vault, "subset"),
+            vec!["A.md", "B.md"]
+        );
+
+        // Requesting only A.md hits cache, opens zero bodies, and writes nothing.
+        reset_serialize_count();
+        reset_namespace_body_opens(&vault, "subset");
+        let (only_a, errors) = load(&[vault.join("A.md")], later);
+        assert!(errors.is_empty());
+        assert_eq!(only_a.len(), 1);
+        assert_eq!(only_a["A.md"], ["alpha"]);
+        assert!(namespace_body_opens(&vault, "subset").is_empty());
+        assert_eq!(serialize_count(), 0);
+
+        // Requesting B.md afterward still hits cache (was not evicted).
+        reset_namespace_body_opens(&vault, "subset");
+        let (only_b, errors) = load(&[vault.join("B.md")], later);
+        assert!(errors.is_empty());
+        assert_eq!(only_b["B.md"], ["beta"]);
+        assert!(namespace_body_opens(&vault, "subset").is_empty());
+
+        // Editing only A.md reopens only A.md and keeps B.md cached.
+        fs::write(vault.join("A.md"), "alpha, edited").unwrap();
+        let later = SystemTime::now() + Duration::from_secs(5);
+        reset_namespace_body_opens(&vault, "subset");
+        let (refreshed, errors) = load(&[vault.join("A.md")], later);
+        assert!(errors.is_empty());
+        assert_eq!(refreshed["A.md"], ["alpha, edited"]);
+        assert_eq!(namespace_body_opens(&vault, "subset"), vec!["A.md"]);
+
+        reset_namespace_body_opens(&vault, "subset");
+        let (still_b, errors) = load(&[vault.join("B.md")], later);
+        assert!(errors.is_empty());
+        assert_eq!(still_b["B.md"], ["beta"]);
+        assert!(namespace_body_opens(&vault, "subset").is_empty());
     }
 
     #[test]

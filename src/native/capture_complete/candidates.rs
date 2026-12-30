@@ -17,7 +17,7 @@ use super::model::{
     TaskParentCandidate,
 };
 use crate::native::{
-    agents::links::strip_agent_links,
+    agents::{links::strip_agent_links_in, requests::Lane},
     capture, capture_active_tasks, capture_block_ids,
     capture_completable_tasks, capture_dependency_tasks,
     capture_language::{
@@ -32,7 +32,15 @@ use crate::native::{
         HiddenFilter, Standing,
     },
     task_agent_ids::{self, LineAgentIds, TaskScore, WholeQueryMatch},
-    task_complete, task_fields, task_move,
+    task_complete, task_fields,
+    task_link_marks::{
+        picker::{
+            clean_picker_title, current_agents_config, current_agents_folder,
+            resolve_picker_marks, resolve_picker_marks_with_index,
+        },
+        TaskAgentFacts,
+    },
+    task_move,
     task_relations::label::{
         collapse_label_text, inverse_phrase, normalize_relation_label,
         relation_label_hide_form, relation_label_quoted_form, LabelError,
@@ -1397,11 +1405,10 @@ pub(super) fn task_candidates(
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-    let mut agent_ids = task_agent_ids::shared(bob_dir).ids_by_line(
-        &capture::route_label(route),
-        &contents,
-        &scan,
-    );
+    let agents = task_agent_ids::shared(bob_dir);
+    let agents_config = current_agents_config();
+    let mut agent_ids =
+        agents.ids_by_line(&capture::route_label(route), &contents, &scan);
     let ranked = rank_open_tasks(
         scan.open_tasks(),
         &agent_ids,
@@ -1409,11 +1416,32 @@ pub(super) fn task_candidates(
         include_missing,
         search,
     );
+    let lines: Vec<&str> = contents.lines().collect();
+    let facts: Vec<(Lane, TaskAgentFacts)> = ranked
+        .iter()
+        .map(|task| {
+            let raw_line =
+                lines.get(task.line_index).copied().unwrap_or_default();
+            (
+                Lane::of(task.status_symbol, task.status_type),
+                TaskAgentFacts::from_line(
+                    raw_line,
+                    scan.sase_block(task.line_index),
+                    &agents_config.folder,
+                ),
+            )
+        })
+        .collect();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> =
+        facts.iter().map(|(lane, fact)| (*lane, fact)).collect();
+    let marks_by_row =
+        resolve_picker_marks_with_index(&agents_config, &agents, &mark_inputs);
 
     Ok(Candidates::Task(
         ranked
             .into_iter()
-            .map(|task| {
+            .zip(marks_by_row)
+            .map(|(task, marks)| {
                 let requires_block_id = task.block_id.is_none();
                 TaskCandidate {
                     replacement: task.block_id.clone().unwrap_or_default(),
@@ -1436,7 +1464,10 @@ pub(super) fn task_candidates(
                     status_type: capture_tasks::status_type_label(
                         task.status_type,
                     ),
-                    text: task.description.clone(),
+                    text: clean_picker_title(
+                        &task.description,
+                        &agents_config.folder,
+                    ),
                     agent_ids: agent_ids
                         .remove(&task.line_index)
                         .unwrap_or_default(),
@@ -1450,6 +1481,7 @@ pub(super) fn task_candidates(
                     pomodoro: None,
                     task_kind: task.task_kind,
                     item_kind: None,
+                    marks,
                 }
             })
             .collect(),
@@ -1550,6 +1582,7 @@ pub(super) fn notebook_note_candidates(
                 pomodoro: None,
                 task_kind: None,
                 item_kind: Some("note"),
+                marks: Vec::new(),
             });
         }
     }
@@ -1626,8 +1659,9 @@ pub(super) fn project_task_move_candidates(
         }
     }
 
-    let mut agent_ids =
-        task_agent_ids::shared(bob_dir).ids_by_line(&parent, &contents, &scan);
+    let agents = task_agent_ids::shared(bob_dir);
+    let agents_config = current_agents_config();
+    let mut agent_ids = agents.ids_by_line(&parent, &contents, &scan);
     let mut ranked = Vec::new();
     let mut open_count = 0;
     for (document_order, root) in roots.iter().enumerate() {
@@ -1740,7 +1774,7 @@ pub(super) fn project_task_move_candidates(
             status_symbol: root.status,
             status_name: task.status_name.clone(),
             status_type: capture_tasks::status_type_label(task.status_type),
-            text: task.description.clone(),
+            text: clean_picker_title(&task.description, &agents_config.folder),
             agent_ids: agent_ids.remove(&task.line_index).unwrap_or_default(),
             disabled_reason,
             section: task.section.clone(),
@@ -1751,20 +1785,47 @@ pub(super) fn project_task_move_candidates(
             scheduled,
             hidden,
             consequence,
+            marks: Vec::new(),
         };
-        let rank = project_move_match_rank(&row, query);
+        let rank = project_move_match_rank(&row, query, &agents_config.folder);
         if let Some(rank) = rank {
-            ranked.push((rank, row.requires_block_id, document_order, row));
+            let lane = Lane::of(task.status_symbol, task.status_type);
+            let facts = TaskAgentFacts::from_line(
+                raw_line,
+                scan.sase_block(task.line_index),
+                &agents_config.folder,
+            );
+            ranked.push((
+                rank,
+                row.requires_block_id,
+                document_order,
+                row,
+                lane,
+                facts,
+            ));
         }
     }
     if query.is_empty() {
-        ranked.sort_by_key(|(_, _, document_order, _)| *document_order);
+        ranked.sort_by_key(|(_, _, document_order, _, _, _)| *document_order);
     } else {
-        ranked.sort_by_key(|(rank, requires_id, document_order, _)| {
+        ranked.sort_by_key(|(rank, requires_id, document_order, _, _, _)| {
             (*rank, *requires_id, *document_order)
         });
     }
-    let rows = ranked.into_iter().map(|(_, _, _, row)| row).collect();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
+        .map(|(_, _, _, _, lane, facts)| (*lane, facts))
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks_with_index(&agents_config, &agents, &mark_inputs);
+    let rows = ranked
+        .into_iter()
+        .zip(marks_by_row)
+        .map(|((_, _, _, mut row, _, _), marks)| {
+            row.marks = marks;
+            row
+        })
+        .collect();
     let context = project_task_move_context(detail, open_count);
     ProjectTaskMoveRows {
         context,
@@ -1835,11 +1896,12 @@ fn project_move_consequence(
 fn project_move_match_rank(
     row: &ProjectTaskMoveCandidate,
     query: &str,
+    agents_folder: &str,
 ) -> Option<WholeQueryMatch> {
     if query.is_empty() {
         return Some(WholeQueryMatch::ANY);
     }
-    let title = strip_agent_links(&row.text);
+    let title = strip_agent_links_in(&row.text, agents_folder);
     let block_id = row.block_id.as_deref().unwrap_or_default().to_lowercase();
     let fields = [
         block_id.clone(),
@@ -1889,11 +1951,10 @@ pub(super) fn link_candidates(
         task.block_id.is_some()
             && capture_link_tasks::is_linkable_status(task.status_symbol)
     });
-    let mut agent_ids = task_agent_ids::shared(bob_dir).ids_by_line(
-        &capture::route_label(route),
-        &contents,
-        &scan,
-    );
+    let agents = task_agent_ids::shared(bob_dir);
+    let agents_config = current_agents_config();
+    let mut agent_ids =
+        agents.ids_by_line(&capture::route_label(route), &contents, &scan);
     let ranked = rank_task_group(
         linkable.collect(),
         &agent_ids,
@@ -1903,9 +1964,30 @@ pub(super) fn link_candidates(
     let day_file = pomodoro::day_file_for(bob_dir);
     let mut warnings = Vec::new();
     let ledger = capture_active_tasks::read_ledger(&day_file, &mut warnings);
+    let lines: Vec<&str> = contents.lines().collect();
+    let facts: Vec<(Lane, TaskAgentFacts)> = ranked
+        .iter()
+        .map(|task| {
+            let raw_line =
+                lines.get(task.line_index).copied().unwrap_or_default();
+            (
+                Lane::of(task.status_symbol, task.status_type),
+                TaskAgentFacts::from_line(
+                    raw_line,
+                    scan.sase_block(task.line_index),
+                    &agents_config.folder,
+                ),
+            )
+        })
+        .collect();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> =
+        facts.iter().map(|(lane, fact)| (*lane, fact)).collect();
+    let marks_by_row =
+        resolve_picker_marks_with_index(&agents_config, &agents, &mark_inputs);
     let candidates = ranked
         .into_iter()
-        .map(|task| {
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let block_id =
                 task.block_id.clone().expect("filtered to identified tasks");
             let pomodoro = ledger
@@ -1927,7 +2009,10 @@ pub(super) fn link_candidates(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.description.clone(),
+                text: clean_picker_title(
+                    &task.description,
+                    &agents_config.folder,
+                ),
                 agent_ids: agent_ids
                     .remove(&task.line_index)
                     .unwrap_or_default(),
@@ -1941,6 +2026,7 @@ pub(super) fn link_candidates(
                 pomodoro,
                 task_kind: task.task_kind,
                 item_kind: None,
+                marks,
             }
         })
         .collect();
@@ -2019,9 +2105,23 @@ pub(super) fn active_task_candidates(
     query: &str,
 ) -> (Candidates, Vec<String>) {
     let discovered = capture_active_tasks::discover(bob_dir);
-    let candidates = capture_active_tasks::rank(&discovered.tasks, query)
+    let ranked = capture_active_tasks::rank(&discovered.tasks, query);
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
+        .map(|task| {
+            (
+                Lane::of(task.status_symbol, task.status_type_enum),
+                &task.agent,
+            )
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
+    let candidates = ranked
         .into_iter()
-        .map(|task| ActiveTaskCandidate {
+        .zip(marks_by_row)
+        .map(|(task, marks)| ActiveTaskCandidate {
             replacement: task.replacement(),
             task_ref: task.task_ref.clone(),
             route: task.route.clone(),
@@ -2029,7 +2129,7 @@ pub(super) fn active_task_candidates(
             status_symbol: task.status_symbol,
             status_name: task.status_name.clone(),
             status_type: task.status_type,
-            text: task.text.clone(),
+            text: clean_picker_title(&task.text, &agents_config.folder),
             agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
@@ -2041,6 +2141,7 @@ pub(super) fn active_task_candidates(
                 }
             }),
             task_kind: task.task_kind,
+            marks,
         })
         .collect();
     (Candidates::ActiveTask(candidates), discovered.warnings)
@@ -2058,9 +2159,23 @@ pub(super) fn task_link_candidates(
     query: &str,
 ) -> (Candidates, Vec<String>) {
     let discovered = capture_link_tasks::discover(bob_dir);
-    let candidates = capture_link_tasks::rank(&discovered.tasks, query)
+    let ranked = capture_link_tasks::rank(&discovered.tasks, query);
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
+        .map(|task| {
+            (
+                Lane::of(task.status_symbol, task.status_type_enum),
+                &task.agent,
+            )
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
+    let candidates = ranked
         .into_iter()
-        .map(|task| TaskLinkCandidate {
+        .zip(marks_by_row)
+        .map(|(task, marks)| TaskLinkCandidate {
             replacement: task.replacement(),
             task_ref: task.task_ref.clone(),
             route: task.route.clone(),
@@ -2071,7 +2186,7 @@ pub(super) fn task_link_candidates(
             status_symbol: task.status_symbol,
             status_name: task.status_name.clone(),
             status_type: task.status_type,
-            text: task.text.clone(),
+            text: clean_picker_title(&task.text, &agents_config.folder),
             agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             depth: task.depth,
@@ -2088,6 +2203,7 @@ pub(super) fn task_link_candidates(
                 }
             }),
             task_kind: task.task_kind,
+            marks,
         })
         .collect();
     (Candidates::TaskLink(candidates), discovered.warnings)
@@ -2119,40 +2235,54 @@ pub(super) fn task_goto_candidates(
         return closed_task_goto_candidates(bob_dir, query);
     }
     let discovered = capture_link_tasks::discover(bob_dir);
-    let candidates: Vec<TaskGotoCandidate> =
-        capture_link_tasks::rank(&discovered.tasks, query)
-            .into_iter()
-            .map(|task| TaskGotoCandidate {
-                replacement: String::new(),
-                task_ref: task.task_ref.clone(),
-                route: task.route.clone(),
-                note_kind: Some(task.note_kind),
-                note_path: task.note_path.clone(),
-                target: bob_dir.join(&task.note_path).display().to_string(),
-                block_id: task.block_id.clone(),
-                status_symbol: task.status_symbol,
-                status_name: task.status_name.clone(),
-                status_type: task.status_type,
-                text: task.text.clone(),
-                agent_ids: task.agent_ids.clone(),
-                section: task.section.clone(),
-                depth: task.depth,
-                line: task.line,
-                group: task.group,
-                scheduled: task.scheduled.clone(),
-                pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
-                    ActiveTaskPomodoroCandidate {
-                        line: pomodoro.line,
-                        name: pomodoro.name.clone(),
-                        time_range: pomodoro.time_range.clone(),
-                        is_current: pomodoro.is_current,
-                    }
-                }),
-                closed: None,
-                closed_at: None,
-                task_kind: task.task_kind,
-            })
-            .collect();
+    let ranked = capture_link_tasks::rank(&discovered.tasks, query);
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
+        .map(|task| {
+            (
+                Lane::of(task.status_symbol, task.status_type_enum),
+                &task.agent,
+            )
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
+    let candidates: Vec<TaskGotoCandidate> = ranked
+        .into_iter()
+        .zip(marks_by_row)
+        .map(|(task, marks)| TaskGotoCandidate {
+            replacement: String::new(),
+            task_ref: task.task_ref.clone(),
+            route: task.route.clone(),
+            note_kind: Some(task.note_kind),
+            note_path: task.note_path.clone(),
+            target: bob_dir.join(&task.note_path).display().to_string(),
+            block_id: task.block_id.clone(),
+            status_symbol: task.status_symbol,
+            status_name: task.status_name.clone(),
+            status_type: task.status_type,
+            text: clean_picker_title(&task.text, &agents_config.folder),
+            agent_ids: task.agent_ids.clone(),
+            section: task.section.clone(),
+            depth: task.depth,
+            line: task.line,
+            group: task.group,
+            scheduled: task.scheduled.clone(),
+            pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
+                ActiveTaskPomodoroCandidate {
+                    line: pomodoro.line,
+                    name: pomodoro.name.clone(),
+                    time_range: pomodoro.time_range.clone(),
+                    is_current: pomodoro.is_current,
+                }
+            }),
+            closed: None,
+            closed_at: None,
+            task_kind: task.task_kind,
+            marks,
+        })
+        .collect();
     let warnings = discovered.warnings;
     (Candidates::TaskGoto(candidates), warnings)
 }
@@ -2231,6 +2361,7 @@ fn closed_task_goto_candidates(
                 .cmp(&capture_dependency_tasks::closed_order_key(right_task))
         })
     });
+    let agents_folder = current_agents_folder();
     let candidates: Vec<TaskGotoCandidate> = scored
         .into_iter()
         .map(|(task, _)| TaskGotoCandidate {
@@ -2244,7 +2375,7 @@ fn closed_task_goto_candidates(
             status_symbol: task.status_symbol,
             status_name: task.status_name.clone(),
             status_type: capture_tasks::status_type_label(task.status_type),
-            text: task.text.clone(),
+            text: clean_picker_title(&task.text, &agents_folder),
             agent_ids: task.agent_ids.clone(),
             section: task.section.clone(),
             depth: task.depth,
@@ -2255,6 +2386,7 @@ fn closed_task_goto_candidates(
             closed: task.closed_on.clone(),
             closed_at: task.closed_at.clone(),
             task_kind: task.task_kind,
+            marks: Vec::new(),
         })
         .collect();
     (Candidates::TaskGoto(candidates), vault.warnings)
@@ -2268,9 +2400,23 @@ pub(super) fn task_parent_candidates(
     query: &str,
 ) -> (Candidates, Vec<String>) {
     let discovered = capture_link_tasks::discover(bob_dir);
-    let candidates = capture_link_tasks::rank(&discovered.tasks, query)
-        .into_iter()
+    let ranked = capture_link_tasks::rank(&discovered.tasks, query);
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
         .map(|task| {
+            (
+                Lane::of(task.status_symbol, task.status_type_enum),
+                &task.agent,
+            )
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
+    let candidates = ranked
+        .into_iter()
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let replacement = task
                 .block_id
                 .as_ref()
@@ -2288,7 +2434,7 @@ pub(super) fn task_parent_candidates(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: task.status_type,
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 disabled_reason: None,
                 consequence: None,
@@ -2306,6 +2452,7 @@ pub(super) fn task_parent_candidates(
                     }
                 }),
                 task_kind: task.task_kind,
+                marks,
             }
         })
         .collect();
@@ -2751,9 +2898,28 @@ pub(super) fn dependency_candidates_with_discovered(
             capture_dependency_tasks::is_closed_or_archived(task)
         });
     }
+    let agents_config = current_agents_config();
+    let marks_by_row = if closed_tasks {
+        vec![Vec::new(); ordered.len()]
+    } else {
+        let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ordered
+            .iter()
+            .map(|task| {
+                let lane =
+                    if capture_dependency_tasks::is_closed_or_archived(task) {
+                        Lane::Done
+                    } else {
+                        Lane::of(task.status_symbol, task.status_type)
+                    };
+                (lane, &task.agent)
+            })
+            .collect();
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs)
+    };
     let candidates = ordered
         .into_iter()
-        .map(|task| {
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let is_self = owner_block_id.is_some_and(|id| {
                 Some(task.note_path.as_str()) == owner_note.as_deref()
                     && task.block_id.as_deref() == Some(id)
@@ -2810,12 +2976,13 @@ pub(super) fn dependency_candidates_with_discovered(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
                 task_kind: task.task_kind,
+                marks,
             }
         })
         .collect();
@@ -2945,9 +3112,20 @@ pub(super) fn blocked_task_candidates_with_discovered(
         })
     });
 
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ordered
+        .iter()
+        .map(|(task, _)| {
+            (Lane::of(task.status_symbol, task.status_type), &task.agent)
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
+
     let candidates = ordered
         .into_iter()
-        .map(|(task, _)| {
+        .zip(marks_by_row)
+        .map(|((task, _), marks)| {
             let key = task
                 .block_id
                 .as_ref()
@@ -3022,12 +3200,13 @@ pub(super) fn blocked_task_candidates_with_discovered(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
                 line: task.line,
                 task_kind: task.task_kind,
+                marks,
             }
         })
         .collect();
@@ -3195,9 +3374,28 @@ pub(super) fn relation_candidates_with_discovered(
                 ))
         });
     }
+    let agents_config = current_agents_config();
+    let marks_by_row = if closed_tasks {
+        vec![Vec::new(); ordered.len()]
+    } else {
+        let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ordered
+            .iter()
+            .map(|task| {
+                let lane =
+                    if capture_dependency_tasks::is_closed_or_archived(task) {
+                        Lane::Done
+                    } else {
+                        Lane::of(task.status_symbol, task.status_type)
+                    };
+                (lane, &task.agent)
+            })
+            .collect();
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs)
+    };
     let mut candidates = ordered
         .into_iter()
-        .map(|task| {
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let key = task
                 .block_id
                 .as_ref()
@@ -3299,7 +3497,7 @@ pub(super) fn relation_candidates_with_discovered(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
@@ -3309,6 +3507,7 @@ pub(super) fn relation_candidates_with_discovered(
                 closed_at: closed_tasks
                     .then(|| task.closed_at.clone())
                     .flatten(),
+                marks,
             }
         })
         .collect::<Vec<_>>();
@@ -3922,9 +4121,19 @@ pub(super) fn task_complete_candidates(
     );
     let ordered =
         capture_completable_tasks::order_for_picker(&catalog.tasks, query);
+    let agents_config = current_agents_config();
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ordered
+        .iter()
+        .map(|task| {
+            (Lane::of(task.status_symbol, task.status_type), &task.agent)
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
     let candidates = ordered
         .into_iter()
-        .map(|task| {
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let requires_block_id = task.block_id.is_none();
             let already = task.block_id.as_ref().is_some_and(|_| {
                 selected.contains(&(
@@ -3967,7 +4176,7 @@ pub(super) fn task_complete_candidates(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
@@ -3975,6 +4184,7 @@ pub(super) fn task_complete_candidates(
                 scheduled: task.scheduled.clone(),
                 today: task.today.clone(),
                 task_kind: task.task_kind,
+                marks,
             }
         })
         .collect();
@@ -3992,7 +4202,9 @@ pub(super) fn task_search_fields(
             if let Some(block_id) = &task.block_id {
                 fields.push(block_id.clone());
             }
-            fields.push(strip_agent_links(&task.description));
+            let agents_folder = current_agents_folder();
+            fields
+                .push(strip_agent_links_in(&task.description, &agents_folder));
             if let Some(section) = &task.section {
                 fields.push(section.clone());
             }

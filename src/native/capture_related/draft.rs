@@ -10,6 +10,7 @@ use super::{
     RelatedItem, RelatedMatch, Replacements, SourceRange, SCHEMA_VERSION,
 };
 use crate::native::{
+    agents::requests::Lane,
     capture_dependency_tasks,
     capture_language::{
         self, EditorItemParse, EditorMode, EditorParseOptions, SpanKind,
@@ -18,6 +19,7 @@ use crate::native::{
     capture_related::corpus::Candidate,
     capture_related::tokenize::Token,
     task_fields,
+    task_link_marks::{picker::resolve_picker_marks, Mark, TaskAgentFacts},
     vault_links::NoteIndex,
 };
 
@@ -46,7 +48,7 @@ pub(super) fn draft_related(
     let route_scope_config = crate::native::config::load_route_scopes_config(
         &crate::native::config::config_path(),
     );
-    let agents_config = crate::native::config::load_agents_config(
+    let agents_config = crate::native::config::load_agents_block(
         &crate::native::config::config_path(),
     )
     .ok();
@@ -97,7 +99,13 @@ pub(super) fn draft_related(
         };
     }
 
-    let discovery = corpus::discover(&request.bob_dir, request.days);
+    let default_agents = crate::native::config::AgentsConfig::default();
+    let effective_agents = agents_config.as_ref().unwrap_or(&default_agents);
+    let discovery = corpus::discover_in(
+        &request.bob_dir,
+        request.days,
+        &effective_agents.folder,
+    );
     let candidate_paths = discovery
         .candidates
         .iter()
@@ -108,10 +116,11 @@ pub(super) fn draft_related(
     let per_item = eligible
         .iter()
         .map(|item| {
-            let title = tokenize::display_title(
+            let title = tokenize::display_title_in(
                 &item.body,
                 &discovery.global_filter,
                 None,
+                &effective_agents.folder,
             );
             let tokens = tokenize::tokenize(&title);
             let scores = score::cosine_scores(&tokens, &discovery.candidates);
@@ -162,79 +171,130 @@ pub(super) fn draft_related(
         }
     }
 
-    let result_items = per_item
-        .iter()
-        .enumerate()
-        .map(|(item_position, scoring)| {
-            let item_candidates = discovery
-                .candidates
-                .iter()
-                .enumerate()
-                .filter(|(candidate_index, _)| {
-                    !globally_linked.contains(candidate_index)
-                        && owner.get(candidate_index).is_some_and(
-                            |(_, selected)| *selected == item_position,
-                        )
-                })
-                .map(|(candidate_index, candidate)| {
-                    (candidate, scoring.scores[candidate_index])
-                })
-                .collect::<Vec<_>>();
-            let candidates = item_candidates
-                .iter()
-                .map(|(candidate, _)| (*candidate).clone())
-                .collect::<Vec<_>>();
-            let scores = item_candidates
-                .iter()
-                .map(|(_, value)| *value)
-                .collect::<Vec<_>>();
-            let ranked = bands::rank(
-                &scoring.title,
-                &scoring.tokens,
-                &candidates,
-                &scores,
-                scoring.item.route.as_deref(),
-                request.limit,
-            );
-            let range = SourceRange {
-                start: scoring.item.start,
-                end: scoring.item.end,
-            };
-            let marker_at = marker_at(&request.draft, scoring.item);
-            let route_range = route_range(&request.draft, scoring.item);
-            let discard_range =
-                discard_range(&request.draft, scoring.item, &parsed.items);
-            let matches = ranked
-                .into_iter()
-                .map(|ranked| {
-                    draft_match(
-                        ranked,
-                        scoring.item,
-                        &request.draft,
-                        marker_at,
-                        route_range,
-                        discard_range,
-                        &options,
-                        &link_index,
+    struct RankedItem<'a> {
+        scoring: &'a ItemScoring<'a>,
+        range: SourceRange,
+        marker_at: usize,
+        route_range: Option<SourceRange>,
+        discard_range: Option<SourceRange>,
+        matches: Vec<(RelatedMatch, Lane, TaskAgentFacts)>,
+        linked: Vec<LinkedMatch>,
+    }
+
+    let mut ranked_items = Vec::with_capacity(per_item.len());
+    for (item_position, scoring) in per_item.iter().enumerate() {
+        let item_candidates = discovery
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(candidate_index, _)| {
+                !globally_linked.contains(candidate_index)
+                    && owner
+                        .get(candidate_index)
+                        .is_some_and(|(_, selected)| *selected == item_position)
+            })
+            .map(|(candidate_index, candidate)| {
+                (candidate, scoring.scores[candidate_index])
+            })
+            .collect::<Vec<_>>();
+        let candidates = item_candidates
+            .iter()
+            .map(|(candidate, _)| (*candidate).clone())
+            .collect::<Vec<_>>();
+        let scores = item_candidates
+            .iter()
+            .map(|(_, value)| *value)
+            .collect::<Vec<_>>();
+        let ranked = bands::rank(
+            &scoring.title,
+            &scoring.tokens,
+            &candidates,
+            &scores,
+            scoring.item.route.as_deref(),
+            request.limit,
+        );
+        let range = SourceRange {
+            start: scoring.item.start,
+            end: scoring.item.end,
+        };
+        let marker_at = marker_at(&request.draft, scoring.item);
+        let route_range = route_range(&request.draft, scoring.item);
+        let discard_range =
+            discard_range(&request.draft, scoring.item, &parsed.items);
+        let matches = ranked
+            .into_iter()
+            .map(|ranked| {
+                let lane = if ranked.candidate.open {
+                    Lane::of(
+                        ranked.candidate.status_symbol,
+                        ranked.candidate.status_type_enum,
                     )
-                })
-                .collect();
-            let linked = linked[item_position]
-                .iter()
-                .map(|(candidate_index, link)| LinkedMatch {
-                    key: discovery.candidates[*candidate_index].key.clone(),
-                    link: link.clone(),
+                } else {
+                    Lane::Other { closed: true }
+                };
+                let agent = ranked.candidate.agent.clone();
+                let row = draft_match(
+                    ranked,
+                    scoring.item,
+                    &request.draft,
+                    marker_at,
+                    route_range,
+                    discard_range,
+                    &options,
+                    &link_index,
+                    Vec::new(),
+                );
+                (row, lane, agent)
+            })
+            .collect();
+        let linked = linked[item_position]
+            .iter()
+            .map(|(candidate_index, link)| LinkedMatch {
+                key: discovery.candidates[*candidate_index].key.clone(),
+                link: link.clone(),
+            })
+            .collect();
+        ranked_items.push(RankedItem {
+            scoring,
+            range,
+            marker_at,
+            route_range,
+            discard_range,
+            matches,
+            linked,
+        });
+    }
+
+    // Enrich only the final returned open matches across all items in one
+    // shared batch so repeated or shared agent notes open at most once.
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked_items
+        .iter()
+        .flat_map(|item| item.matches.iter())
+        .map(|(_, lane, agent)| (*lane, agent))
+        .collect();
+    let mut marks_iter =
+        resolve_picker_marks(&request.bob_dir, effective_agents, &mark_inputs)
+            .into_iter();
+    let result_items = ranked_items
+        .into_iter()
+        .map(|item| {
+            let matches = item
+                .matches
+                .into_iter()
+                .map(|(mut row, _, _)| {
+                    row.marks = marks_iter.next().unwrap_or_default();
+                    row
                 })
                 .collect();
             RelatedItem {
-                index: scoring.item.index,
-                mode: scoring.item.mode.label().to_string(),
-                range: Some(range),
-                marker_at: Some(marker_at),
-                route_range,
-                discard_range,
+                index: item.scoring.item.index,
+                mode: item.scoring.item.mode.label().to_string(),
+                range: Some(item.range),
+                marker_at: Some(item.marker_at),
+                route_range: item.route_range,
+                discard_range: item.discard_range,
                 matches,
-                linked: Some(linked),
+                linked: Some(item.linked),
             }
         })
         .collect();
@@ -510,6 +570,7 @@ fn linked_for_item(
     linked.into_iter().collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draft_match(
     ranked: bands::RankedMatch<'_>,
     item: &EditorItemParse,
@@ -519,6 +580,7 @@ fn draft_match(
     discard_range: Option<SourceRange>,
     options: &EditorParseOptions<'_>,
     index: &NoteIndex,
+    marks: Vec<Mark>,
 ) -> RelatedMatch {
     let candidate = ranked.candidate;
     let replacement_id = candidate
@@ -630,6 +692,7 @@ fn draft_match(
         status: None,
         fields: None,
         add_to: None,
+        marks,
     }
 }
 

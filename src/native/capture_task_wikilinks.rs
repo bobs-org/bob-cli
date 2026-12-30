@@ -17,9 +17,16 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::{
+    agents::requests::Lane,
     capture_dependency_tasks, capture_language,
     capture_language::{EditorMode, Need, Span, SpanKind},
     capture_links, capture_tasks, env as bob_env, pomodoro, task_dependencies,
+    task_link_marks::{
+        picker::{
+            clean_picker_title, current_agents_config, resolve_picker_marks,
+        },
+        Mark, TaskAgentFacts,
+    },
     task_status_hooks,
     vault_links::NoteIndex,
 };
@@ -72,6 +79,9 @@ pub(crate) struct WikilinkTaskCandidate {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) closed_at: Option<String>,
+    /// Obsidian agent mark for an open task row; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<Mark>,
 }
 
 const QUERY_STOP: &[u8] = b"()[]`\n\r";
@@ -477,9 +487,28 @@ pub(crate) fn candidates_with_discovered(
                 ))
         });
     }
+    let agents_config = current_agents_config();
+    let marks_by_row = if closed_tasks {
+        vec![Vec::new(); ordered.len()]
+    } else {
+        let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ordered
+            .iter()
+            .map(|task| {
+                let lane =
+                    if capture_dependency_tasks::is_closed_or_archived(task) {
+                        Lane::Done
+                    } else {
+                        Lane::of(task.status_symbol, task.status_type)
+                    };
+                (lane, &task.agent)
+            })
+            .collect();
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs)
+    };
     ordered
         .into_iter()
-        .map(|task| {
+        .zip(marks_by_row)
+        .map(|(task, marks)| {
             let link_target = notes.spelling(Path::new(&task.note_path));
             let requires_block_id = task.block_id.is_none();
             let disabled_reason =
@@ -513,7 +542,7 @@ pub(crate) fn candidates_with_discovered(
                 status_symbol: task.status_symbol,
                 status_name: task.status_name.clone(),
                 status_type: capture_tasks::status_type_label(task.status_type),
-                text: task.text.clone(),
+                text: clean_picker_title(&task.text, &agents_config.folder),
                 agent_ids: task.agent_ids.clone(),
                 section: task.section.clone(),
                 depth: task.depth,
@@ -525,6 +554,7 @@ pub(crate) fn candidates_with_discovered(
                 closed_at: closed_tasks
                     .then(|| task.closed_at.clone())
                     .flatten(),
+                marks,
             }
         })
         .collect()

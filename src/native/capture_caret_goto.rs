@@ -8,6 +8,7 @@ use std::{fs, path::Path};
 use serde::Serialize;
 
 use super::{
+    agents::requests::Lane,
     capture, capture_block_ids, capture_dependency_tasks, capture_targets,
     capture_tasks, collect_done, markdown, note_tasks,
     projects::{
@@ -15,6 +16,13 @@ use super::{
         frontmatter_value, is_markdown_file, parse_frontmatter, ProjectStatus,
     },
     task_agent_ids, task_instants,
+    task_link_marks::{
+        picker::{
+            clean_picker_title, current_agents_config,
+            resolve_picker_marks_with_index,
+        },
+        Mark, TaskAgentFacts,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,6 +80,10 @@ pub(crate) struct GotoRow {
     pub(crate) closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) archived: bool,
+    /// Obsidian agent mark for an open task row in scoped Go To browse;
+    /// omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -162,11 +174,12 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
                 });
             (living, archive)
         });
-    living.add_agent_ids(&agents);
+    let agents_config = current_agents_config();
+    living.add_agent_ids_and_marks(&agents, &agents_config, false);
     let mut rows = living.rows;
     let mut archive_path = None;
     if let Some(mut archive) = archive {
-        archive.add_agent_ids(&agents);
+        archive.add_agent_ids_and_marks(&agents, &agents_config, true);
         rows.extend(archive.rows);
         archive_path = Some(archive.note_path);
     }
@@ -212,12 +225,52 @@ impl ScannedNote {
         }
     }
 
-    fn add_agent_ids(&mut self, agents: &task_agent_ids::TaskAgentIndex) {
+    fn add_agent_ids_and_marks(
+        &mut self,
+        agents: &task_agent_ids::TaskAgentIndex,
+        agents_config: &crate::native::config::AgentsConfig,
+        archived: bool,
+    ) {
         let mut ids =
             agents.ids_by_line(&self.note_path, &self.contents, &self.scan);
-        for row in &mut self.rows {
-            if row.target_kind == GotoTargetKind::Task {
-                row.agent_ids = ids.remove(&(row.line - 1)).unwrap_or_default();
+        let lines: Vec<&str> = self.contents.lines().collect();
+        let mut mark_positions: Vec<usize> = Vec::new();
+        let mut mark_facts: Vec<(Lane, TaskAgentFacts)> = Vec::new();
+        for (idx, row) in self.rows.iter_mut().enumerate() {
+            if row.target_kind != GotoTargetKind::Task {
+                continue;
+            }
+            let line_index = row.line.saturating_sub(1);
+            row.agent_ids = ids.remove(&line_index).unwrap_or_default();
+            row.text = clean_picker_title(&row.text, &agents_config.folder);
+            if archived {
+                continue;
+            }
+            if let Some(task) = self.scan.task_at(line_index) {
+                let raw_line = lines.get(line_index).copied().unwrap_or("");
+                mark_positions.push(idx);
+                mark_facts.push((
+                    Lane::of(task.status_symbol, task.status_type),
+                    TaskAgentFacts::from_line(
+                        raw_line,
+                        self.scan.sase_block(line_index),
+                        &agents_config.folder,
+                    ),
+                ));
+            }
+        }
+        if !mark_facts.is_empty() {
+            let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = mark_facts
+                .iter()
+                .map(|(lane, facts)| (*lane, facts))
+                .collect();
+            let marks_by_task = resolve_picker_marks_with_index(
+                agents_config,
+                agents,
+                &mark_inputs,
+            );
+            for (idx, marks) in mark_positions.into_iter().zip(marks_by_task) {
+                self.rows[idx].marks = marks;
             }
         }
     }
@@ -502,6 +555,7 @@ fn row_from_hit(
             closed,
             closed_at,
             archived,
+            marks: Vec::new(),
         };
     }
     let digest = note_tasks::line_digest(line);
@@ -522,6 +576,7 @@ fn row_from_hit(
         closed: None,
         closed_at: None,
         archived,
+        marks: Vec::new(),
     }
 }
 

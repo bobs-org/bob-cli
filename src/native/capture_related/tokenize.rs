@@ -4,9 +4,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+#[cfg(test)]
+use super::super::agents::links::configured_folder;
 use super::super::{
-    agents::links::strip_agent_links, capture_block_ids,
-    capture_pomodoro_close, note_tasks,
+    agents::links::{strip_agent_links, strip_agent_links_in},
+    capture_block_ids, capture_pomodoro_close, note_tasks,
 };
 
 /// Closed-class function words: articles, pronouns, auxiliary and modal
@@ -53,12 +55,22 @@ pub(super) struct Token {
 
 /// Agenda-clean title: fields, `#task`, and agent links stripped, other
 /// wikilinks reduced to their alias (or basename).
+#[cfg(test)]
 pub(super) fn display_title(
     raw: &str,
     global_filter: &str,
     block_id: Option<&str>,
 ) -> String {
-    let raw = strip_agent_links(raw);
+    display_title_in(raw, global_filter, block_id, configured_folder())
+}
+
+pub(super) fn display_title_in(
+    raw: &str,
+    global_filter: &str,
+    block_id: Option<&str>,
+    agents_folder: &str,
+) -> String {
+    let raw = strip_agent_links_in(raw, agents_folder);
     let cleaned = note_tasks::clean_description(&raw, global_filter, block_id);
     let without_task = capture_pomodoro_close::close_task_text(&cleaned);
     capture_block_ids::reduce_wikilinks(&without_task)

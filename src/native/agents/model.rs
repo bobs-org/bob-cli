@@ -5,7 +5,7 @@
 //! agent-authored text is neutralized once, at the write boundary in
 //! [`super::note`], and stored values are reused verbatim afterwards.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// JSON contract version for `bob agents list`, `show`, and `update`.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
@@ -187,7 +187,7 @@ fn parse_id(
 /// dispatch loop (`--origin dispatch`, checked against the request owner)
 /// may also write `claimed`, `queued`, `held`, `needs_you`, and `dropped`.
 /// `accepted` is written only by `bob agents accept`, never by `update`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AgentState {
     Claimed,
@@ -345,7 +345,8 @@ impl AgentMode {
 }
 
 /// Which writer created the note. `bob agents bind` is the first writer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum AgentOrigin {
     /// A launch gesture bound the agent to its task (`bob agents bind`).
     Bind,
@@ -400,7 +401,8 @@ impl HostOutcome {
 }
 
 /// The agent's own verdict from its return block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum AgentOutcome {
     Done,
     Partial,

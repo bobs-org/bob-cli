@@ -17,6 +17,7 @@ use crate::native::{
     note_catalog::{NoteGroup, NoteKindKey},
     pomodoro_homes::Hue,
     pomodoro_themes::ThemeRef,
+    task_link_marks::Mark,
 };
 
 /// Bump only for a breaking change to the JSON object below; new optional
@@ -456,6 +457,9 @@ pub(super) struct TaskCandidate {
     /// Absent for ordinary task rows so existing JSON stays byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) item_kind: Option<&'static str>,
+    /// Obsidian agent mark for an open task row; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -543,6 +547,8 @@ pub(super) struct DependencyCandidate {
     pub(super) line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One `blocked_task` (`*` picker) candidate. It shares the identity,
@@ -583,6 +589,8 @@ pub(super) struct BlockedTaskCandidate {
     pub(super) line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One `relation_to` / `relation_from` task candidate. Its identity and
@@ -638,6 +646,8 @@ pub(super) struct RelationCandidate {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) closed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One row from another task in the unsaved capture draft. A single-edit
@@ -946,6 +956,8 @@ pub(super) struct TaskLinkCandidate {
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One `task_goto` (Go To picker) candidate: either an open row from
@@ -993,6 +1005,8 @@ pub(super) struct TaskGotoCandidate {
     pub(super) closed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One `note_goto` (Go To Notes picker) candidate: a living vault note
@@ -1068,6 +1082,8 @@ pub(super) struct TaskParentCandidate {
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// One row in the note-scoped `project_task_move` picker. Identified rows
@@ -1100,6 +1116,8 @@ pub(super) struct ProjectTaskMoveCandidate {
     pub(super) scheduled: Option<String>,
     pub(super) hidden: bool,
     pub(super) consequence: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 /// Bob-authored parent and destination metadata for one active move picker.
@@ -1165,6 +1183,8 @@ pub(super) struct TaskCompleteCandidate {
     pub(super) today: Option<TodayInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1467,6 +1487,8 @@ pub(super) struct ActiveTaskCandidate {
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

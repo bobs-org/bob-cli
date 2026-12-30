@@ -163,10 +163,12 @@ count changes, visible pills change in place, including when the last TODO is go
 that task. Bob decides each mark and sends it as data. Bob Mac Capture draws what it
 gets and decides nothing.
 
-So far `bob capture-pomodoros --tasks` sends them, as `marks` on
-[agenda rows](capture.md#agenda-marks), and `bob walks` sends the two
-[planning marks](#mark-planning), as [`link_marks`](walks.md#link-marks). An older client
-ignores the keys. A client that gets no marks draws the row as before.
+`bob capture-pomodoros --tasks` sends them on [agenda rows](capture.md#agenda-marks),
+`bob capture-complete` sends agent marks on [task picker rows](capture.md#picker-marks),
+and `bob capture-related` sends them on [open similar-task rows](capture.md#related-marks),
+all as `marks`. `bob walks` sends the two [planning marks](#mark-planning), as
+[`link_marks`](walks.md#link-marks). An older client ignores the keys. A client that gets
+no marks draws the row as before.
 
 ### Fields {#mark-fields}
 
@@ -265,14 +267,19 @@ mark, because a session counts time by the task it links.
 A task's own row warns when an armed task still has TODOs: `⚠ TODO 2` in style
 `todo_armed`. A link to it in the ledger says `TODO 2`, as in Obsidian.
 
-This table is the plan for all three surfaces; the preview and picker columns do not hold
-until those reports send `marks`.
+This table is the plan for all three surfaces; the preview column does not hold until
+preview reports send `marks`.
 
 ### What a mark costs {#mark-cost}
 
 A report reads each distinct agent note once, and each note whose `clock` or `parent` it
 needs once. A missing note is one attempt. When a lookup fails, only the mark that needs
-it is left out.
+it is left out. Task pickers reuse the shared fingerprinted
+[`agent-note-facts` cache](develop/vault-cache.md#namespaces) already loaded for
+[`agent_ids`](agents.md#agent-ids-json), and `bob capture-related` reads only the
+distinct linked agent notes on its returned open matches through that same cache, so
+unchanged warm runs reopen no agent notes and resolve machine routing and
+time-sensitive pips at response time.
 
 ### Shared fixtures {#mark-fixtures}
 

@@ -11,9 +11,12 @@ use std::{cell::LazyCell, collections::HashMap, fs, io, path::Path};
 use serde::Serialize;
 
 use super::{
-    agents::links::strip_agent_links, capture, capture_pomodoros,
-    capture_targets, capture_task_toggle, capture_tasks, note_tasks, pomodoro,
-    projects, task_agent_ids,
+    agents::links::strip_agent_links_in,
+    capture, capture_pomodoros, capture_targets, capture_task_toggle,
+    capture_tasks,
+    note_tasks::{self, TaskStatusType},
+    pomodoro, projects, task_agent_ids,
+    task_link_marks::{picker::current_agents_folder, TaskAgentFacts},
 };
 
 /// An open Pomodoro holding a task's dedicated Task Link.
@@ -33,10 +36,14 @@ pub(crate) struct ActiveTask {
     pub(crate) status_symbol: char,
     pub(crate) status_name: String,
     pub(crate) status_type: &'static str,
+    #[serde(skip)]
+    pub(crate) status_type_enum: TaskStatusType,
     pub(crate) text: String,
     /// See `task_agent_ids`.
     #[serde(skip)]
     pub(crate) agent_ids: Vec<String>,
+    #[serde(skip)]
+    pub(crate) agent: TaskAgentFacts,
     pub(crate) section: Option<String>,
     #[serde(rename = "ref")]
     pub(crate) task_ref: String,
@@ -77,6 +84,7 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
     let mut warnings = Vec::new();
     let routes = routable_routes(bob_dir, &mut warnings);
     let settings = note_tasks::read_settings(bob_dir);
+    let agents_folder = current_agents_folder();
     let agents = task_agent_ids::shared(bob_dir);
     let mut tasks = Vec::new();
     for route in &routes {
@@ -101,34 +109,43 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
                     task.block_id.is_some()
                         && matches!(task.status_symbol, '/' | '*')
                 })
-                .map(|task| ActiveTask {
-                    route: route.clone(),
-                    block_id: task
-                        .block_id
-                        .clone()
-                        .expect("filtered to tasks with a block ID"),
-                    status_symbol: task.status_symbol,
-                    status_name: task.status_name.clone(),
-                    status_type: capture_tasks::status_type_label(
-                        task.status_type,
-                    ),
-                    text: task.description.clone(),
-                    agent_ids: agents.ids_for(
+                .map(|task| {
+                    let raw_line =
+                        lines.get(task.line_index).copied().unwrap_or_default();
+                    let links =
+                        task_agent_ids::line_links_in(raw_line, &agents_folder);
+                    let agent_ids = agents.ids_for(
                         &note_path,
                         task.block_id.as_deref(),
-                        &task_agent_ids::line_links(
-                            lines
-                                .get(task.line_index)
-                                .copied()
-                                .unwrap_or_default(),
-                        ),
+                        &links,
                         None,
-                    ),
-                    section: task.section.clone(),
-                    task_ref: task.task_ref(),
-                    line: task.line_index + 1,
-                    pomodoro: None,
-                    task_kind: task.task_kind,
+                    );
+                    let agent = TaskAgentFacts::from_line_with_links(
+                        raw_line,
+                        scan.sase_block(task.line_index),
+                        links,
+                    );
+                    ActiveTask {
+                        route: route.clone(),
+                        block_id: task
+                            .block_id
+                            .clone()
+                            .expect("filtered to tasks with a block ID"),
+                        status_symbol: task.status_symbol,
+                        status_name: task.status_name.clone(),
+                        status_type: capture_tasks::status_type_label(
+                            task.status_type,
+                        ),
+                        status_type_enum: task.status_type,
+                        text: task.description.clone(),
+                        agent_ids,
+                        agent,
+                        section: task.section.clone(),
+                        task_ref: task.task_ref(),
+                        line: task.line_index + 1,
+                        pomodoro: None,
+                        task_kind: task.task_kind,
+                    }
                 }),
         );
     }
@@ -173,10 +190,11 @@ pub(crate) fn rank<'a>(
 }
 
 fn rank_fields(task: &ActiveTask) -> Vec<String> {
+    let agents_folder = current_agents_folder();
     let mut fields = vec![
         task.replacement(),
         task.block_id.clone(),
-        strip_agent_links(&task.text),
+        strip_agent_links_in(&task.text, &agents_folder),
     ];
     if let Some(section) = &task.section {
         fields.push(section.clone());

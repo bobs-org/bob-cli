@@ -9,10 +9,14 @@ use std::{
 
 use chrono::{DateTime, Duration, Local, NaiveDate};
 
+#[cfg(test)]
+use super::super::task_link_marks::picker::current_agents_config;
 use super::super::{
     capture_active_tasks, capture_link_tasks, capture_targets, capture_tasks,
     collect_done, env as bob_env, is_always_excluded_note_directory_name,
-    note_tasks, ref_tasks, task_complete, task_fields, task_instants,
+    note_tasks::{self, TaskStatusType},
+    ref_tasks, task_complete, task_fields, task_instants,
+    task_link_marks::TaskAgentFacts,
     task_status_hooks,
 };
 use super::tokenize::{self, Token};
@@ -103,6 +107,7 @@ pub(super) struct Candidate {
     pub(super) status_symbol: char,
     pub(super) status_name: String,
     pub(super) status_type: &'static str,
+    pub(super) status_type_enum: TaskStatusType,
     pub(super) closed: Option<ClosedInfo>,
     pub(super) route: String,
     pub(super) locator: String,
@@ -114,6 +119,7 @@ pub(super) struct Candidate {
     pub(super) block_id_suggestions: Vec<String>,
     pub(super) created: Option<NaiveDate>,
     pub(super) open: bool,
+    pub(super) agent: TaskAgentFacts,
 }
 
 impl Candidate {
@@ -130,7 +136,16 @@ pub(super) struct Discovery {
     pub(super) route_aliases: Vec<(String, String)>,
 }
 
+#[cfg(test)]
 pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
+    discover_in(bob_dir, days, &current_agents_config().folder)
+}
+
+pub(super) fn discover_in(
+    bob_dir: &Path,
+    days: u32,
+    agents_folder: &str,
+) -> Discovery {
     let today = bob_env::current_datetime().date();
     let earliest = today - Duration::days(i64::from(days));
     let mut warnings = Vec::new();
@@ -165,6 +180,7 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
                 &target.route,
                 &target.route,
                 &settings,
+                agents_folder,
                 today,
                 earliest,
                 true,
@@ -185,6 +201,7 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
                 &target.route,
                 &target.route,
                 &settings,
+                agents_folder,
                 today,
                 earliest,
                 true,
@@ -204,6 +221,7 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
     collect_from_archives(
         bob_dir,
         &settings,
+        agents_folder,
         today,
         earliest,
         &report,
@@ -230,6 +248,7 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_from_note(
     _bob_dir: &Path,
     relative: &str,
@@ -238,6 +257,7 @@ fn collect_from_note(
     route: &str,
     locator: &str,
     settings: &note_tasks::NoteTaskSettings,
+    agents_folder: &str,
     today: NaiveDate,
     earliest: NaiveDate,
     include_open: bool,
@@ -285,10 +305,11 @@ fn collect_from_note(
             };
             Some(closed)
         };
-        let title = tokenize::display_title(
+        let title = tokenize::display_title_in(
             &task.description,
             &settings.global_filter,
             task.block_id.as_deref(),
+            agents_folder,
         );
         let block_id_suggestions = if task.block_id.is_none() {
             super::super::capture_block_ids::suggest_ids(&title, '^', &used_ids)
@@ -300,6 +321,15 @@ fn collect_from_note(
         if !seen.insert(key.clone()) {
             continue;
         }
+        let agent = if open {
+            TaskAgentFacts::from_line(
+                raw,
+                scan.sase_block(task.line_index),
+                agents_folder,
+            )
+        } else {
+            TaskAgentFacts::default()
+        };
         candidates.push(Candidate {
             key,
             tokens: tokenize::tokenize(&title),
@@ -308,6 +338,7 @@ fn collect_from_note(
             status_symbol: task.status_symbol,
             status_name: task.status_name.clone(),
             status_type: capture_tasks::status_type_label(task.status_type),
+            status_type_enum: task.status_type,
             closed,
             route: route.to_string(),
             locator: locator.to_string(),
@@ -319,13 +350,16 @@ fn collect_from_note(
             block_id_suggestions,
             created: created_date(raw),
             open,
+            agent,
         });
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_from_archives(
     bob_dir: &Path,
     settings: &note_tasks::NoteTaskSettings,
+    agents_folder: &str,
     today: NaiveDate,
     earliest: NaiveDate,
     report: &capture_targets::CaptureTargetsReport,
@@ -398,6 +432,7 @@ fn collect_from_archives(
                 &locator,
                 &locator,
                 settings,
+                agents_folder,
                 today,
                 earliest,
                 false,

@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::is_vault_root_dash;
@@ -256,7 +257,7 @@ pub(crate) enum Reading {
 }
 
 /// The run that one agent note is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Run {
     pub(crate) state: AgentState,
     /// `None` without an outcome that this `bob` knows.
@@ -332,6 +333,20 @@ impl AgentNotes<'static> {
             fs::read_to_string(exact_file(root.as_ref()?, note)?).ok()
         })
     }
+
+    /// Pre-validated readings (for example from the fingerprinted
+    /// `agent-note-facts` cache). Paths not present in `readings` stay
+    /// unreadable without touching disk.
+    pub(crate) fn preloaded(
+        folder: &str,
+        readings: HashMap<String, Reading>,
+    ) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            read: Box::new(|_| None),
+            readings,
+        }
+    }
 }
 
 /// The file of exactly this vault path, and never of a symlink or of a name
@@ -361,7 +376,11 @@ impl<'a> AgentNotes<'a> {
     }
 
     pub(crate) fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
-        let note = link.note_path();
+        self.reading_note_path(link.note_path())
+    }
+
+    /// Reading for a vault-relative note path without `.md`.
+    pub(crate) fn reading_note_path(&mut self, note: &str) -> &Reading {
         if !self.readings.contains_key(note) {
             let reading = if is_agent_note(&self.folder, note) {
                 (self.read)(Path::new(&format!("{note}.md")))
@@ -396,10 +415,16 @@ pub(crate) fn is_agent_note(folder: &str, note: &str) -> bool {
 /// `bob` does not know is damage too, because a newer one may have written it.
 ///
 /// [`parse_note`]: crate::native::agents::note::parse_note
-fn read_run(text: &str) -> Reading {
+pub(crate) fn read_run(text: &str) -> Reading {
     let Ok(facts) = frontmatter_mapping(text) else {
         return Reading::Unreadable;
     };
+    read_run_from_mapping(&facts)
+}
+
+/// [`read_run`] from an already-parsed frontmatter mapping so callers that
+/// extract additional fields parse YAML once per note.
+pub(crate) fn read_run_from_mapping(facts: &serde_yaml::Mapping) -> Reading {
     let word = |key: &str| facts.get(key).map(scalar).unwrap_or_default();
     let filled = |key: &str| Some(word(key)).filter(|text| !text.is_empty());
     let state = AgentState::parse(&word("state").to_lowercase());

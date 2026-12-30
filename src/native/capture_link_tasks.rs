@@ -13,13 +13,16 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::{
-    agents::links::strip_agent_links,
+    agents::links::strip_agent_links_in,
     capture_active_tasks::{self, ActiveTaskPomodoro},
     capture_block_ids,
     capture_targets::{self, CaptureTargetKind},
-    capture_tasks, collect_done, env as bob_env, note_tasks, pomodoro,
+    capture_tasks, collect_done, env as bob_env,
+    note_tasks::{self, TaskStatusType},
+    pomodoro,
     task_agent_ids::{self, TaskScore},
     task_fields,
+    task_link_marks::{picker::current_agents_folder, TaskAgentFacts},
 };
 
 /// Test-only vault-keyed count of note bodies this scanner opens directly
@@ -94,11 +97,15 @@ pub(crate) struct LinkTask {
     pub(crate) status_symbol: char,
     pub(crate) status_name: String,
     pub(crate) status_type: &'static str,
+    #[serde(skip)]
+    pub(crate) status_type_enum: TaskStatusType,
     pub(crate) text: String,
     /// See `task_agent_ids`. The candidates carry it, so this row's own
     /// JSON stays as it was.
     #[serde(skip)]
     pub(crate) agent_ids: Vec<String>,
+    #[serde(skip)]
+    pub(crate) agent: TaskAgentFacts,
     pub(crate) section: Option<String>,
     pub(crate) depth: usize,
     pub(crate) line: usize,
@@ -207,6 +214,7 @@ pub(crate) fn discover_at(
         }
     }
     let ledger = capture_active_tasks::read_ledger(day_file, &mut warnings);
+    let agents_folder = current_agents_folder();
     let agents = task_agent_ids::shared(bob_dir);
 
     let mut ordered: Vec<(LinkTask, (u8, usize, usize))> = Vec::new();
@@ -253,6 +261,18 @@ pub(crate) fn discover_at(
             // One field pass per task line feeds both the displayed
             // date and the pull-forward flag.
             let (scheduled, pulls_forward) = scheduled_facts(raw_line, today);
+            let links = task_agent_ids::line_links_in(raw_line, &agents_folder);
+            let agent_ids = agents.ids_for(
+                &target.relative_path,
+                task.block_id.as_deref(),
+                &links,
+                None,
+            );
+            let agent = TaskAgentFacts::from_line_with_links(
+                raw_line,
+                scan.sase_block(task.line_index),
+                links,
+            );
             ordered.push((
                 LinkTask {
                     route: target.route.clone(),
@@ -273,13 +293,10 @@ pub(crate) fn discover_at(
                     status_type: capture_tasks::status_type_label(
                         task.status_type,
                     ),
+                    status_type_enum: task.status_type,
                     text: task.description.clone(),
-                    agent_ids: agents.ids_for(
-                        &target.relative_path,
-                        task.block_id.as_deref(),
-                        &task_agent_ids::line_links(raw_line),
-                        None,
-                    ),
+                    agent_ids,
+                    agent,
                     section: task.section.clone(),
                     depth: capture_tasks::indentation_depth(&task.indentation),
                     line: task.line_index + 1,
@@ -425,7 +442,8 @@ fn link_task_search_fields(task: &LinkTask) -> Vec<String> {
         fields.push(format!("{}^{block_id}", task.route));
         fields.push(block_id.clone());
     }
-    fields.push(strip_agent_links(&task.text));
+    let agents_folder = current_agents_folder();
+    fields.push(strip_agent_links_in(&task.text, &agents_folder));
     fields.push(task.route.clone());
     if let Some(section) = &task.section {
         fields.push(section.clone());
@@ -1014,8 +1032,10 @@ mod tests {
             status_symbol: ' ',
             status_name: "Todo".to_string(),
             status_type: "TODO",
+            status_type_enum: TaskStatusType::Todo,
             text: "a sandwich".to_string(),
             agent_ids: Vec::new(),
+            agent: TaskAgentFacts::default(),
             section: None,
             depth: 0,
             line: 2,
@@ -1077,8 +1097,10 @@ mod tests {
                 status_symbol: ' ',
                 status_name: "Todo".to_string(),
                 status_type: "TODO",
+                status_type_enum: TaskStatusType::Todo,
                 text: text.to_string(),
                 agent_ids: Vec::new(),
+                agent: TaskAgentFacts::default(),
                 section: section.map(str::to_string),
                 depth: 0,
                 line: 1,
@@ -1176,8 +1198,10 @@ mod tests {
                 status_symbol: ' ',
                 status_name: "Todo".to_string(),
                 status_type: "TODO",
+                status_type_enum: TaskStatusType::Todo,
                 text: text.to_string(),
                 agent_ids: Vec::new(),
+                agent: TaskAgentFacts::default(),
                 section: None,
                 depth: 0,
                 line: 1,

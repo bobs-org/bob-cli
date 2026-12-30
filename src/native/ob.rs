@@ -3,16 +3,17 @@
 //! This module owns the exclusive maintenance lock plus the child environment
 //! and `git -C <vault>` command builder used for unattended commits and pushes.
 
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(test)]
+use std::{cell::Cell, collections::HashMap};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Mutex, MutexGuard, OnceLock,
-    },
+    sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -30,14 +31,53 @@ const LOCK_OWNER_RECORD_LIMIT: usize = 2048;
 const LOCK_OWNER_HOST_LIMIT: usize = 128;
 const LOCK_OWNER_COMMAND_LIMIT: usize = 200;
 
-static CACHE_WRITE_STATE: OnceLock<Mutex<usize>> = OnceLock::new();
+#[cfg(not(test))]
+type ActiveLocks = usize;
+
+#[cfg(test)]
+type ActiveLocks = HashMap<std::thread::ThreadId, usize>;
+
+static CACHE_WRITE_STATE: OnceLock<Mutex<ActiveLocks>> = OnceLock::new();
+
+#[cfg(not(test))]
 static COMPLETION_READ_ONLY: AtomicUsize = AtomicUsize::new(0);
 
-fn cache_write_state() -> MutexGuard<'static, usize> {
+#[cfg(test)]
+thread_local! {
+    static COMPLETION_READ_ONLY_TEST: Cell<usize> = const { Cell::new(0) };
+}
+
+fn cache_write_state() -> MutexGuard<'static, ActiveLocks> {
     CACHE_WRITE_STATE
-        .get_or_init(|| Mutex::new(0))
+        .get_or_init(|| Mutex::new(ActiveLocks::default()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn record_active_lock(active_locks: &mut ActiveLocks) {
+    #[cfg(not(test))]
+    {
+        *active_locks += 1;
+    }
+    #[cfg(test)]
+    {
+        *active_locks.entry(std::thread::current().id()).or_insert(0) += 1;
+    }
+}
+
+fn has_active_lock(active_locks: &ActiveLocks) -> bool {
+    #[cfg(not(test))]
+    {
+        *active_locks > 0
+    }
+    #[cfg(test)]
+    {
+        active_locks
+            .get(&std::thread::current().id())
+            .copied()
+            .unwrap_or(0)
+            > 0
+    }
 }
 
 /// Held for the whole `bob __complete` request so vault-cache scans can
@@ -49,32 +89,48 @@ pub(crate) struct CompletionReadOnlyGuard {
 
 impl Drop for CompletionReadOnlyGuard {
     fn drop(&mut self) {
+        #[cfg(not(test))]
         COMPLETION_READ_ONLY.fetch_sub(1, Ordering::SeqCst);
+        #[cfg(test)]
+        COMPLETION_READ_ONLY_TEST
+            .with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 
 pub(crate) fn enter_completion_read_only() -> CompletionReadOnlyGuard {
+    #[cfg(not(test))]
     COMPLETION_READ_ONLY.fetch_add(1, Ordering::SeqCst);
+    #[cfg(test)]
+    COMPLETION_READ_ONLY_TEST.with(|depth| depth.set(depth.get() + 1));
     CompletionReadOnlyGuard { _private: () }
 }
 
 /// Whether a `bob __complete` request is running, which must not write caches.
 pub(crate) fn completion_is_read_only() -> bool {
-    COMPLETION_READ_ONLY.load(Ordering::SeqCst) > 0
+    #[cfg(not(test))]
+    {
+        COMPLETION_READ_ONLY.load(Ordering::SeqCst) > 0
+    }
+    #[cfg(test)]
+    {
+        COMPLETION_READ_ONLY_TEST.with(|depth| depth.get() > 0)
+    }
 }
 
 /// Admission held for the full duration of a cache persistence operation.
 /// Maintenance lock acquisition takes the same mutex around the OS-lock
 /// attempt and ownership mark, making the two transitions mutually exclusive.
 pub(crate) struct CacheWriteAdmission {
-    _state: MutexGuard<'static, usize>,
+    _state: MutexGuard<'static, ActiveLocks>,
 }
 
 pub(crate) fn try_admit_cache_write() -> Option<CacheWriteAdmission> {
     if completion_is_read_only() {
         return None;
     }
-    let state = match CACHE_WRITE_STATE.get_or_init(|| Mutex::new(0)).try_lock()
+    let state = match CACHE_WRITE_STATE
+        .get_or_init(|| Mutex::new(ActiveLocks::default()))
+        .try_lock()
     {
         Ok(state) => state,
         Err(std::sync::TryLockError::Poisoned(poisoned)) => {
@@ -82,7 +138,7 @@ pub(crate) fn try_admit_cache_write() -> Option<CacheWriteAdmission> {
         }
         Err(std::sync::TryLockError::WouldBlock) => return None,
     };
-    (*state == 0).then_some(CacheWriteAdmission { _state: state })
+    (!has_active_lock(&state)).then_some(CacheWriteAdmission { _state: state })
 }
 
 /// An owning guard for the shared vault-maintenance lock.
@@ -95,6 +151,8 @@ pub(crate) struct MaintenanceLock {
     pub(crate) acquired_at: Instant,
     pub(crate) waited: Duration,
     pub(crate) probes: u64,
+    #[cfg(test)]
+    owner_thread: std::thread::ThreadId,
 }
 
 impl std::fmt::Debug for MaintenanceLock {
@@ -115,7 +173,19 @@ impl Drop for MaintenanceLock {
         // operating-system lock early.
         clear_owner_record(&mut self.file);
         let _ = FileExt::unlock(&self.file);
-        *active_locks = active_locks.saturating_sub(1);
+        #[cfg(not(test))]
+        {
+            *active_locks = active_locks.saturating_sub(1);
+        }
+        #[cfg(test)]
+        {
+            if let Some(count) = active_locks.get_mut(&self.owner_thread) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    active_locks.remove(&self.owner_thread);
+                }
+            }
+        }
     }
 }
 
@@ -700,7 +770,7 @@ pub(crate) fn try_acquire_lock() -> Result<MaintenanceLock, LockAcquireError> {
         let mut active_locks = cache_write_state();
         match file.try_lock_exclusive() {
             Ok(()) => {
-                *active_locks += 1;
+                record_active_lock(&mut active_locks);
                 Ok(())
             }
             Err(error) => Err(error),
@@ -716,6 +786,8 @@ pub(crate) fn try_acquire_lock() -> Result<MaintenanceLock, LockAcquireError> {
                 acquired_at,
                 waited: Duration::ZERO,
                 probes: 1,
+                #[cfg(test)]
+                owner_thread: std::thread::current().id(),
             })
         }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -859,7 +931,7 @@ pub(crate) fn acquire_lock_waiting_with_clock(
                 let mut active_locks = cache_write_state();
                 match file.try_lock_exclusive() {
                     Ok(()) => {
-                        *active_locks += 1;
+                        record_active_lock(&mut active_locks);
                         Ok(Some(()))
                     }
                     Err(error) => Err(error),
@@ -895,6 +967,8 @@ pub(crate) fn acquire_lock_waiting_with_clock(
                 acquired_at,
                 waited,
                 probes,
+                #[cfg(test)]
+                owner_thread: std::thread::current().id(),
             };
             emit_lock_wait_event(
                 timeout,

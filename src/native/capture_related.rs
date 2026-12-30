@@ -22,7 +22,15 @@ use clap::{
 use serde::Serialize;
 use serde_json::json;
 
-use super::{env as bob_env, style::Styler};
+use super::{
+    agents::requests::Lane,
+    env as bob_env,
+    style::Styler,
+    task_link_marks::{
+        picker::{current_agents_config, resolve_picker_marks},
+        Mark, TaskAgentFacts,
+    },
+};
 
 const COMMAND_NAME: &str = "bob capture-related";
 const SCHEMA_VERSION: u32 = 1;
@@ -378,6 +386,9 @@ pub(super) struct RelatedMatch {
     /// Bob-authored create-to-update rewrite for `add_to`, record rows only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) add_to: Option<RecordAddTo>,
+    /// Obsidian agent mark for an open task match; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) marks: Vec<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -438,14 +449,21 @@ pub(super) fn query_related_in(
     limit: usize,
     exclude: Option<&ExcludedTask>,
 ) -> CaptureRelatedResult {
-    let mut discovery = corpus::discover(bob_dir, days);
+    let agents_config = current_agents_config();
+    let mut discovery =
+        corpus::discover_in(bob_dir, days, &agents_config.folder);
     if let Some(exclude) = exclude {
         discovery.candidates.retain(|candidate| {
             candidate.note_path != exclude.note_path
                 || candidate.line != exclude.line
         });
     }
-    let title = tokenize::display_title(query, &discovery.global_filter, None);
+    let title = tokenize::display_title_in(
+        query,
+        &discovery.global_filter,
+        None,
+        &agents_config.folder,
+    );
     let query_tokens = tokenize::tokenize(&title);
     let scores = score::cosine_scores(&query_tokens, &discovery.candidates);
     let ranked = bands::rank(
@@ -456,9 +474,26 @@ pub(super) fn query_related_in(
         None,
         limit,
     );
+    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> = ranked
+        .iter()
+        .map(|ranked| {
+            let lane = if ranked.candidate.open {
+                Lane::of(
+                    ranked.candidate.status_symbol,
+                    ranked.candidate.status_type_enum,
+                )
+            } else {
+                Lane::Other { closed: true }
+            };
+            (lane, &ranked.candidate.agent)
+        })
+        .collect();
+    let marks_by_row =
+        resolve_picker_marks(bob_dir, &agents_config, &mark_inputs);
     let matches = ranked
         .into_iter()
-        .map(|ranked| RelatedMatch {
+        .zip(marks_by_row)
+        .map(|(ranked, marks)| RelatedMatch {
             key: ranked.candidate.key.clone(),
             band: ranked.band.as_str().to_string(),
             title: ranked.candidate.title.clone(),
@@ -496,6 +531,7 @@ pub(super) fn query_related_in(
             status: None,
             fields: None,
             add_to: None,
+            marks,
         })
         .collect();
     CaptureRelatedResult {
@@ -661,4 +697,47 @@ fn print_error(message: &str, output_format: OutputFormat, code: i32) -> i32 {
         }
     }
     code
+}
+
+#[cfg(test)]
+pub(crate) fn draft_related_json_for_test(
+    bob_dir: &Path,
+    draft: &str,
+    now: &str,
+) -> serde_json::Value {
+    let _now = super::env::TestEnvGuard::set(&[(
+        "BOB_NOW",
+        Some(std::ffi::OsStr::new(now)),
+    )]);
+    let result = draft::draft_related(&DraftRequest {
+        bob_dir: bob_dir.to_path_buf(),
+        days: 30,
+        limit: 5,
+        draft: draft.to_string(),
+    });
+    serde_json::to_value(result).expect("serialize draft related result")
+}
+
+#[cfg(test)]
+pub(crate) fn query_related_json_for_test(
+    bob_dir: &Path,
+    query: &str,
+    now: &str,
+) -> serde_json::Value {
+    let _now = super::env::TestEnvGuard::set(&[(
+        "BOB_NOW",
+        Some(std::ffi::OsStr::new(now)),
+    )]);
+    let result = query_related_in(bob_dir, query, 30, 5, None);
+    serde_json::to_value(result).expect("serialize query related result")
+}
+
+#[cfg(test)]
+pub(crate) fn related_body_opens_reset(bob_dir: &Path) {
+    corpus::RELATED_BODY_OPENS.reset(bob_dir);
+}
+
+#[cfg(test)]
+pub(crate) fn related_body_opens_get(bob_dir: &Path) -> usize {
+    corpus::RELATED_BODY_OPENS.get(bob_dir)
 }

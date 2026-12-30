@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, TimeDelta};
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 
 use super::{
     instant, without_field_marks, Badge, Glyph, Mark, MarkKind, Style, Then,
@@ -13,17 +14,87 @@ use super::{
 };
 use crate::native::{
     agents::{
-        links::agent_link_spans,
         model::{AgentOrigin, AgentState},
         ownership::MachineRouting,
         requests::Lane,
     },
     config::AgentMachine,
     note_tasks::sase_blocks::SaseBlock,
+    task_agent_ids::{line_links_in, AgentLinkFact},
     task_todos::is_tagged,
     walks::agents::{has_task_tag, AgentNotes, Reading, Run},
     writer_pin::host_slug,
 };
+
+/// Live `#agent` request fact from a task line and its direct SASE block.
+/// Absent when the task is not tagged `#agent` or its SASE block is invalid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AgentRequestFact {
+    /// Named machine on a valid SASE block, or `None` for the default machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) machine: Option<String>,
+}
+
+/// Cached or live note-local inputs for a task's agent mark.
+/// Machine resolution and time-sensitive pips run at response time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TaskAgentFacts {
+    /// Exact `#task` token outside inline code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) has_task_tag: bool,
+    /// Non-embed agent links on the raw task line, in line order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) links: Vec<AgentLinkFact>,
+    /// Present when tagged `#agent` with a valid (or absent) SASE block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request: Option<AgentRequestFact>,
+}
+
+impl TaskAgentFacts {
+    /// Extract note-local agent facts from a live task line and its direct
+    /// SASE block.
+    pub(crate) fn from_line(
+        line: &str,
+        recipe: &SaseBlock,
+        folder: &str,
+    ) -> Self {
+        let links = line_links_in(line, folder);
+        Self::from_line_with_links(line, recipe, links)
+    }
+
+    /// Build note-local agent facts from a live task line when the caller
+    /// already extracted its [`AgentLinkFact`] list.
+    pub(crate) fn from_line_with_links(
+        line: &str,
+        recipe: &SaseBlock,
+        links: Vec<AgentLinkFact>,
+    ) -> Self {
+        let has_task_tag = has_task_tag(line);
+        let request = if has_task_tag
+            && is_tagged(line)
+            && !matches!(recipe, SaseBlock::Invalid { .. })
+        {
+            Some(AgentRequestFact {
+                machine: recipe.machine().map(str::to_owned),
+            })
+        } else {
+            None
+        };
+        Self {
+            has_task_tag,
+            links,
+            request,
+        }
+    }
+
+    /// True when this task could produce an agent mark (before consulting
+    /// agent notes or machine config).
+    pub(crate) fn may_have_mark(&self, lane: Lane) -> bool {
+        !lane.is_closed()
+            && self.has_task_tag
+            && (!self.links.is_empty() || self.request.is_some())
+    }
+}
 
 /// A run that a host saw alive within this window is working. After it, Bob is
 /// only checking.
@@ -44,29 +115,43 @@ pub(super) fn mark(
     agents: &mut AgentNotes<'_>,
     now: DateTime<Tz>,
 ) -> Option<Mark> {
-    if lane.is_closed() || !has_task_tag(line) {
+    if lane.is_closed() {
         return None;
     }
-    let request = is_tagged(line)
-        .then(|| Request::read(recipe, lane, routing))
-        .flatten();
+    let facts = TaskAgentFacts::from_line(line, recipe, agents.folder());
+    mark_from_facts(&facts, lane, routing, agents, now)
+}
+
+/// The mark for an open task from cached or live [`TaskAgentFacts`].
+pub(super) fn mark_from_facts(
+    facts: &TaskAgentFacts,
+    lane: Lane,
+    routing: &MachineRouting,
+    agents: &mut AgentNotes<'_>,
+    now: DateTime<Tz>,
+) -> Option<Mark> {
+    if !facts.may_have_mark(lane) {
+        return None;
+    }
+    let request = facts
+        .request
+        .as_ref()
+        .and_then(|req| Request::from_fact(req, lane, routing));
     let mut winner: Option<(Rank, String, Run)> = None;
     let mut active = 0;
-    if line.contains("[[") {
-        let folder = agents.folder().to_owned();
-        for link in agent_link_spans(line, &folder) {
-            let Reading::Run(run) = agents.reading(&link) else {
-                continue;
-            };
-            let Some(rank) = Rank::of(run) else {
-                continue;
-            };
-            active += 1;
-            if winner.as_ref().is_none_or(|(best, ..)| rank <= *best) {
-                let name =
-                    run.name.clone().unwrap_or_else(|| link.stem().to_owned());
-                winner = Some((rank, name, run.clone()));
-            }
+    for link in &facts.links {
+        let Reading::Run(run) = agents.reading_note_path(link.note_path())
+        else {
+            continue;
+        };
+        let Some(rank) = Rank::of(run) else {
+            continue;
+        };
+        active += 1;
+        if winner.as_ref().is_none_or(|(best, ..)| rank <= *best) {
+            let name =
+                run.name.clone().unwrap_or_else(|| link.stem().to_owned());
+            winner = Some((rank, name, run.clone()));
         }
     }
     match winner {
@@ -194,18 +279,14 @@ struct Request {
 }
 
 impl Request {
-    /// `None` when no machine can be named. A broken recipe names none: the
-    /// default would promise a run that dispatch refuses.
-    fn read(
-        recipe: &SaseBlock,
+    /// `None` when no machine can be named.
+    fn from_fact(
+        fact: &AgentRequestFact,
         lane: Lane,
         routing: &MachineRouting,
     ) -> Option<Self> {
         let machines = routing.nameable()?;
-        if matches!(recipe, SaseBlock::Invalid { .. }) {
-            return None;
-        }
-        let asked = recipe.machine();
+        let asked = fact.machine.as_deref();
         let machine = Machine::named(
             machines,
             asked.or(routing.record.default.as_deref())?,

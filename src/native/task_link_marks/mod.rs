@@ -9,7 +9,10 @@
 //! A mark that cannot be decided is left out, and takes no other mark with it.
 
 mod agent;
+pub(crate) mod picker;
 pub(crate) mod planning;
+
+pub(crate) use agent::TaskAgentFacts;
 
 use std::{
     cell::OnceCell,

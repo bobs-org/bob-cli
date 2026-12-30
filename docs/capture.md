@@ -12634,6 +12634,14 @@ stable note-path-and-block-ID identity, or a digest for an ID-less task.
 `target` and `line` can be passed to Obsidian's task Go To URL; `ref` is the
 stale-safe task reference.
 
+<a id="related-marks"></a>
+
+An open task row with an active agent or armed `#agent` request adds `marks`
+containing its [agent mark](task-link-marks.md#capture-panel) (the same shape
+and rules as [agenda rows](#agenda-marks)). `marks` is omitted when empty, on
+closed matches, and on record rows. Both draft mode and `--query` include it,
+and `title` already leaves out line-borne agent links.
+
 Rows with block IDs include Bob-authored `replacements` for `relation_to`,
 `parent`, `dependency`, and `blocked_task`. ID-less rows omit `replacements`,
 set `requires_block_id: true`, and include `route`, `note_path`, `ref`, and
@@ -14369,6 +14377,19 @@ parent route, open-root count, and optional Pomodoro name. Rows include
 ID-less and hidden open roots, task section and status, consequences,
 disabled reasons, and stale-safe refs. Empty queries follow document order;
 typed queries use the `@route+` ranking.
+
+<a id="picker-marks"></a>
+
+**Agent marks on task picker rows.** Open task rows in `task_link`,
+`pomodoro_block_id` (`link` intent), `active_task`, `task_complete`,
+`task_dependency`, `blocked_task`, `relation_to`, `relation_from`,
+`wikilink_task`, `task_parent`, `task`, `project_task_move`, `task_goto`, and
+scoped `@route^` `block_id.goto.rows` add `marks` with the row's
+[agent mark](task-link-marks.md#capture-panel) when the task has an active
+agent or an armed `#agent` request. `marks` is omitted when empty and never
+appears on closed, archived, or non-task rows. Display `text` strips
+line-borne agent links while [`agent_ids`](agents.md#agent-ids-json), search,
+ranking, row identity, and replacements keep using the underlying task line.
 
 `task_block_id` covers `@route^prefix` once the route resolves;
 `candidates` is always `[]`. `project_task_block_id`

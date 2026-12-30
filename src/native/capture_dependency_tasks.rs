@@ -26,19 +26,20 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    agents::links::{configured_folder, strip_agent_links},
+    agents::links::strip_agent_links_in,
     block_links, capture_block_ids, capture_link_tasks, capture_tasks,
     is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
-    task_agent_ids::{self, AgentLinkFact, TaskScore},
+    task_agent_ids::{self, TaskScore},
     task_complete, task_dependencies, task_fields, task_instants,
+    task_link_marks::{picker::current_agents_folder, TaskAgentFacts},
     task_relations, vault_cache,
     vault_links::NoteIndex,
 };
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
-const DEPENDENCY_TASK_SCHEMA: u32 = 4;
-const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v4";
+const DEPENDENCY_TASK_SCHEMA: u32 = 5;
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v5";
 
 #[cfg(test)]
 thread_local! {
@@ -102,8 +103,9 @@ pub(crate) struct DependencyTask {
     /// Note-local values consumed by the `!` picker.
     pub(crate) scheduled: Option<String>,
     pub(crate) recurring: bool,
-    /// The agent links on the task line, cached with the note-local row.
-    pub(crate) agent_links: Vec<AgentLinkFact>,
+    /// Note-local agent links, `#task`, and `#agent`/SASE-recipe facts, cached
+    /// with the task row before display cleanup.
+    pub(crate) agent: TaskAgentFacts,
     /// See `task_agent_ids`. Filled only by [`discover_for_search`] and
     /// [`discover_open_only_for_search`], because it reads agent notes.
     pub(crate) agent_ids: Vec<String>,
@@ -183,8 +185,8 @@ struct DependencyTaskFact {
     malformed_relation_links: bool,
     scheduled: Option<String>,
     recurring: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    agent_links: Vec<AgentLinkFact>,
+    #[serde(default)]
+    agent: TaskAgentFacts,
 }
 
 /// Scan every task-bearing vault note for prerequisite candidates.
@@ -283,7 +285,7 @@ fn attach_agent_ids(
         task.agent_ids = agents.ids_for(
             &task.note_path,
             task.block_id.as_deref(),
-            &task.agent_links,
+            &task.agent.links,
             vault,
         );
     }
@@ -299,24 +301,39 @@ fn discover_with_archive_policy(
         vault_note_paths_with_archive_policy(bob_dir, include_archives);
     let index = NoteIndex::from_paths(relative_paths.iter().cloned());
     let settings = note_tasks::read_settings(bob_dir);
+    let agents_folder = current_agents_folder();
     let mut input_fingerprint = DEPENDENCY_TASK_INPUT.to_vec();
     input_fingerprint.extend_from_slice(format!("{settings:?}").as_bytes());
-    input_fingerprint.extend_from_slice(configured_folder().as_bytes());
+    input_fingerprint.extend_from_slice(agents_folder.as_bytes());
     let absolute_paths = relative_paths
         .iter()
         .map(|relative| bob_dir.join(relative))
         .collect::<Vec<_>>();
-    let (facts_by_path, cache_errors) = vault_cache::load_namespace_lenient(
-        bob_dir,
-        &absolute_paths,
-        DEPENDENCY_TASK_NAMESPACE,
-        DEPENDENCY_TASK_SCHEMA,
-        &input_fingerprint,
-        |path, _relative, bytes| {
-            parse_dependency_task_file(path, bytes, &settings)
-                .map(|fact| vec![fact])
-        },
-    )
+    let parse = |path: &Path, _relative: &str, bytes: &[u8]| {
+        parse_dependency_task_file(path, bytes, &settings, &agents_folder)
+            .map(|fact| vec![fact])
+    };
+    let (facts_by_path, cache_errors) = if include_archives {
+        vault_cache::load_namespace_lenient(
+            bob_dir,
+            &absolute_paths,
+            DEPENDENCY_TASK_NAMESPACE,
+            DEPENDENCY_TASK_SCHEMA,
+            &input_fingerprint,
+            parse,
+        )
+    } else {
+        // Open-only callers (`!`, `*`) skip `done/`. Keep the cached archive
+        // entries, so a later `&`, `~`, or `((` does not read `done/` again.
+        vault_cache::load_namespace_subset_lenient(
+            bob_dir,
+            &absolute_paths,
+            DEPENDENCY_TASK_NAMESPACE,
+            DEPENDENCY_TASK_SCHEMA,
+            &input_fingerprint,
+            parse,
+        )
+    }
     .unwrap_or_else(|error| (Default::default(), vec![error]));
     for error in cache_errors {
         let relative = error
@@ -371,7 +388,7 @@ fn discover_with_archive_policy(
             malformed_relation_links: task.malformed_relation_links,
             scheduled: task.scheduled,
             recurring: task.recurring,
-            agent_links: task.agent_links,
+            agent: task.agent,
             agent_ids: Vec::new(),
         }));
     }
@@ -402,6 +419,7 @@ fn parse_dependency_task_file(
     path: &Path,
     bytes: &[u8],
     settings: &note_tasks::NoteTaskSettings,
+    agents_folder: &str,
 ) -> Result<DependencyTaskFileFact, vault_cache::CacheError> {
     #[cfg(test)]
     DEPENDENCY_FACT_PARSE_PATHS.with(|paths| {
@@ -519,7 +537,11 @@ fn parse_dependency_task_file(
                             .map(|_| field.value.clone())
                     }),
                 recurring: task_complete::is_recurring_task_line(raw_line),
-                agent_links: task_agent_ids::line_links(raw_line),
+                agent: TaskAgentFacts::from_line(
+                    raw_line,
+                    scan.sase_block(task.line_index),
+                    agents_folder,
+                ),
             }
         })
         .collect();
@@ -948,7 +970,8 @@ fn dependency_search_fields(task: &DependencyTask) -> Vec<String> {
         fields.push(format!("{}:{block_id}", task.locator));
         fields.push(block_id.clone());
     }
-    fields.push(strip_agent_links(&task.text));
+    let agents_folder = current_agents_folder();
+    fields.push(strip_agent_links_in(&task.text, &agents_folder));
     fields.push(task.locator.clone());
     fields.push(task.note_path.clone());
     if let Some(section) = &task.section {
@@ -1859,7 +1882,7 @@ mod tests {
             malformed_relation_links: false,
             scheduled: None,
             recurring: false,
-            agent_links: Vec::new(),
+            agent: TaskAgentFacts::default(),
             agent_ids: Vec::new(),
         }
     }

@@ -21,6 +21,7 @@ mod drawers;
 mod home_expand;
 mod home_scopes;
 mod machines;
+mod marks;
 mod merge_in;
 mod output;
 mod parent_tasks;

@@ -363,6 +363,9 @@ compare paired relative runs.
 | Agenda rows without marks keep their old bytes | agenda | `rows_without_marks_keep_their_old_bytes` |
 | Agent IDs open no agent note on a warm request, and only the changed ones after an edit | task pickers | `only_changed_agent_notes_are_opened_again` |
 | Every task picker is byte-identical cold, warm, and uncached, and a vault without agents gets no new field | task pickers | `tests/task_agent_ids_cache.rs` |
+| Warm pickers and `capture-related` open 0 agent notes on unchanged inputs and ≤1 per distinct changed agent note; `LINK_TASK_FALLBACK_READS` and `dependency-task-facts` opens stay 0, and `RELATED_BODY_OPENS` opens 0 living notes (only the in-window archive once per related call) | complete-*, capture-related | `warm_cache_opens_zero_agent_notes_and_edit_refreshes_complete_and_related` |
+| Closed/archived rows and unmarked vaults omit `marks` (with 0 agent-note opens on unmarked vaults and closed `capture-related` matches); clock and machine-config updates resolve at response time with 0 agent-note opens | complete-*, capture-related | `all_capture_complete_task_pickers_attach_agent_marks_and_strip_links`, `response_time_clock_and_machine_config_updates_reopen_zero_agent_notes`, `unmarked_vault_omits_marks_and_touches_zero_agent_notes` |
+| Warm, cold, and `BOB_NO_CACHE=1` picker and `capture-related` outputs stay byte-identical; read-only completion writes no `agent-note-facts.json` | complete-*, capture-related | `warm_cold_and_no_cache_outputs_are_byte_identical_and_read_only_writes_nothing` |
 | Large picker filters hold last-good rows; the delayed cue never flashes on a fast answer; held rows cannot be accepted; first-open intent survives typing | picker-hold | `testLargeFilterHoldsRowsAndRejectsStaleAccept`, `testFastLargeFilterNeverShowsCue`, `testTypingBeforeFirstSettleKeepsOpenIntent`, `testUnrelatedSourceClearsHeldRows`, `testCaretChangeRejectsFinishedPreparation` |
 | Gap Note draft/recall stays in the Gap Note owner; the panel publishes only open/save/dismiss shell visibility | gap-note | `testFillInsteadPrefillsPinnedCaptureWithoutClosingPanel` |
 | Pending Close/Start labels stay truthful while submit stays refused | pending-preview-labels | `testInvalidBareXSelectionBlocksSubmissionAndClearsStaleCard`, `testStartPendingListPreviewsTrimmedDraftWithStartDisabled`, `testClosePendingListPreviewsTrimmedDraftWithCloseDisabled`, `testLogPendingPreviewsTrimmedDraftWithCloseDisabled` |
@@ -1173,6 +1176,61 @@ caches. The host was busy, so the CPU column is the steadier one.
 **The 20% gate passes.** With every link marked in the real vault, p95 rises 5% and CPU
 p95 6%. The last row ran while other builds took the CPU: its wall p95 rises 14%, its CPU
 p95 2%. The Mac and Athena were not measured.
+
+## Agent marks on picker rows {#picker-marks}
+
+Task pickers and `capture-related` send the row's
+[agent mark](../task-link-marks.md#capture-panel). Pickers take the run from the
+`agent-note-facts` index that [agent IDs](#agent-ids) already load. `capture-related`
+loads only the agent notes linked from its final open matches.
+
+Release A/B, Apollo, 2026-12-30: `3e40f4ec4` versus this change on it. The vault was a
+static copy of the real one, with 296 agent notes. Each binary, and a second copy of the
+baseline as a control, ran 20 times in random order after 2 warmups, with private caches.
+`scoped-caret` and `scoped-colon` are `@bob^` and `@bob:`. The last three lanes have no
+marked rows, and the two named `unmarked` use a throwaway vault of 100 plain tasks.
+
+| Lane | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after | stdout bytes | Rows (marked) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `complete-colon` | 392.5 / 448.8 | 467.3 | 378.2 / 479.9 | 436.6 → 478.6 | 342885 → 352071 | 743 (59) |
+| `complete-plus` | 382.5 / 451.5 | 443.3 | 398.0 / 514.7 | 425.6 → 468.6 | 317515 → 326701 | 743 (59) |
+| `complete-slash` | 407.2 / 468.3 | 453.7 | 386.5 / 469.6 | 446.4 → 465.1 | 381948 → 391134 | 743 (59) |
+| `complete-caret` | 65.3 / 77.2 | 83.3 | 66.3 / 82.2 | 71.9 → 72.1 | 33119 → 42305 | 85 (59) |
+| `complete-scoped-caret` | 74.3 / 95.4 | 84.6 | 79.1 / 99.2 | 94.1 → 104.2 | 587107 → 586388 | 1248 (17) |
+| `complete-scoped-colon` | 29.4 / 42.0 | 35.4 | 32.4 / 36.3 | 31.4 → 33.4 | 50304 → 52862 | 82 (17) |
+| `complete-bang` | 235.8 / 258.7 | 257.0 | 234.4 / 254.6 | 253.5 → 253.0 | 335737 → 344923 | 744 (59) |
+| `complete-star` | 235.0 / 271.3 | 254.3 | 228.2 / 259.1 | 269.8 → 256.8 | 322692 → 331878 | 744 (59) |
+| `complete-amp` | 342.9 / 391.9 | 396.1 | 352.2 / 423.4 | 383.9 → 402.5 | 3206800 → 3207162 | 7307 (59) |
+| `complete-amp-open-first` | 289.2 / 321.8 | 357.9 | 299.6 / 340.0 | 311.4 → 336.5 | 322675 → 331861 | 744 (59) |
+| `complete-tilde` | 338.4 / 390.8 | 391.9 | 351.8 / 393.4 | 369.4 → 388.2 | 3337311 → 3337673 | 7307 (59) |
+| `complete-tilde-open-first` | 296.9 / 348.9 | 330.4 | 311.2 / 344.4 | 344.6 → 324.8 | 322830 → 332016 | 744 (59) |
+| `complete-tilde-closed` | 424.8 / 608.5 | 841.3 | 406.5 / 796.1 | 419.0 → 403.1 | 3179203 → 3170379 | 6563 (0) |
+| `complete-wikilink-task` | 387.5 / 559.4 | 433.3 | 396.7 / 543.0 | 381.3 → 395.8 | 3691234 → 3691596 | 7307 (59) |
+| `complete-wikilink-task-open-first` | 319.7 / 406.2 | 395.9 | 338.4 / 480.1 | 350.0 → 347.0 | 353165 → 362351 | 744 (59) |
+| `capture-related` | 819.7 / 910.9 | 940.8 | 804.5 / 968.4 | 887.8 → 967.0 | 1124 → 1326 | 1 (1) |
+| `capture-related-query` | 779.7 / 899.2 | 871.5 | 780.0 / 938.6 | 888.1 → 936.8 | 662 → 864 | 1 (1) |
+| `complete-hash` | 23.5 / 30.7 | 33.0 | 24.2 / 30.4 | 29.9 → 29.1 | 3553 → 3553 | 10 (0) |
+| `complete-colon-unmarked` | 17.4 / 22.4 | 21.2 | 17.3 / 21.0 | 20.9 → 20.1 | 33302 → 33302 | 100 (0) |
+| `capture-related-unmarked` | 18.4 / 21.0 | 21.4 | 17.0 / 23.1 | 20.1 → 19.7 | 928 → 928 | 1 (0) |
+
+`complete-tilde-closed` rose 31% while its control rose 38%, and
+`complete-wikilink-task-open-first` rose 18%. Both ran again, 60 times each:
+
+| Lane | Before p50 / p95 (ms) | Control p95 | After p50 / p95 | CPU p95, before → after | stdout bytes | Rows (marked) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `complete-tilde-closed` | 277.1 / 370.1 | 316.7 | 282.7 / 319.2 | 364.4 → 315.7 | 3179203 → 3170379 | 6563 (0) |
+| `complete-wikilink-task-open-first` | 238.2 / 299.4 | 299.2 | 245.8 / 300.6 | 293.7 → 296.9 | 353165 → 362351 | 744 (59) |
+
+**The 20% gate passes.** The other lanes rose 14% or less, and no lane's CPU p95 rose more
+than 11%. The host was busy, and the Mac was not measured, so these numbers do not accept
+the Mac budgets.
+
+- Rows without an agent link or a mark keep their exact bytes. A marked row adds about 170
+  bytes. Titles no longer carry agent links, so the closed `~` list gets smaller.
+- The Open-first payloads were already over the 300 KB budget. This change adds 9 KB.
+- `capture-related` was already over its 50 ms budget and does not move.
+- `*` and `!` now keep the cached `done/` entries of `dependency-task-facts`. Before, each
+  one evicted them, and the next `&`, `~`, or `((` read every `done/` note again.
 
 ## Related
 

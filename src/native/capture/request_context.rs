@@ -58,4 +58,5 @@ fn clear() {
     crate::native::vault_links::clear_request_resolver_index();
     crate::native::agent_signature::clear_request_agent_cache();
     crate::native::task_agent_ids::clear_request_index();
+    crate::native::task_link_marks::picker::clear_request_agents_config();
 }

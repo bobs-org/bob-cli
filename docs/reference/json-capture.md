@@ -17,11 +17,11 @@ Preview ID and name writes with `-d`.
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics without clipboard text (`would_succeed`, ages or refusal `code` and message) | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results), [Question results](#question-results), [Agent TODO results](#agent-todo-results), [`agent_ids`](../agents.md#agent-ids-json) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 66`; SASE payload byte ranges and source mapping; SASE machine spans; optional [`todo_marks`](../capture.md#parse-todo-marks); always [`spelling.words`](../capture.md#parse-spelling-words), last. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | `grammar: 66`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads, and picks outside payloads leave them alone; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed`/`closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task`; optional [`agent_ids`](../agents.md#agent-ids-json) | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-complete` | `-f json` | `grammar: 66`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads, and picks outside payloads leave them alone; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed`/`closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task`; optional [`agent_ids`](../agents.md#agent-ids-json) and open-task [`marks`](../capture.md#picker-marks) | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings`, `retyped[]`, and `merged` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), `today_walk` over the link cap, [TODO](../task-todos.md) `todo_marks`/`todo`, and task [`marks`](../capture.md#agenda-marks) | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-lexicon` | `-f json` | `min_notes`, `count`, sorted unique lowercase vault `words` in ≥`N` notes | `schema_version: 1` | [Capture](../capture.md#bob-capture-lexicon) |
-| `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
+| `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks, optional open-task [`marks`](../capture.md#related-marks); `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
 | `bob capture-split` | `-f json` | [Split](#capture-split) | `schema_version: 1` | [Capture](../capture.md#bob-capture-split) |
@@ -939,15 +939,16 @@ return `items: []`.
 
 | Field | Wire representation |
 | --- | --- |
-| `range` | Half-open `{start, end}` UTF-8 byte offsets in the draft |
-| `route_range` | Item's destination-token range; omitted when absent |
-| `discard_range` | Removal range with adjacent separator; omitted with authored children |
-| `marker_at` | UTF-8 byte offset for an action marker |
-| `matches[].matched_ranges` | Half-open `[start, end]` UTF-8 byte pairs in clean `title` |
+| `range` | Half-open `{start, end}` UTF-8 byte offsets |
+| `route_range` | Destination-token range; optional |
+| `discard_range` | Removal range with separator; omitted with children |
+| `marker_at` | Action-marker UTF-8 byte offset |
+| `matches[].matched_ranges` | Half-open UTF-8 byte pairs in `title` |
 | `matches[].band` | `same_title`, `possible_duplicate`, `similar`, `closed_duplicate`, or `hold` |
-| `matches[].actions`, `matches[].default_action` | Available actions and default; clients edit only after selection |
-| `matches[].replacements` | For targets with block IDs; ID-less rows use `requires_block_id` and `block_id_suggestions` |
-| `matches[].scope` + record fields | Record rows only (`scope` `"record"`): type, stem, status/fields, `add_to` |
+| `matches[].actions`, `matches[].default_action` | Available actions and default |
+| `matches[].replacements` | For ID'd rows; ID-less use `requires_block_id`/`block_id_suggestions` |
+| `matches[].scope` + record fields | Records (`scope: "record"`): type, stem, status/fields, `add_to` |
+| `matches[].marks` | Open-task [agent mark](../task-link-marks.md#capture-panel); omitted when empty |
 | `linked` | Keys already referenced, with link kind |
 
 Drafts omit scores; [capture-related](../capture.md#bob-capture-related)

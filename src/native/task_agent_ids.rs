@@ -8,15 +8,16 @@
 //! `docs/agents.md`; `tests/fixtures/task_agent_ids/vectors.json` pins it
 //! for bob, bob-plugins, and Bob Mac Capture.
 
+#[cfg(not(test))]
+use std::thread;
 use std::{
     cell::{OnceCell, RefCell},
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
-    thread,
 };
 
 use chrono::DateTime;
@@ -25,21 +26,21 @@ use serde_yaml::{Mapping, Value};
 
 use super::{
     agents::{
-        links::{
-            agent_link_spans, configured_folder, parse_task_link,
-            AGENT_LINK_GLYPH,
-        },
+        links::{agent_link_spans, parse_task_link, AGENT_LINK_GLYPH},
         note::frontmatter_mapping,
     },
     capture_dependency_tasks,
     note_tasks::NoteTaskScan,
-    ob, request_scope, vault_cache,
+    ob, request_scope,
+    task_link_marks::picker::current_agents_folder,
+    vault_cache,
     vault_links::NoteIndex,
+    walks::agents::{exact_file, read_run_from_mapping, Reading, Run},
 };
 
 pub(crate) const AGENT_NOTE_NAMESPACE: &str = "agent-note-facts";
-const AGENT_NOTE_SCHEMA: u32 = 1;
-const AGENT_NOTE_INPUT: &[u8] = b"agent-note-facts-v1";
+const AGENT_NOTE_SCHEMA: u32 = 2;
+const AGENT_NOTE_INPUT: &[u8] = b"agent-note-facts-v2";
 
 /// The weakest ID score that outranks every ordinary match.
 const STRONG_ID_SCORE: u8 = 4;
@@ -70,12 +71,17 @@ pub(crate) struct AgentLinkFact {
     pub(crate) name: Option<String>,
 }
 
-/// The agent links on `line`, in line order.
-pub(crate) fn line_links(line: &str) -> Vec<AgentLinkFact> {
-    line_links_in(line, configured_folder())
+impl AgentLinkFact {
+    pub(crate) fn note_path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn stem(&self) -> &str {
+        stem(&self.path)
+    }
 }
 
-fn line_links_in(line: &str, folder: &str) -> Vec<AgentLinkFact> {
+pub(crate) fn line_links_in(line: &str, folder: &str) -> Vec<AgentLinkFact> {
     // Cheap, and false for almost every task line.
     if !line.contains(folder) {
         return Vec::new();
@@ -89,7 +95,8 @@ fn line_links_in(line: &str, folder: &str) -> Vec<AgentLinkFact> {
         .collect()
 }
 
-/// What one agent note says about the task it works on.
+/// What one agent note says about the task it works on, plus its parsed run
+/// state for task marks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct AgentNoteFact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +110,10 @@ struct AgentNoteFact {
     /// `state_since` in epoch milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state_since: Option<i64>,
+    /// Parsed agent-chip run state for task marks, when frontmatter is a
+    /// readable run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<Run>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +146,10 @@ fn parse_agent_note_file(
 /// Damaged frontmatter yields no fact, so only this note's facts are lost.
 fn parse_agent_note(contents: &str) -> Option<AgentNoteFact> {
     let mapping = frontmatter_mapping(contents).ok()?;
+    let run = match read_run_from_mapping(&mapping) {
+        Reading::Run(run) => Some(run),
+        Reading::NotARun | Reading::Unreadable => None,
+    };
     Some(AgentNoteFact {
         agent: scalar(&mapping, "agent"),
         bead: scalar(&mapping, "bead"),
@@ -151,6 +166,7 @@ fn parse_agent_note(contents: &str) -> Option<AgentNoteFact> {
                 .ok()
                 .map(|instant| instant.timestamp_millis())
         }),
+        run,
     })
 }
 
@@ -182,10 +198,6 @@ pub(crate) struct TaskAgentIndex {
 }
 
 impl TaskAgentIndex {
-    pub(crate) fn load(bob_dir: &Path) -> Self {
-        Self::load_in(bob_dir, configured_folder())
-    }
-
     fn load_in(bob_dir: &Path, folder: &str) -> Self {
         let folder = folder.trim_end_matches('/');
         let mut index = Self {
@@ -193,7 +205,13 @@ impl TaskAgentIndex {
             folder: folder.to_string(),
             ..Self::default()
         };
-        let paths = agent_note_paths(&bob_dir.join(folder));
+        let folder_path = bob_dir.join(folder);
+        if !fs::symlink_metadata(&folder_path)
+            .is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            return index;
+        }
+        let paths = agent_note_paths(&folder_path);
         if paths.is_empty() {
             return index;
         }
@@ -236,6 +254,24 @@ impl TaskAgentIndex {
             });
         }
         index
+    }
+
+    /// Cached run readings for `distinct_notes` (vault-relative paths without
+    /// `.md`), read directly from memory with zero filesystem I/O.
+    pub(crate) fn readings_for(
+        &self,
+        distinct_notes: &BTreeSet<String>,
+    ) -> HashMap<String, Reading> {
+        let mut readings = HashMap::with_capacity(distinct_notes.len());
+        for note_path in distinct_notes {
+            let reading = self
+                .by_path
+                .get(note_path)
+                .and_then(|fact| fact.run.as_ref())
+                .map_or(Reading::Unreadable, |run| Reading::Run(run.clone()));
+            readings.insert(note_path.clone(), reading);
+        }
+        readings
     }
 
     /// One task's agent IDs, best first. `links` are the agent links on its
@@ -430,8 +466,10 @@ pub(crate) fn clear_request_index() {
 
 /// The index for this request, loaded on first use.
 pub(crate) fn shared(bob_dir: &Path) -> Rc<TaskAgentIndex> {
-    held_index(bob_dir)
-        .unwrap_or_else(|| hold_index(bob_dir, TaskAgentIndex::load(bob_dir)))
+    let folder = current_agents_folder();
+    held_index(bob_dir, &folder).unwrap_or_else(|| {
+        hold_index(bob_dir, TaskAgentIndex::load_in(bob_dir, &folder))
+    })
 }
 
 /// Run `work` while another thread loads the index, for a reader that has
@@ -441,25 +479,104 @@ pub(crate) fn shared_after<T>(
     bob_dir: &Path,
     work: impl FnOnce() -> T,
 ) -> (T, Rc<TaskAgentIndex>) {
-    if let Some(index) = held_index(bob_dir) {
+    let folder = current_agents_folder();
+    if let Some(index) = held_index(bob_dir, &folder) {
         return (work(), index);
     }
-    let (done, index) = thread::scope(|scope| {
-        let index = scope.spawn(|| {
-            let index = TaskAgentIndex::load(bob_dir);
-            index.bare_named_notes();
-            index
+    #[cfg(test)]
+    {
+        // Thread-local test overrides (`TestEnvGuard`, read-only guards,
+        // cache counters) live on the current thread.
+        let done = work();
+        let index = TaskAgentIndex::load_in(bob_dir, &folder);
+        index.bare_named_notes();
+        (done, hold_index(bob_dir, index))
+    }
+    #[cfg(not(test))]
+    {
+        let (done, index) = thread::scope(|scope| {
+            let folder_ref = &folder;
+            let index = scope.spawn(move || {
+                let index = TaskAgentIndex::load_in(bob_dir, folder_ref);
+                index.bare_named_notes();
+                index
+            });
+            (work(), index.join().unwrap_or_default())
         });
-        (work(), index.join().unwrap_or_default())
-    });
-    (done, hold_index(bob_dir, index))
+        (done, hold_index(bob_dir, index))
+    }
 }
 
-fn held_index(bob_dir: &Path) -> Option<Rc<TaskAgentIndex>> {
+/// Load run readings for only `distinct_notes` (vault-relative paths without
+/// `.md`) through the shared `agent-note-facts` cache, without walking all
+/// agent notes or evicting other cached entries. Reuses a held request index
+/// when one is already loaded.
+pub(crate) fn load_runs_subset(
+    bob_dir: &Path,
+    folder: &str,
+    distinct_notes: &BTreeSet<String>,
+) -> HashMap<String, Reading> {
+    if distinct_notes.is_empty() {
+        return HashMap::new();
+    }
+    if let Some(index) = held_index(bob_dir, folder) {
+        return index.readings_for(distinct_notes);
+    }
+    let Ok(canonical_root) = fs::canonicalize(bob_dir) else {
+        return HashMap::new();
+    };
+    let mut valid_paths: Vec<PathBuf> = Vec::new();
+    for note_path in distinct_notes {
+        let rel = PathBuf::from(format!("{note_path}.md"));
+        if exact_file(&canonical_root, &rel).is_some() {
+            valid_paths.push(bob_dir.join(rel));
+        }
+    }
+    if valid_paths.is_empty() {
+        return HashMap::new();
+    }
+    valid_paths.sort();
+    valid_paths.dedup();
+
+    let (facts_by_path, _errors) = if ob::completion_is_read_only() {
+        vault_cache::load_namespace_subset_lenient_read_only(
+            bob_dir,
+            &valid_paths,
+            AGENT_NOTE_NAMESPACE,
+            AGENT_NOTE_SCHEMA,
+            AGENT_NOTE_INPUT,
+            parse_agent_note_file,
+        )
+    } else {
+        vault_cache::load_namespace_subset_lenient(
+            bob_dir,
+            &valid_paths,
+            AGENT_NOTE_NAMESPACE,
+            AGENT_NOTE_SCHEMA,
+            AGENT_NOTE_INPUT,
+            parse_agent_note_file,
+        )
+    }
+    .unwrap_or_else(|_| (Default::default(), Vec::new()));
+
+    let mut readings = HashMap::with_capacity(facts_by_path.len());
+    for (relative, mut entries) in facts_by_path {
+        let note_key = without_extension(&relative).to_owned();
+        let reading = match entries.pop().and_then(|entry| entry.run) {
+            Some(run) => Reading::Run(run),
+            None => Reading::Unreadable,
+        };
+        readings.insert(note_key, reading);
+    }
+    readings
+}
+
+fn held_index(bob_dir: &Path, folder: &str) -> Option<Rc<TaskAgentIndex>> {
+    let folder = folder.trim_end_matches('/');
     REQUEST_INDEX.with(|slot| {
         slot.borrow()
             .as_ref()
-            .filter(|(root, _)| root == bob_dir)
+            .filter(|(root, index)| root == bob_dir && index.folder == folder)
             .map(|(_, index)| Rc::clone(index))
     })
 }

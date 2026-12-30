@@ -16,7 +16,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    agents::links::strip_agent_links,
+    agents::links::strip_agent_links_in,
     capture::line_spans,
     capture_dependency_tasks::{self, DependencyTaskResult},
     capture_language::claimed_task_complete_tokens,
@@ -31,6 +31,7 @@ use super::{
     pomodoro,
     task_agent_ids::TaskScore,
     task_complete, task_dependencies,
+    task_link_marks::{picker::current_agents_folder, TaskAgentFacts},
     vault_links::{NoteIndex, VaultLinkResolver},
 };
 
@@ -135,6 +136,7 @@ pub(crate) struct CompletableTask {
     pub(crate) text: String,
     /// See `task_agent_ids`.
     pub(crate) agent_ids: Vec<String>,
+    pub(crate) agent: TaskAgentFacts,
     pub(crate) section: Option<String>,
     pub(crate) depth: usize,
     pub(crate) line: usize,
@@ -220,6 +222,7 @@ pub(crate) fn discover(
             status_type: task.status_type,
             text: task.text.clone(),
             agent_ids: task.agent_ids.clone(),
+            agent: task.agent.clone(),
             section: task.section.clone(),
             depth: task.depth,
             line: task.line,
@@ -448,7 +451,11 @@ fn role_of(link: &SightedLink) -> TodayRole {
 /// Pomodoro name. The shared tiered matcher scores these exactly like the `:` picker's
 /// fields.
 pub(crate) fn completable_search_fields(task: &CompletableTask) -> Vec<String> {
-    let mut fields = vec![strip_agent_links(&task.text), task.locator.clone()];
+    let agents_folder = current_agents_folder();
+    let mut fields = vec![
+        strip_agent_links_in(&task.text, &agents_folder),
+        task.locator.clone(),
+    ];
     if let Some(block_id) = &task.block_id {
         fields.push(format!("{}:{block_id}", task.locator));
         fields.push(block_id.clone());

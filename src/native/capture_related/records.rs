@@ -174,6 +174,8 @@ fn to_candidates(
                 status_symbol: ' ',
                 status_name: String::new(),
                 status_type: "record",
+                status_type_enum:
+                    crate::native::note_tasks::TaskStatusType::Todo,
                 closed: None,
                 route: record_type.dir.clone(),
                 locator: record_type.dir.clone(),
@@ -185,6 +187,8 @@ fn to_candidates(
                 block_id_suggestions: Vec::new(),
                 created: None,
                 open: true,
+                agent: crate::native::task_link_marks::TaskAgentFacts::default(
+                ),
             }
         })
         .collect()
@@ -270,6 +274,7 @@ fn record_match(
         status,
         fields: Some(fields),
         add_to,
+        marks: Vec::new(),
     }
 }
 
