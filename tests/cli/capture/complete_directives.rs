@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 65);
+    assert_eq!(json["grammar"], 66);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -188,9 +188,9 @@ fn assert_new_task_task_rows(json: &serde_json::Value, include_sase: bool) {
         assert_eq!(sase["summary"], "Save a recipe on this task");
         assert_eq!(
             sase["detail"],
-            "Type %sa to start. The rest of this line is the recipe."
+            "Type %sa to start. Writes the recipe on its own indented line."
         );
-        assert_eq!(sase["replacement"], "%sase: ");
+        assert_eq!(sase["replacement"], "\n  %sase: ");
         assert!(sase.get("continuation").is_none(), "sase: {sase}");
     } else {
         assert!(rows.iter().all(|row| row["token"] != "%sase:"));

@@ -193,12 +193,14 @@ agents cannot request agents. A task you tag `#agent` needs a block ID and \
 a home outside the inboxes, as in `@work^fix-sync`. A dry run lists what is \
 missing in `agent_handoff.needs`; a real run writes nothing and refuses \
 with `agent_home_required`.\n\n\
-Grammar 52 adds opaque SASE recipes: `%sase: <tail>` consumes the remainder \
+Grammar 52 adds opaque SASE recipes: `%sase: <recipe>` consumes the remainder \
 of its physical line, and a standalone child `sase` fence carries a \
-multiline payload without interpreting its markers. New tasks may store one; \
-an explicit open `@route+id` may set, replace, or clear it with `%sase!` \
-without changing the task's other fields, alone or beside notes for that \
-task. Dry-run JSON shows the existing \
+multiline payload without interpreting its markers. Grammar 66 admits a \
+standalone indented `%sase:` or `%sase!` recipe line beneath a task's first \
+line — equal in parse, preview, and written bytes to the inline form. New \
+tasks may store one; an explicit open `@route+id` may set, replace, or clear \
+it with `%sase!` without changing the task's other fields, alone or beside \
+notes for that task. Dry-run JSON shows the existing \
 block and exact before/after task rows. `capture-parse` publishes byte-accurate \
 `sase_block_payload` spans; completion and rewrites leave their contents inert.\n\n\
 Grammar 54 recognizes `%sase:<machine>` when `agents.machines` is configured. \

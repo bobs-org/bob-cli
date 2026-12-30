@@ -3244,8 +3244,9 @@ pub(super) fn parse_editor_item_top_inner<'a>(
         let sase_pre = super::sase_block::pre_scan_and_mask_item_tails(item);
         let view =
             super::sase_block::masked_item_view(item, &sase_pre.masked_source);
-        let sase_has_tail_or_fence =
-            !sase_pre.tails.is_empty() || !item.sase_fences.is_empty();
+        let sase_has_tail_or_fence = !sase_pre.tails.is_empty()
+            || !item.sase_fences.is_empty()
+            || !item.sase_recipe_lines.is_empty();
         let mut outcome = if view.lines.is_empty() {
             EditorItemOutcome {
                 item: EditorItemParse {
@@ -3502,6 +3503,7 @@ fn editor_item_view<'a>(
         lines,
         list: item.list.clone(),
         sase_fences: item.sase_fences.clone(),
+        sase_recipe_lines: item.sase_recipe_lines.clone(),
     }
 }
 
@@ -4726,6 +4728,7 @@ fn combine_editor_target_members<'a>(
             lines,
             list: item.list.clone(),
             sase_fences: item.sase_fences.clone(),
+            sase_recipe_lines: item.sase_recipe_lines.clone(),
         };
         let parsed = parse_editor_item_singleton_with_target_run(
             &view,
@@ -9544,6 +9547,9 @@ pub(crate) fn editor_item_index_at(
         item.lines
             .iter()
             .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
+            || item.sase_recipe_lines.iter().any(|recipe| {
+                cursor >= recipe.line_start && cursor <= recipe.line_end
+            })
     });
     // A cursor or diagnostic on a header line belongs to the list's first
     // item: per-bullet items hold zero-copy bullet slices, so the header

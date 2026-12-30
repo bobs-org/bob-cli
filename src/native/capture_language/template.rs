@@ -372,6 +372,37 @@ fn analyze_with_record_policy_and_sase(
     } else {
         raw
     };
+    let raw_lines = split_physical_lines(after_record);
+    let sase_fences = if sase_blocks {
+        super::sase_block::scan_child_fences(after_record, &raw_lines)
+    } else {
+        Vec::new()
+    };
+    let sase_recipe_lines = if sase_blocks {
+        super::sase_block::scan_recipe_lines(
+            after_record,
+            &raw_lines,
+            &sase_fences,
+        )
+    } else {
+        Vec::new()
+    };
+    let mut fenced_lines = vec![false; raw_lines.len()];
+    for fence in &sase_fences {
+        for flag in fenced_lines
+            .iter_mut()
+            .take(fence.end_line_index + 1)
+            .skip(fence.open_line_index)
+        {
+            *flag = true;
+        }
+    }
+    let mut recipe_line_flags = vec![false; raw_lines.len()];
+    for recipe in &sase_recipe_lines {
+        if let Some(flag) = recipe_line_flags.get_mut(recipe.line_index) {
+            *flag = true;
+        }
+    }
     let sase_masked;
     let source = if sase_blocks {
         sase_masked = super::sase_block::mask_sase_blocks_in_raw(after_record);
@@ -395,14 +426,16 @@ fn analyze_with_record_policy_and_sase(
         }
     };
 
-    let Some(block_start_index) =
-        lines.iter().position(|line| !line.text.trim().is_empty())
+    let Some(block_start_index) = raw_lines
+        .iter()
+        .position(|line| !line.text.trim().is_empty())
     else {
         return empty(issues);
     };
-    let separator_index = (block_start_index..lines.len())
-        .find(|index| lines[*index].text.trim().is_empty());
-    let block_end_index = separator_index.unwrap_or(lines.len());
+    let separator_index = (block_start_index..raw_lines.len()).find(|index| {
+        !fenced_lines[*index] && raw_lines[*index].text.trim().is_empty()
+    });
+    let block_end_index = separator_index.unwrap_or(raw_lines.len());
 
     let tokens = super::directive::template_tokens(
         &lines[block_start_index..block_end_index],
@@ -410,9 +443,13 @@ fn analyze_with_record_policy_and_sase(
     let Some(directive_range) = tokens.first().cloned() else {
         // No definition: every edge `%t` in a later item is misplaced.
         for (offset, line) in lines[block_end_index..].iter().enumerate() {
+            let line_idx = block_end_index + offset;
             let after_blank_or_start = offset == 0
-                || lines[block_end_index + offset - 1].text.trim().is_empty();
-            if line.text.trim().is_empty() {
+                || (!fenced_lines[line_idx - 1]
+                    && raw_lines[line_idx - 1].text.trim().is_empty());
+            if !fenced_lines[line_idx]
+                && raw_lines[line_idx].text.trim().is_empty()
+            {
                 continue;
             }
             for range in super::directive::template_tokens_in_line(
@@ -458,6 +495,12 @@ fn analyze_with_record_policy_and_sase(
     };
 
     for (line_number, range) in block.lines.iter().skip(1) {
+        let line_idx = line_number.saturating_sub(1);
+        if fenced_lines.get(line_idx).copied().unwrap_or(false)
+            || recipe_line_flags.get(line_idx).copied().unwrap_or(false)
+        {
+            continue;
+        }
         let line_text = &raw[range.clone()];
         if !looks_like_bullet(line_text) {
             issues.push(issue(

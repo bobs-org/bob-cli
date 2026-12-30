@@ -1910,6 +1910,11 @@ pub(crate) struct CaptureItem<'a> {
     /// Standalone child ```` ```sase ```` fences belonging to this item,
     /// extracted in `draft.rs` before `@@`, blanks, lists, or tokenization.
     pub(crate) sase_fences: Vec<super::sase_block::RawSaseFence>,
+    /// Standalone recipe lines (`%sase:`, `%sase!`, `%sa`/`%sas`/`%sase`)
+    /// beneath the item's first line, extracted in `draft.rs` beside child
+    /// fences so blank-line splitting, list grouping, and item ranges treat
+    /// both forms alike.
+    pub(crate) sase_recipe_lines: Vec<super::sase_block::RawSaseRecipeLine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2409,6 +2409,7 @@ fn fanout_list_section_notes<'a>(
             }],
             list: item.list.clone(),
             sase_fences: item.sase_fences.clone(),
+            sase_recipe_lines: item.sase_recipe_lines.clone(),
         };
         let clip = refuse_notebook_item_markers(
             &child,
@@ -3361,6 +3362,7 @@ fn fanout_notebook_plus<'a>(
             .collect(),
             list: None,
             sase_fences: Vec::new(),
+            sase_recipe_lines: Vec::new(),
         };
         let info = match policy.lookup(route_part, item.start) {
             NotebookRouteLookup::Hit(info) => info.clone(),

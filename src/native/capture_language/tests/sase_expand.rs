@@ -67,14 +67,14 @@ fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
         RewriteRule::ExpandSaseDirective.code(),
         "expand_sase_directive"
     );
-    assert_eq!(rewrite.text, "Fix @work:demo %o:agent %sase: ");
-    assert_eq!(rewrite.cursor, Some(31));
+    assert_eq!(rewrite.text, "Fix @work:demo %o:agent \n  %sase: ");
+    assert_eq!(rewrite.cursor, Some(34));
     assert_eq!(
         rewrite.edits,
         vec![TextEdit {
-            start: 27,
+            start: 24,
             end: 27,
-            replacement: "se: ".to_string(),
+            replacement: "\n  %sase: ".to_string(),
         }]
     );
     assert_eq!(
@@ -92,7 +92,7 @@ fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
         .iter()
         .find(|span| span.kind == SpanKind::Directive)
         .expect("marker span");
-    assert_eq!((marker.start, marker.end), (24, 30));
+    assert_eq!((marker.start, marker.end), (27, 33));
     assert_eq!(&rewrite.text[marker.start..marker.end], "%sase:");
     assert!(parsed.items[0].needs.contains(&Need::SasePayload));
     let payload = parsed
@@ -100,7 +100,7 @@ fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
         .iter()
         .find(|span| span.kind == SpanKind::SaseBlockPayload)
         .expect("empty payload");
-    assert_eq!((payload.start, payload.end), (31, 31));
+    assert_eq!((payload.start, payload.end), (34, 34));
 }
 
 #[test]
@@ -112,8 +112,11 @@ fn pictured_parent_with_child_notes_still_expands() {
         Some(RewriteRule::ExpandSaseDirective),
         "{raw}"
     );
-    assert_eq!(rewrite.text, "Fix @work:demo %o:agent %sase: \n- detail");
-    assert_eq!(rewrite.cursor, Some(31));
+    assert_eq!(
+        rewrite.text,
+        "Fix @work:demo %o:agent \n  %sase: \n- detail"
+    );
+    assert_eq!(rewrite.cursor, Some(34));
 }
 
 #[test]
@@ -121,34 +124,34 @@ fn prove_accepts_bare_percent_plus_target_and_reused_space() {
     assert_expands(
         "Remember this %",
         "%",
-        "Remember this %sase: ",
-        "Remember this %sase: ".len(),
+        "Remember this \n  %sase: ",
+        "Remember this \n  %sase: ".len(),
     );
     assert_expands(
         "@work+demo %sa",
         "%sa",
-        "@work+demo %sase: ",
-        "@work+demo %sase: ".len(),
+        "@work+demo \n  %sase: ",
+        "@work+demo \n  %sase: ".len(),
     );
     assert_expands(
         "@work+demo %o:agent %sa",
         "%sa",
-        "@work+demo %o:agent %sase: ",
-        "@work+demo %o:agent %sase: ".len(),
+        "@work+demo %o:agent \n  %sase: ",
+        "@work+demo %o:agent \n  %sase: ".len(),
     );
     let reuse = "Fix sink %sa ";
     let range = token_at(reuse, "%sa");
     let expansion = prove(reuse, range.1, range).expect(reuse);
-    let expanded = "Fix sink %sase: ";
-    assert_eq!(expansion.replacement, "%sase:");
+    let expanded = "Fix sink \n  %sase: ";
+    assert_eq!(expansion.replacement, "\n  %sase:");
     assert_eq!(expansion.cursor_after, expanded.len());
     let rewrite = expand(reuse, Some(range.1));
     assert_eq!(
         rewrite.edits,
         vec![TextEdit {
-            start: range.1,
+            start: range.0,
             end: range.1,
-            replacement: "se:".to_string(),
+            replacement: "\n  %sase:".to_string(),
         }]
     );
     assert_eq!(rewrite.text, expanded);
@@ -160,21 +163,29 @@ fn prove_accepts_crlf_unicode_and_a_later_item() {
     let crlf = "Fix sink %sa\r\n";
     let range = token_at(crlf.trim_end(), "%sa");
     let expansion = prove(crlf, range.1, range).expect(crlf);
-    assert_eq!(expansion.replacement, "%sase: ");
+    assert_eq!(expansion.replacement, "\r\n  %sase: ");
     let rewritten = expand(crlf, Some(range.1));
-    assert_eq!(rewritten.text, "Fix sink %sase: \r\n");
+    assert_eq!(rewritten.text, "Fix sink \r\n  %sase: \r\n");
+
+    let cr = "First\r\rFix sink %sa";
+    let range = token_at(cr, "%sa");
+    let expansion = prove(cr, range.1, range).expect(cr);
+    assert_eq!(expansion.replacement, "\r  %sase: ");
+    let rewritten = expand(cr, Some(range.1));
+    assert_eq!(rewritten.text, "First\r\rFix sink \r  %sase: ");
 
     let unicode = "caf\u{e9} \u{1f680} Fix %sa";
     let range = token_at(unicode, "%sa");
     assert!(prove(unicode, range.1, range).is_some(), "{unicode}");
     let rewrite = expand(unicode, Some(range.1));
     assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSaseDirective));
-    assert!(rewrite.text.ends_with("%sase: "));
+    assert_eq!(rewrite.text, "caf\u{e9} \u{1f680} Fix \n  %sase: ");
+    assert_eq!(rewrite.cursor, Some(rewrite.text.len()));
 
     let batch = "First task\n\nFix sink %sa";
     let range = token_at(batch, "%sa");
     let rewrite = expand(batch, Some(range.1));
-    assert_eq!(rewrite.text, "First task\n\nFix sink %sase: ");
+    assert_eq!(rewrite.text, "First task\n\nFix sink \n  %sase: ");
 }
 
 #[test]
@@ -234,7 +245,15 @@ fn sas_and_sase_tokens_prove_but_do_not_rewrite() {
         let raw = format!("Fix sink {token}");
         let range = token_at(&raw, token);
         let expansion = prove(&raw, range.1, range).expect(&raw);
-        assert_eq!(expansion.replacement, "%sase: ");
+        assert_eq!(expansion.replacement, "\n  %sase: ");
+        assert_eq!(expand(&raw, Some(range.1)).rule, None, "{raw}");
+    }
+    // Alone on a line beneath the task, `%sas` and `%sase` also prove in place.
+    for token in ["%sas", "%sase"] {
+        let raw = format!("Fix sink\n{token}");
+        let range = token_at(&raw, token);
+        let expansion = prove(&raw, range.1, range).expect(&raw);
+        assert_eq!(expansion.replacement, "  %sase: ");
         assert_eq!(expand(&raw, Some(range.1)).rule, None, "{raw}");
     }
 }
@@ -270,24 +289,35 @@ fn rewrite_with_hosts(raw: &str, cursor: usize) -> DraftRewrite {
 
 #[test]
 fn a_choice_of_machines_stops_percent_sa_at_the_colon() {
-    for (raw, text) in [
-        ("Fix sink %sa", "Fix sink %sase:"),
-        ("@work+demo %o:agent %sa", "@work+demo %o:agent %sase:"),
-        ("Fix sink %sa\r\n- note", "Fix sink %sase:\r\n- note"),
+    for (raw, text, replacement, caret_delta) in [
+        ("Fix sink %sa", "Fix sink \n  %sase:", "\n  %sase:", 6),
+        (
+            "@work+demo %o:agent %sa",
+            "@work+demo %o:agent \n  %sase:",
+            "\n  %sase:",
+            6,
+        ),
+        (
+            "Fix sink %sa\r\n- note",
+            "Fix sink \r\n  %sase:\r\n- note",
+            "\r\n  %sase:",
+            7,
+        ),
         // The separator already in the draft stays after the caret.
-        ("Fix sink %sa ", "Fix sink %sase: "),
+        ("Fix sink %sa ", "Fix sink \n  %sase: ", "\n  %sase:", 6),
     ] {
-        let cursor = raw.find("%sa").unwrap() + 3;
+        let start = raw.find("%sa").unwrap();
+        let cursor = start + 3;
         let rewrite = rewrite_with_hosts(raw, cursor);
         assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSaseDirective));
         assert_eq!(rewrite.text, text, "{raw:?}");
-        assert_eq!(rewrite.cursor, Some(cursor + 3), "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor + caret_delta), "{raw:?}");
         assert_eq!(
             rewrite.edits,
             vec![TextEdit {
-                start: cursor,
+                start,
                 end: cursor,
-                replacement: "se:".to_string(),
+                replacement: replacement.to_string(),
             }],
             "{raw:?}"
         );
@@ -304,7 +334,7 @@ fn a_choice_of_machines_stops_percent_sa_at_the_colon() {
         prove_sase_directive_expansion(raw, range.1, range, &options)
             .expect("proof");
     assert!(expansion.opens_machine_menu);
-    assert_eq!(expansion.replacement, "%sase:");
+    assert_eq!(expansion.replacement, "\n  %sase:");
     assert!(
         !prove(raw, range.1, range)
             .expect("proof")
@@ -321,6 +351,15 @@ fn a_recipe_sigil_leaves_the_machine_slot_with_one_space() {
         ("Fix sink %sase:{", "Fix sink %sase: {"),
         ("@work+demo %sase:#", "@work+demo %sase: #"),
         ("Fix sink %sase:#\n- note", "Fix sink %sase: #\n- note"),
+        ("Fix sink\n  %sase:#", "Fix sink\n  %sase: #"),
+        ("Fix sink\n  %sase:%", "Fix sink\n  %sase: %"),
+        ("Fix sink\n  %sase:+", "Fix sink\n  %sase: +"),
+        ("Fix sink\n  %sase:{", "Fix sink\n  %sase: {"),
+        ("@work+demo\n  %sase:#", "@work+demo\n  %sase: #"),
+        (
+            "Fix sink\n  %sase:#\n- note",
+            "Fix sink\n  %sase: #\n- note",
+        ),
     ] {
         let cursor = raw.find("%sase:").unwrap() + 7;
         let rewrite = rewrite_with_hosts(raw, cursor);
@@ -412,9 +451,10 @@ fn finished_targets_and_their_neighbors_still_expand() {
         "Fix sink %sa|\n\nNext task &-",
     ] {
         let (raw, cursor) = at_caret(marked);
-        for (rewrite, inserted, caret) in [
-            (expand(&raw, Some(cursor)), "se: ", cursor + 4),
-            (rewrite_with_hosts(&raw, cursor), "se:", cursor + 3),
+        let start = cursor - 3;
+        for (rewrite, replacement) in [
+            (expand(&raw, Some(cursor)), "\n  %sase: "),
+            (rewrite_with_hosts(&raw, cursor), "\n  %sase:"),
         ] {
             assert_eq!(
                 rewrite.rule,
@@ -422,10 +462,166 @@ fn finished_targets_and_their_neighbors_still_expand() {
                 "{marked}"
             );
             let mut text = raw.clone();
-            text.insert_str(cursor, inserted);
+            text.replace_range(start..cursor, replacement);
             assert_eq!(rewrite.text, text, "{marked}");
-            assert_eq!(rewrite.cursor, Some(caret), "{marked}");
+            assert_eq!(
+                rewrite.cursor,
+                Some(start + replacement.len()),
+                "{marked}"
+            );
         }
+    }
+}
+
+#[test]
+fn recipe_line_beneath_task_and_child_bullet_expand_in_place() {
+    // Alone on a line beneath the task: adds only missing indentation.
+    for (marked, expected_plain, expected_hosts) in [
+        (
+            "Fix sink\n%sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n  %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n    %sa|",
+            "Fix sink\n    %sase: ",
+            "Fix sink\n    %sase:",
+        ),
+        (
+            "Fix sink\n\t%sa|",
+            "Fix sink\n\t%sase: ",
+            "Fix sink\n\t%sase:",
+        ),
+        (
+            "Fix sink\n- note\n%sa|",
+            "Fix sink\n- note\n  %sase: ",
+            "Fix sink\n- note\n  %sase:",
+        ),
+        (
+            "Fix sink\n%sa|\n- note",
+            "Fix sink\n  %sase: \n- note",
+            "Fix sink\n  %sase:\n- note",
+        ),
+        (
+            "@work\n- First\n- Second\n%sa|",
+            "@work\n- First\n- Second\n  %sase: ",
+            "@work\n- First\n- Second\n  %sase:",
+        ),
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        let plain = expand(&raw, Some(cursor));
+        assert_eq!(
+            plain.rule,
+            Some(RewriteRule::ExpandSaseDirective),
+            "{marked}"
+        );
+        assert_eq!(plain.text, expected_plain, "{marked}");
+        assert_eq!(
+            plain.cursor,
+            Some(plain.text.find("%sase: ").unwrap() + "%sase: ".len()),
+            "{marked}"
+        );
+        let with_hosts = rewrite_with_hosts(&raw, cursor);
+        assert_eq!(
+            with_hosts.rule,
+            Some(RewriteRule::ExpandSaseDirective),
+            "{marked}"
+        );
+        assert_eq!(with_hosts.text, expected_hosts, "{marked}");
+        assert_eq!(
+            with_hosts.cursor,
+            Some(with_hosts.text.find("%sase:").unwrap() + "%sase:".len()),
+            "{marked}"
+        );
+    }
+
+    // Whole child `- %sa` bullet: strips bullet prefix and keeps/reaches recipe indent.
+    for (marked, expected_plain, expected_hosts) in [
+        (
+            "Fix sink\n- %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n* %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n+ %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n  - %sa|",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase:",
+        ),
+        (
+            "Fix sink\n- %sa|\n- note",
+            "Fix sink\n  %sase: \n- note",
+            "Fix sink\n  %sase:\n- note",
+        ),
+        (
+            "Fix sink\n- %sa| ",
+            "Fix sink\n  %sase: ",
+            "Fix sink\n  %sase: ",
+        ),
+        (
+            "@work\n- Task\n  - %sa|",
+            "@work\n- Task\n  %sase: ",
+            "@work\n- Task\n  %sase:",
+        ),
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        let line_start = raw[..cursor].rfind('\n').unwrap() + 1;
+        let plain = expand(&raw, Some(cursor));
+        assert_eq!(
+            plain.rule,
+            Some(RewriteRule::ExpandSaseDirective),
+            "{marked}"
+        );
+        assert_eq!(plain.text, expected_plain, "{marked}");
+        assert_eq!(plain.edits.len(), 1, "{marked}");
+        assert_eq!(plain.edits[0].start, line_start, "{marked}");
+        assert_eq!(plain.edits[0].end, cursor, "{marked}");
+        let with_hosts = rewrite_with_hosts(&raw, cursor);
+        assert_eq!(
+            with_hosts.rule,
+            Some(RewriteRule::ExpandSaseDirective),
+            "{marked}"
+        );
+        assert_eq!(with_hosts.text, expected_hosts, "{marked}");
+        assert_eq!(with_hosts.edits.len(), 1, "{marked}");
+        assert_eq!(with_hosts.edits[0].start, line_start, "{marked}");
+        assert_eq!(with_hosts.edits[0].end, cursor, "{marked}");
+    }
+
+    // Never strip a first-level `@route` list bullet, bare `%` on a child line,
+    // a second recipe, or a caret in indentation.
+    for marked in [
+        "@work\n- %sa|",
+        "@work\n%sa|",
+        "Fix sink\n  %|",
+        "Fix sink\n- %o:agent %sa|",
+        "Fix sink %sa|\n  %sase: #plan",
+        "Fix sink\n  %sase: #plan\n  %sa|",
+        "Fix sink\n  %sase!\n  %sa|",
+        "Fix sink\n  %sase: #plan\n- %sa|",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        assert_eq!(expand(&raw, Some(cursor)).rule, None, "{marked}");
+        assert_eq!(rewrite_with_hosts(&raw, cursor).rule, None, "{marked}");
     }
 }
 

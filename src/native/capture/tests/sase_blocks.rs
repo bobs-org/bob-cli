@@ -1082,3 +1082,136 @@ fn an_old_machine_name_routes_like_the_name_of_its_row() {
     assert_eq!(preview["machine"], "hypnos", "{preview}");
     assert!(after.contains("\t```sase @hypnos\n\t#plan\n"), "{after:?}");
 }
+
+#[test]
+fn recipe_line_matches_inline_recipe_across_dry_run_and_written_bytes() {
+    const CONFIG: &str = concat!(
+        "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+        "agents:\n",
+        "  writer: athena\n",
+        "  machines:\n",
+        "    - name: athena\n      label: home\n      color: blue\n",
+        "    - name: apollo\n      label: rendezvous\n      color: orange\n",
+    );
+    const INITIAL_WORK: &str = concat!(
+        "# Tasks\n",
+        "- [ ] #task Existing plain ^plain\n",
+        "- [ ] #task #agent Existing recipe ^ex\n",
+        "\t```sase @athena\n",
+        "\t#old\n",
+        "\t```\n",
+    );
+
+    // Each pair is (label, inline_draft, recipe_line_draft). Dry-run JSON and
+    // committed file bytes must match identically.
+    let pairs = [
+        (
+            "new task",
+            "@work^t1 Ship parser %o:agent %sase: #plan",
+            "@work^t1 Ship parser %o:agent\n  %sase: #plan",
+        ),
+        (
+            "new task with notes, req, drawer",
+            "@work^t2 Ship parser %o:agent %sase: #plan\n- note one\n- [ ] req one\n- **NOTES**\n  - detail",
+            "@work^t2 Ship parser %o:agent\n- note one\n  %sase: #plan\n- [ ] req one\n- **NOTES**\n  - detail",
+        ),
+        (
+            "existing task set",
+            "@work+plain %sase: #plan",
+            "@work+plain\n  %sase: #plan",
+        ),
+        (
+            "existing task replace",
+            "@work+ex %sase: #new",
+            "@work+ex\n  %sase: #new",
+        ),
+        (
+            "existing task same-line note with recipe",
+            "Follow up @work+plain %sase: #plan",
+            "Follow up @work+plain\n  %sase: #plan",
+        ),
+        (
+            "existing task clear",
+            "@work+ex %sase!",
+            "@work+ex\n  %sase!",
+        ),
+        (
+            "named machine on new task",
+            "@work^t3 Ship parser %o:agent %sase:apollo #plan",
+            "@work^t3 Ship parser %o:agent\n  %sase:apollo #plan",
+        ),
+        (
+            "machine alone on new task",
+            "@work^t4 Ship parser %o:agent %sase:apollo",
+            "@work^t4 Ship parser %o:agent\n  %sase:apollo",
+        ),
+        (
+            "machine alone on existing task",
+            "@work+ex %sase:apollo",
+            "@work+ex\n  %sase:apollo",
+        ),
+        (
+            "route list with several tasks",
+            "@work\n- First ^l1 %o:agent %sase: #one\n  - note a\n- Second ^l2 %o:agent %sase:apollo #two\n  - [ ] req b",
+            "@work\n- First ^l1 %o:agent\n  %sase: #one\n  - note a\n- Second ^l2 %o:agent\n  - [ ] req b\n  %sase:apollo #two",
+        ),
+    ];
+
+    for (label, inline_raw, own_line_raw) in pairs {
+        let run_case = |raw: &str| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (vault, cfg) = setup_vault(&dir, &[("work.md", INITIAL_WORK)]);
+            std::fs::write(&cfg, CONFIG).expect("write config");
+            let _env = base_env(&cfg, None);
+            let scrub = |value: serde_json::Value| -> serde_json::Value {
+                let s = serde_json::to_string(&value)
+                    .unwrap()
+                    .replace(&dir.path().display().to_string(), "<TMP>");
+                serde_json::from_str(&s).unwrap()
+            };
+            let dry = scrub(
+                serde_json::to_value(run_sase(&vault, raw, true)).unwrap(),
+            );
+            let commit = scrub(
+                serde_json::to_value(run_sase(&vault, raw, false)).unwrap(),
+            );
+            let written =
+                std::fs::read_to_string(vault.join("work.md")).unwrap();
+            (dry, commit, written)
+        };
+        let (inline_dry, inline_commit, inline_written) = run_case(inline_raw);
+        let (own_dry, own_commit, own_written) = run_case(own_line_raw);
+        assert_eq!(own_written, inline_written, "{label}: written bytes");
+        assert_eq!(own_dry, inline_dry, "{label}: dry-run JSON");
+        assert_eq!(own_commit, inline_commit, "{label}: commit JSON");
+    }
+
+    // Unknown machine and empty recipe behave identically on inline vs own line.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (vault, cfg) = setup_vault(&dir, &[("work.md", INITIAL_WORK)]);
+    std::fs::write(&cfg, CONFIG).expect("write config");
+    let _env = base_env(&cfg, None);
+
+    let unknown_inline =
+        run_sase_err(&vault, "@work^u1 Task %o:agent %sase:bogus #plan", false);
+    let unknown_own = run_sase_err(
+        &vault,
+        "@work^u1 Task %o:agent\n  %sase:bogus #plan",
+        false,
+    );
+    assert_eq!(unknown_own.code, unknown_inline.code);
+    assert_eq!(unknown_own.message, unknown_inline.message);
+
+    let empty_dry_inline =
+        serde_json::to_value(run_sase(&vault, "@work+ex %sase:", true))
+            .unwrap();
+    let empty_dry_own =
+        serde_json::to_value(run_sase(&vault, "@work+ex\n  %sase:", true))
+            .unwrap();
+    assert_eq!(empty_dry_own, empty_dry_inline);
+
+    let empty_err_inline = run_sase_err(&vault, "@work+ex %sase:", false);
+    let empty_err_own = run_sase_err(&vault, "@work+ex\n  %sase:", false);
+    assert_eq!(empty_err_own.code, empty_err_inline.code);
+    assert_eq!(empty_err_own.message, empty_err_inline.message);
+}

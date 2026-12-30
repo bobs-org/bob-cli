@@ -647,14 +647,14 @@ fn capture_rewrite_json_expands_the_sase_directive() {
     assert_eq!(json["ok"], true);
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["input"], raw);
-    assert_eq!(json["text"], "Fix @work:demo %o:agent %sase: ");
+    assert_eq!(json["text"], "Fix @work:demo %o:agent \n  %sase: ");
     assert_eq!(json["changed"], true);
-    assert_eq!(json["cursor"], 31);
+    assert_eq!(json["cursor"], 34);
     assert_eq!(json["rule"], "expand_sase_directive");
     assert_eq!(
         json["edits"],
         serde_json::json!([
-            { "range": { "start": 27, "end": 27 }, "replacement": "se: " },
+            { "range": { "start": 24, "end": 27 }, "replacement": "\n  %sase: " },
         ])
     );
     assert_eq!(json["summary"], "Expanded SASE recipe marker");

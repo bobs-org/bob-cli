@@ -199,7 +199,11 @@ mod type_marker;
 /// `misplaced_project_task_id`. A lone `^` there is that row's own unfinished
 /// ID instead of its task's, and a name that a line of the note or the draft
 /// already ends in is refused as `block_id_in_use`.
-pub(crate) const GRAMMAR_REVISION: u32 = 65;
+/// Grammar 66 admits standalone indented `%sase:` and `%sase!` recipe lines
+/// beneath a task's first line (equal to inline tails), changes
+/// `expand_sase_directive` and `auto_apply.lead` to write that indented line,
+/// and attaches a `Make recipe line` rewrite to refused child `- %sase:` bullets.
+pub(crate) const GRAMMAR_REVISION: u32 = 66;
 
 #[cfg(test)]
 mod tests;

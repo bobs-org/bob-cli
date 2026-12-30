@@ -1325,14 +1325,27 @@ turns `\o;h` back into a menu, and the `#hide` row's underline grows to
 
 Store one reusable recipe on a task. A task without a request tag keeps
 the recipe as a draft. To request dispatch in the same edit, put
-`%o:agent` **before** `%sase:`. Typing `%sa` on an eligible task line
-inserts `%sase:` and one space, with the caret ready for the recipe. With two
-or more [machines](#machine-menu) it inserts `%sase:` alone and leaves the
-caret at the colon, where the MACHINE menu opens. An existing space stays after
-that caret. A line is eligible when only the recipe is missing: `@work+` still
-needs its task, and a notebook or record route holds no recipe.
-Bob skips at most one separating space and
-keeps the rest of that line literally, including trailing spaces.
+`%o:agent` on the task's own line (before any inline `%sase:`). Write a
+one-line recipe on its own indented **recipe line** beneath the task's first
+line — or keep it at the end of the first line for shell commands and scripts.
+The two forms are equal: same parse, same preview, and same bytes in the vault.
+
+```text
+@work^preview Fix preview %o:agent
+  %sase: #plan
+```
+
+Typing `%sa` on an eligible task line opens that recipe line directly beneath
+it (`  %sase: `, two spaces deeper than the first line), with the caret ready
+for the recipe. With two or more [machines](#machine-menu) it writes
+`  %sase:` alone and leaves the caret at the colon, where the MACHINE menu
+opens. Typing `%sa` alone on a line beneath the task indents that line in
+place, and typing `- %sa` turns the bullet into a recipe line. An existing
+space stays after the caret. A line is eligible when only the recipe is
+missing: `@work+` still needs its task, and a notebook or record route holds no
+recipe. Bob accepts any indentation on a recipe line, skips at most one
+separating space after `%sase:`, and keeps the rest of that line literally,
+including trailing spaces.
 
 ```bash
 bob capture '@work^preview Fix preview %sase: #plan'
@@ -1340,8 +1353,8 @@ bob capture --dry-run -f json '@work+preview %sase:'
 bob capture '@work+preview %o:agent %sase: +demo #plan'
 ```
 
-The empty tail in the preview loads the current recipe. Submitting an empty
-tail fails. To replace the recipe with several lines, put a standalone
+The empty recipe in the preview loads the current recipe. Submitting an empty
+recipe fails. To replace the recipe with several lines, put a standalone
 fence below the item header. Blank lines and marker-like text inside the
 fence belong to the recipe.
 
@@ -1354,30 +1367,39 @@ Check {{ bead_id }} and %c
 ```
 ````
 
-Use one tail or one fence per item. On an existing task, use one explicit
-open `@route+id` target. The edit preserves the lane and skips Ensure Next, unless
-`%o:agent` beside it [links the task into today](#agent-links).
+Use one recipe line, inline tail, or fence per item. On an existing task, use
+one explicit open `@route+id` target. The edit preserves the lane and skips
+Ensure Next, unless `%o:agent` beside it [links the task into today](#agent-links).
 Notes for that task can share the item, so one capture can save the recipe,
 request the run, and brief the agent:
 
 ```text
-@work+preview %o:agent %sase: #plan
+@work+preview %o:agent
+  %sase: #plan
 - See the epic bead for context.
 - Think hard about the best way to do this.
 ```
 
 [Notes beside a tag](#tags) work the same way here: Bob writes the recipe and
-tag first, then the notes, or nothing at all. A fence can sit above, between, or
-below the note bullets. Everything after `%sase:` is recipe text, so put `%c`
-and other markers before it. A recipe takes one task, never a run of targets.
+tag first, then the notes, or nothing at all. A recipe line or fence can sit
+above, between, or below the note bullets, requirements, and drawers, and under
+a bullet of an `@route` task list. A bulleted `- %sase: …`, a tag or text
+before `%sase:` on the recipe line, two recipes in one item, or a recipe line
+with no task above it is refused (`invalid_sase_block` or
+`duplicate_sase_block`); a child `- %sase: …` bullet carries a diagnostic
+rewrite that turns it into a recipe line. Everything after `%sase:` is recipe
+text, so put `%c` and other markers on the task's own line before an inline
+`%sase:`. A recipe takes one task, never a run of targets.
 
 A [dispatch claim](agents.md#claim) consumes the request tag and keeps the recipe.
-`bob capture '@work+preview %sase!'` removes the recipe and leaves any
+`%sase!` on its own line beneath the target — or inline, as in
+`bob capture '@work+preview %sase!'` — removes the recipe and leaves any
 request tag in place.
 
-Bob's completion stops where the recipe text starts. The text before it
-completes as if the recipe were not there, so you can still add a block ID or
-link a task, and the row you pick leaves the recipe alone. Inside the recipe,
+Bob's completion stops where the recipe text starts. The text before it — and
+any note lines below a recipe line — completes as if the recipe were not there,
+so you can still add a block ID or link a task, and the row you pick leaves the
+recipe alone. Inside the recipe,
 Obsidian and Mac Capture show rows from `sase lsp` instead. In both, `%` opens
 the menu at once, `#` waits for the next letter, and Ctrl-Space asks at any
 point. For the keys, see [Bob SASE](reference/plugins/bob-sase.md#complete-a-recipe) and
@@ -1386,7 +1408,12 @@ point. For the keys, see [Bob SASE](reference/plugins/bob-sase.md#complete-a-rec
 #### Choosing a machine {#machine-menu}
 
 With two or more machines in `agents.machines`, the word glued to the
-`%sase:` colon names where the task runs:
+`%sase:` colon names where the task runs — on a recipe line or inline:
+
+```text
+Fix the nightly sync @work^nightly-sync %o:agent
+  %sase:apollo #plan
+```
 
 ```bash
 bob capture 'Fix the nightly sync @work^nightly-sync %o:agent %sase:apollo #plan'
@@ -1430,12 +1457,13 @@ Bob preselects no row when a recipe already follows the colon, when the word is
 already a machine's whole name, when a same-line note goes to an existing task,
 or when `agents.writer` is unset. A whole [old name](agents.md#machine-hosts)
 counts as its machine's name: the menu shows that machine, and nothing replaces
-the word. Without at least two machines there is no menu, and `%sa` still inserts
-`%sase:` and a space.
+the word. Without at least two machines there is no menu, and `%sa` opens an indented
+`%sase: ` recipe line directly.
 
 `%o:a` opens the menu too. When it expands to `%o:agent`, the proposal carries
-`auto_apply.lead`, a separate ` %sase:` edit for the client to apply after the
-tag. Bob proposes the lead only when all of these hold:
+`auto_apply.lead`, a separate `\n  %sase:` edit (using the draft's line ending
+and two spaces more than the first line's indentation) for the client to apply
+after the tag. Bob proposes the lead only when all of these hold:
 
 - Config has at least two machines and a default.
 - The caret ends the task's own line.
@@ -2323,8 +2351,8 @@ the token and the edge.
 | `%f` | task | Fresh Next: `[*]` plus `[fresh:: today]`, no Today link, no block ID |
 | `%f0` | task | Fresh Ready P0: `[ ]` plus `[fresh:: today]`, no priority field |
 | `%s` / `%s<N>` | task | Schedule N days out (`%s` is `%s1`); `%s0` stays valid |
-| `%sase: <tail>` | task | Store the rest of the line as a [SASE recipe](#sase-recipes) |
-| `%sase!` | task | Clear the recipe on one explicit open `@route+id` target, alone or beside notes for it |
+| `%sase: <recipe>` | task | Store the rest of the line as a [SASE recipe](#sase-recipes) — on its own indented line beneath the task or at the end of the first line |
+| `%sase!` | task | Clear the recipe on one explicit open `@route+id` target (on its own line or inline), alone or beside notes for it |
 | `%z<when>` | task | Snooze until later today; bare `%z` is incomplete |
 | `%p` / `%p<N>` | task | Priority level N with a rolled date (`%p` is `%p1`); no `%p0` |
 | `%o:<tag>` | task | Tag the new task, or the existing `@route+id` task, with a catalog tag (`%o:off` writes `#off`, `%o:agent` writes `#agent`), byte-identical to a trailing tag; see [Tags](#tags) |
@@ -9991,7 +10019,7 @@ or `Link`) and the headline for before the capture, after it, and a run with
 nothing left to do. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 65. Grammar 65 lets a trailing `^id` [name the requirement or nested note it ends](#naming-a-requirement-or-note) in every task draft. In a task list or a new project that was `misplaced_project_task_id`, and a lone `^` there asked for the task's ID instead of the row's. An ID the note or the draft already uses is refused as `block_id_in_use`, and task IDs that differ only by case are duplicates now. Grammar 64 parses every line as before, but `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes). Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 66. Grammar 66 admits a [SASE recipe line](#sase-recipes) — a line beneath a task's first line starting, after any indentation, with `%sase:` or exact `%sase!` — equal in parse, preview, and written bytes to the inline form. Typing `%sa`, picking the CAPTURE AS `%sase:` row, or chaining `auto_apply.lead` after `%o:a` now writes the recipe on its own indented line (`\n  %sase: ` or `\n  %sase:`); typing `%sa` alone on a line beneath a task indents it in place, and typing `- %sa` turns a child bullet into a recipe line. A bulleted child `- %sase: …` stays `invalid_sase_block` and carries a diagnostic rewrite (`Make recipe line`). Grammar 65 lets a trailing `^id` [name the requirement or nested note it ends](#naming-a-requirement-or-note) in every task draft. In a task list or a new project that was `misplaced_project_task_id`, and a lone `^` there asked for the task's ID instead of the row's. An ID the note or the draft already uses is refused as `block_id_in_use`, and task IDs that differ only by case are duplicates now. Grammar 64 parses every line as before, but `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes). Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -11730,7 +11758,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 65` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
+Success JSON includes top-level `grammar: 66` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -11759,7 +11787,7 @@ entry's log matches (an unnumbered inline entry becomes a positional bullet
 whose `index` is omitted). The field is omitted when empty, so every other
 draft's JSON stays byte-identical, and the grammar revision is unchanged.
 
-Grammar 64 changes no parse result. `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes) as `agent_home_required`. Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a [`>` transfer](#moving-and-merging-tasks-with) merge into records, notebooks, and prose sections, with the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer claim its line before notebooks and records, with the diagnostics `transfer_destination_record`, `transfer_destination_album`, `transfer_destination_notebook`, and `transfer_destination_prose`. Grammar 60 makes a whole-draft `/query` or `//query` ordinary capture text. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item with [notes for the same `@route+id` task](#tags), as mode `sub_bullet`. It adds the editor diagnostic `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts). Grammar 57 adds a final `*` to the live `%c` spellings, reported as `clip.source: "pending"` with a `clip_not_expanded` error. Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 66 adds standalone indented `%sase:` / `%sase!` [recipe lines](#sase-recipes) beneath a task's first line, changes `expand_sase_directive` and `auto_apply.lead` to write that line, and adds a `Make recipe line` rewrite on child `- %sase: …` bullets. Grammar 65 lets a trailing `^id` name the requirement or nested note it ends. Grammar 64 changes no parse result. `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes) as `agent_home_required`. Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a [`>` transfer](#moving-and-merging-tasks-with) merge into records, notebooks, and prose sections, with the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer claim its line before notebooks and records, with the diagnostics `transfer_destination_record`, `transfer_destination_album`, `transfer_destination_notebook`, and `transfer_destination_prose`. Grammar 60 makes a whole-draft `/query` or `//query` ordinary capture text. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item with [notes for the same `@route+id` task](#tags), as mode `sub_bullet`. It adds the editor diagnostic `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts). Grammar 57 adds a final `*` to the live `%c` spellings, reported as `clip.source: "pending"` with a `clip_not_expanded` error. Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its
@@ -12825,11 +12853,17 @@ returns `changed: true`, `rule: "insert_task_tag_colon"`, one zero-width edit
 `--cursor` the rule is skipped rather than searching the draft.
 
 **SASE recipe marker expansion.** With `--cursor`, typing lowercase `a`
-immediately after `%s` inserts `se: ` on an eligible task line, so
-`Fix @work:demo %o:agent %sa` becomes `Fix @work:demo %o:agent %sase: `
-with the caret after the space. A single trailing separator space is reused
-(`se:` is inserted and the caret advances over that space). The exact `%sa`
-token must end at `--cursor` on the task's own first physical line. `%s` and
+immediately after `%s` replaces `%sa` with an indented recipe line directly
+beneath an eligible task's first line (using the draft's line ending and two
+spaces more than the first line's indentation), so
+`Fix @work:demo %o:agent %sa` becomes
+`Fix @work:demo %o:agent \n  %sase: ` with the caret after the space. A single
+trailing separator space is reused (the replacement drops its own trailing
+space and the caret advances over the existing one). Typed alone on a line
+beneath the task, `%sa` expands in place and adds only the missing indentation;
+typed as a whole child bullet (`- %sa`), the edit covers the bullet's
+indentation, bullet prefix, and `%sa` so the bullet becomes the recipe line (a
+first-level bullet of an `@route` task list is never stripped). `%s` and
 `%s3` stay Schedule; `%SA`, `%salt`, `%sas`, mid-token carets, following
 text, templates, protected code, and a second recipe or child fence stay
 literal. So does a line whose target is unfinished (`@work+`, a bare `@`) or
@@ -12844,11 +12878,12 @@ and runs before the other typing assists. `bob capture` and
 bob capture-rewrite --cursor 27 --format json -- 'Fix @work:demo %o:agent %sa'
 ```
 
-returns `changed: true`, `rule: "expand_sase_directive"`, one zero-width edit
-`[27,27)` inserting `se: `, the caret at 31, and the text
-`Fix @work:demo %o:agent %sase: `. Without `--cursor` the rule is skipped
+returns `changed: true`, `rule: "expand_sase_directive"`, one edit
+`[24,27)` replacing `%sa` with `\n  %sase: `, the caret at 34, and the text
+`Fix @work:demo %o:agent \n  %sase: `. Without `--cursor` the rule is skipped
 rather than searching the draft. With two or more `agents.machines`, the rule
-inserts `se:` instead and leaves the caret at the colon, in the
+replaces `%sa` with `\n  %sase:` (or missing indentation plus `%sase:` on a
+later line) and leaves the caret at the colon, in the
 [MACHINE menu](#machine-menu).
 
 **SASE recipe separator.** With `--cursor` and two or more `agents.machines`,
@@ -13754,12 +13789,14 @@ else. A Task group follows: Fresh (`%f`), Schedule
 (`%s`), Snooze (`%z`), Priority (`%p`), Tag (`%o`, row kind `task_tag`), then
 SASE recipe (`%sase:`) when the shared empty-recipe proof accepts the site.
 The SASE row appears after Tag when present, including after `%o:agent` on a
-plus target. Typing `%sa`, `%sas`, or `%sase` offers that same empty-recipe
-row instead of Schedule, once the caret ends the word. `%s` and `%s3` stay
-Schedule. A completed `%sase!`
-never converts to a set. With a choice of machines the row inserts `%sase:`
-alone and carries a `continuation` that opens the
-[MACHINE menu](#machine-menu).
+plus target. Typing `%sa`, `%sas`, or `%sase` — on the first line or alone on a line beneath
+the task — offers that same empty-recipe row instead of Schedule, once the caret
+ends the word. `%s` and `%s3` stay Schedule. A completed `%sase!` never converts
+to a set. From the first line the row writes a new indented recipe line
+(`\n  %sase: `, or `\n  %sase:` with a choice of machines plus a `continuation`
+that opens the [MACHINE menu](#machine-menu)); alone on a line beneath the task
+it adds only missing indentation. Shell completion keeps the inline `%sase:`
+token.
 The other Task rows appear only when all three hold: the query is empty, the draft has no template
 directive, and the item creates a task or targets an existing one. Rows
 carry the additive `group` (`item` or `task`) and `kind`. A typed letter

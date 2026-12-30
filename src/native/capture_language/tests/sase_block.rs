@@ -66,7 +66,7 @@ fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 
 #[test]
 fn public_grammar_keeps_sase_blocks_compatible() {
-    assert_eq!(GRAMMAR_REVISION, 65);
+    assert_eq!(GRAMMAR_REVISION, 66);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,
@@ -1179,5 +1179,219 @@ fn an_edit_stops_before_the_recipe_and_its_separator() {
         ((limit + 5, limit + 8), limit, None),
     ] {
         assert_eq!(edit_range_before_tail(raw, range, cursor), want);
+    }
+}
+
+#[test]
+fn recipe_line_positions_indentations_line_endings_and_bulk_items() {
+    // Above, between, and below bullets, requirements, and drawers; column 0,
+    // deeper spaces, and tabs; LF, CRLF, and bare CR; second item in bulk draft.
+    for (label, raw) in [
+        ("above notes", "@work Fix\n  %sase: #plan\n- note\n- [ ] req\n- **NOTES**\n  - detail"),
+        ("between notes and req", "@work Fix\n- note\n  %sase: #plan\n- [ ] req"),
+        ("below drawer", "@work Fix\n- **NOTES**\n  - detail\n  %sase: #plan"),
+        ("column zero", "@work Fix\n%sase: #plan\n- note"),
+        ("deep spaces", "@work Fix\n      %sase: #plan\n- note"),
+        ("tab indent", "@work Fix\n\t%sase: #plan\n- note"),
+        ("crlf", "@work Fix\r\n  %sase: #plan\r\n- note\r\n"),
+        ("bare cr", "@work Fix\r  %sase: #plan\r- note"),
+        ("second item", "First task\n\n@work Fix\n  %sase: #plan\n- note"),
+        (
+            "list item with recipe",
+            "@work\n- First\n  %sase: #plan\n  - note\n- Second\n  %sase: #check",
+        ),
+    ] {
+        let parsed = edit_sase(raw);
+        let item = parsed.items.last().expect(label);
+        assert!(
+            item.diagnostics.is_empty(),
+            "{label}: unexpected diagnostics {:?}",
+            item.diagnostics
+        );
+        let set = item.sase_block.set().unwrap_or_else(|| {
+            panic!("{label}: expected set recipe, got {:?}", item.sase_block)
+        });
+        assert_eq!(set.syntax, SaseBlockSyntax::InlineTail, "{label}");
+        assert!(set.closed, "{label}");
+        assert_eq!(set.payload_lines.len(), 1, "{label}");
+        let payload = &raw[set.payload_lines[0].start..set.payload_lines[0].end];
+        assert!(payload == "#plan" || payload == "#check", "{label}: {payload:?}");
+        // Directive span covers `%sase:`, payload span covers payload only.
+        assert!(
+            item.spans.iter().any(|span| {
+                span.kind == SpanKind::Directive
+                    && &raw[span.start..span.end] == "%sase:"
+            }),
+            "{label}: {:?}",
+            item.spans
+        );
+        let exec =
+            exec_sase_draft(raw).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let exec_item = exec.items.last().expect(label);
+        assert!(exec_item.parsed.sase_block.set().is_some(), "{label}");
+    }
+
+    // Template with a recipe line keeps the recipe attached to its template item.
+    let template_raw =
+        "Task {0} %t\n  %sase: #plan {0}\n- note {0}\n\nalpha\nbeta";
+    let analysis = super::super::template::analyze(template_raw);
+    assert!(analysis.directive.is_some(), "{analysis:?}");
+    assert_eq!(analysis.rows.len(), 2, "{analysis:?}");
+    let expanded = super::super::template::expand(template_raw)
+        .expect("template with recipe line expands")
+        .expect("template expansion");
+    assert_eq!(
+        expanded.text,
+        "Task alpha\n  %sase: #plan alpha\n- note alpha\n\nTask beta\n  %sase: #plan beta\n- note beta\n"
+    );
+}
+
+#[test]
+fn recipe_line_refusals_and_bullet_diagnostic_rewrite() {
+    // `- %sase: …` child bullet gets a diagnostic rewrite replacing only the
+    // bullet prefix (and leading indent) with recipe indentation, preserving
+    // every byte of the marker and payload.
+    for (raw, expected_fixed) in [
+        ("Fix it\n- %sase: #plan", "Fix it\n  %sase: #plan"),
+        (
+            "Fix it\n* %sase: #plan\n- note",
+            "Fix it\n  %sase: #plan\n- note",
+        ),
+        (
+            "Fix it\n+ %sase:apollo #plan",
+            "Fix it\n  %sase:apollo #plan",
+        ),
+        ("Fix it\n  - %sase: #plan", "Fix it\n  %sase: #plan"),
+        ("@work+id\n- %sase!", "@work+id\n  %sase!"),
+        (
+            "@work\n- First\n  - %sase: #plan",
+            "@work\n- First\n  %sase: #plan",
+        ),
+    ] {
+        let ed = edit_sase(raw);
+        let diag = ed
+            .diagnostics
+            .iter()
+            .find(|diag| diag.code == "invalid_sase_block")
+            .unwrap_or_else(|| {
+                panic!("expected invalid_sase_block in {raw:?}")
+            });
+        let rewrite = diag.rewrite.as_ref().unwrap_or_else(|| {
+            panic!("expected diagnostic rewrite for {raw:?}: {diag:?}")
+        });
+        assert_eq!(rewrite.label, "Make recipe line", "{raw:?}");
+        let mut fixed = raw.to_string();
+        fixed.replace_range(rewrite.start..rewrite.end, &rewrite.replacement);
+        assert_eq!(fixed, expected_fixed, "{raw:?}");
+        // Applying the rewrite yields a valid parse with zero diagnostics.
+        let fixed_ed = edit_sase(&fixed);
+        assert!(
+            fixed_ed.diagnostics.is_empty(),
+            "{raw:?} -> {fixed:?}: {:?}",
+            fixed_ed.diagnostics
+        );
+        // Execution also refuses the bullet form with invalid_sase_block.
+        let err = exec_sase_coded(raw).expect_err(raw);
+        assert_eq!(err.code, Some("invalid_sase_block"), "{raw:?}");
+    }
+
+    // Never offer a bullet-stripping rewrite on a first-level `@route` list
+    // bullet, or on a child line carrying a tag or prose before the marker.
+    let list_first = edit_sase("@work\n- %sase: #plan");
+    assert!(
+        list_first
+            .diagnostics
+            .iter()
+            .all(|diag| diag.rewrite.is_none()),
+        "must not offer bullet-stripping rewrite on first-level list bullet: {:?}",
+        list_first.diagnostics
+    );
+    assert!(exec_sase_coded("@work\n- %sase: #plan").is_err());
+
+    for raw in [
+        "Fix it\n- %o:agent %sase: #plan",
+        "Fix it\n- note %sase: #plan",
+    ] {
+        let ed = edit_sase(raw);
+        let diag = ed
+            .diagnostics
+            .iter()
+            .find(|diag| diag.code == "invalid_sase_block")
+            .unwrap_or_else(|| {
+                panic!("expected invalid_sase_block in {raw:?}")
+            });
+        assert!(
+            diag.rewrite.is_none(),
+            "must not offer rewrite for {raw:?}: {diag:?}"
+        );
+        let err = exec_sase_coded(raw).expect_err(raw);
+        assert_eq!(err.code, Some("invalid_sase_block"), "{raw:?}");
+    }
+
+    // Two recipes, recipe line + fence, orphan after blank line, and recipe
+    // line directly under a bare `@work` header are all refused.
+    for (raw, expected_code) in [
+        ("Fix it %sase: #one\n  %sase: #two", "duplicate_sase_block"),
+        (
+            "Fix it\n  %sase: #one\n  %sase: #two",
+            "duplicate_sase_block",
+        ),
+        ("Fix it\n  %sase: #one\n  %sase!", "duplicate_sase_block"),
+        (
+            "Fix it\n  %sase: #one\n```sase\n#two\n```",
+            "duplicate_sase_block",
+        ),
+        ("Fix it\n\n  %sase: #plan", "invalid_sase_block"),
+        ("  %sase: #plan", "invalid_sase_block"),
+        ("  %sase!", "misplaced_sase_clear"),
+        ("@work\n  %sase: #plan", "invalid_sase_block"),
+    ] {
+        let ed = edit_sase(raw);
+        assert!(
+            ed.diagnostics.iter().any(|diag| diag.code == expected_code),
+            "{raw:?}: {:?}",
+            ed.diagnostics
+        );
+        let err = exec_sase_coded(raw).expect_err(raw);
+        assert_eq!(err.code, Some(expected_code), "{raw:?}");
+    }
+}
+
+#[test]
+fn rewrites_below_recipe_line_stay_attached_and_indentation_stays_inert() {
+    use super::super::rewrite::{rewrite_draft, RewriteRule};
+    use super::super::sase_block::cursor_in_sase_block;
+
+    // Requirement (`- [ `) and drawer (`- *`) rewrites below a recipe line
+    // still see the parent task (masked view does not split the item).
+    let req_raw = "Fix it\n  %sase: #plan\n- [ ";
+    let req_rw = rewrite_draft(req_raw, Some(req_raw.len()));
+    assert_eq!(
+        req_rw.rule,
+        Some(RewriteRule::ExpandReqMarker),
+        "{req_rw:?}"
+    );
+    assert_eq!(req_rw.text, "Fix it\n  %sase: #plan\n- [ ] ");
+
+    let drawer_raw = "Fix it\n  %sase: #plan\n- *";
+    let drawer_rw = rewrite_draft(drawer_raw, Some(drawer_raw.len()));
+    assert_eq!(
+        drawer_rw.rule,
+        Some(RewriteRule::ExpandDrawerMarker),
+        "{drawer_rw:?}"
+    );
+    assert_eq!(drawer_rw.text, "Fix it\n  %sase: #plan\n- ****");
+
+    // Caret in indentation before a lifted recipe marker is inert for rewrites.
+    for raw in [
+        "Fix it\n  %sase: #plan",
+        "Fix it\n  %sase!",
+        "Fix it\n  %sa",
+    ] {
+        let indent_start = raw.find('\n').unwrap() + 1;
+        assert!(cursor_in_sase_block(raw, indent_start), "{raw:?}");
+        assert!(cursor_in_sase_block(raw, indent_start + 1), "{raw:?}");
+        let rw = rewrite_draft(raw, Some(indent_start + 1));
+        assert_eq!(rw.rule, None, "{raw:?}");
     }
 }

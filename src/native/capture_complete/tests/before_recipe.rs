@@ -186,9 +186,10 @@ fn the_recipe_row_and_lead_need_the_end_of_the_line() {
     let vault = Vault::new();
     let offers_recipe = |value: &Value| {
         rows(value).iter().any(|row| {
-            row["replacement"]
-                .as_str()
-                .is_some_and(|it| it.starts_with("%sase:"))
+            row["token"].as_str() == Some("%sase:")
+                && row["replacement"]
+                    .as_str()
+                    .is_some_and(|it| it.trim_start().starts_with("%sase:"))
         })
     };
     let (_, open) = vault.at("Fix %‸");
@@ -326,4 +327,125 @@ fn recipe_brackets_do_not_open_or_close_a_link() {
     );
     // A closed link holds its text, so there is no recipe here.
     assert_eq!(vault.accept("Fix [[no‸ %sase: x]] y"), "Fix [[note]] y");
+}
+
+#[test]
+fn menus_on_line_one_and_notes_below_a_recipe_line_match_inline_recipe() {
+    let vault = Vault::new();
+
+    // Line-1 menus before a recipe line match the inline-recipe menus
+    // (apart from the extra draft length after the caret, which does not change
+    // the candidate rows, context, or replacement).
+    for (inline, own_line, context) in [
+        (
+            "Fix @no‸ %sase:mac keep",
+            "Fix @no‸\n  %sase:mac keep",
+            "route",
+        ),
+        (
+            "Fix #que‸ %sase:mac keep",
+            "Fix #que‸\n  %sase:mac keep",
+            "task_type",
+        ),
+        (
+            "Fix %o:ag‸ %sase:mac keep",
+            "Fix %o:ag‸\n  %sase:mac keep",
+            "task_tag",
+        ),
+        (
+            "Fix ~fo‸ %sase:mac keep",
+            "Fix ~fo‸\n  %sase:mac keep",
+            "relation_to",
+        ),
+        (
+            "Fix &fo‸ %sase:mac keep",
+            "Fix &fo‸\n  %sase:mac keep",
+            "task_dependency",
+        ),
+        (
+            "Fix [[no‸ %sase:mac keep",
+            "Fix [[no‸\n  %sase:mac keep",
+            "wikilink_note",
+        ),
+        (
+            "Fix ((fo‸ %sase:mac keep",
+            "Fix ((fo‸\n  %sase:mac keep",
+            "wikilink_task",
+        ),
+        (
+            "Fix @note^‸ %sase:mac keep",
+            "Fix @note^‸\n  %sase:mac keep",
+            "task_block_id",
+        ),
+    ] {
+        let (_, inline_val) = vault.at(inline);
+        let (_, own_val) = vault.at(own_line);
+        assert_eq!(inline_val["context"], context, "{inline}");
+        assert_eq!(own_val, inline_val, "{own_line}");
+    }
+
+    // Menus on notes BELOW a recipe line match the inline recipe above the
+    // notes (comparing context, candidates, and block_id/route semantics;
+    // offsets shift by the recipe-line length difference).
+    for (inline, own_line, context) in [
+        (
+            "Fix @note %sase:mac keep\n- #WH‸",
+            "Fix @note\n  %sase:mac keep\n- #WH‸",
+            "drawer",
+        ),
+        (
+            "Fix @note %sase:mac keep\n- [[no‸",
+            "Fix @note\n  %sase:mac keep\n- [[no‸",
+            "wikilink_note",
+        ),
+        (
+            "Fix @note %sase:mac keep\n- ((fo‸",
+            "Fix @note\n  %sase:mac keep\n- ((fo‸",
+            "wikilink_task",
+        ),
+        (
+            "Fix @note %sase:mac keep\n- note ^‸",
+            "Fix @note\n  %sase:mac keep\n- note ^‸",
+            "project_task_block_id",
+        ),
+        (
+            "@note\n- Fix %sase:mac keep\n  - detail :‸",
+            "@note\n- Fix\n  %sase:mac keep\n  - detail :‸",
+            "project_task_block_id",
+        ),
+        (
+            "@note\n- Task %sase:mac keep\n  - [[no‸",
+            "@note\n- Task\n  %sase:mac keep\n  - [[no‸",
+            "wikilink_note",
+        ),
+        (
+            "@note\n- Task %sase:mac keep\n  - ((fo‸",
+            "@note\n- Task\n  %sase:mac keep\n  - ((fo‸",
+            "wikilink_task",
+        ),
+    ] {
+        let (_, inline_val) = vault.at(inline);
+        let (_, own_val) = vault.at(own_line);
+        assert_eq!(inline_val["context"], context, "{inline}");
+        assert_eq!(own_val["context"], context, "{own_line}: {own_val}");
+        assert_eq!(
+            rows(&own_val).len(),
+            rows(&inline_val).len(),
+            "{own_line}: {own_val}"
+        );
+        if context == "project_task_block_id" {
+            assert_eq!(
+                own_val["block_id"]["route"], inline_val["block_id"]["route"],
+                "{own_line}"
+            );
+        }
+    }
+
+    // Notebook section bullet completion works below a recipe line too.
+    let (_, value) = vault.at("@lab\n  %sase:mac keep\n- #Id‸");
+    assert_eq!(value["context"], "notebook_section_bullet", "{value}");
+    // Caret in indentation before the recipe marker offers nothing.
+    let (_, indent_val) = vault.at("Fix @note\n ‸ %sase:mac keep\n- note");
+    assert!(indent_val["context"].is_null(), "{indent_val}");
+    assert!(rows(&indent_val).is_empty(), "{indent_val}");
 }

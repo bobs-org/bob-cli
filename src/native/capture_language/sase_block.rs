@@ -13,7 +13,8 @@ use super::directive::{
     scan_sase_tail_in_line, DirectiveKind, DirectiveOccurrence,
 };
 use super::editor_model::{
-    Diagnostic, EditorItemParse, EditorMode, Need, Severity, Span, SpanKind,
+    Diagnostic, DiagnosticRewrite, EditorItemParse, EditorMode, Need, Severity,
+    Span, SpanKind,
 };
 use super::model::{
     CaptureItem, CaptureKind, ParsedCaptureText, RawLine, TaskTagIntent,
@@ -88,7 +89,16 @@ pub(crate) fn payload_source_infos(
         .collect();
     let mut source_infos = std::collections::HashMap::new();
 
-    for fence in scan_child_fences(raw, &lines) {
+    let fences = scan_child_fences(raw, &lines);
+    let mut fenced_lines = vec![false; lines.len()];
+    for fence in &fences {
+        for flag in fenced_lines
+            .iter_mut()
+            .take(fence.end_line_index + 1)
+            .skip(fence.open_line_index)
+        {
+            *flag = true;
+        }
         for line in &fence.body_lines {
             source_infos.insert(
                 (line.start, line.end),
@@ -109,7 +119,10 @@ pub(crate) fn payload_source_infos(
         }
     }
 
-    for line in &lines {
+    for (idx, line) in lines.iter().enumerate() {
+        if fenced_lines[idx] {
+            continue;
+        }
         if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
             let source_info = SasePayloadSourceInfo {
                 line_start: line.start,
@@ -378,25 +391,210 @@ pub(crate) fn scan_child_fences(
     fences
 }
 
+/// What kind of standalone recipe line was lifted beneath an item's first line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RawSaseRecipeKind {
+    Set {
+        delimiter_end: usize,
+        payload_start: usize,
+        payload: String,
+    },
+    Clear,
+    Incomplete,
+}
+
+/// One standalone recipe line (`%sase:`, exact `%sase!`, or unfinished `%sa` /
+/// `%sas` / `%sase`) scanned beside [`RawSaseFence`] in `draft.rs` and lifted
+/// whenever its item already has a line above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawSaseRecipeLine {
+    /// Zero-based physical line index in the draft.
+    pub(crate) line_index: usize,
+    /// Start byte of the physical line (including leading indentation).
+    pub(crate) line_start: usize,
+    /// End byte of the physical line (excluding line terminator).
+    pub(crate) line_end: usize,
+    /// Exact byte range of the marker (`%sase:`, `%sase!`, `%sa`, `%sas`, `%sase`).
+    pub(crate) marker_range: (usize, usize),
+    /// Byte range of the gesture (`marker_start..line_end` for Set, else `marker_range`).
+    pub(crate) block_range: (usize, usize),
+    pub(crate) kind: RawSaseRecipeKind,
+}
+
+impl RawSaseRecipeLine {
+    pub(crate) fn into_gesture(
+        self,
+        machines: Option<&crate::native::config::MachinesPin>,
+    ) -> SaseGesture {
+        match self.kind {
+            RawSaseRecipeKind::Set {
+                delimiter_end,
+                payload_start,
+                payload,
+            } => {
+                let payload_ranges = if payload_start < self.line_end {
+                    vec![(payload_start, self.line_end)]
+                } else {
+                    Vec::new()
+                };
+                let payload_lines = vec![SasePayloadLine {
+                    raw_start: self.line_start,
+                    start: payload_start,
+                    end: self.line_end,
+                }];
+                let mut set = SaseBlockSet {
+                    syntax: SaseBlockSyntax::InlineTail,
+                    payload,
+                    machine: None,
+                    machine_range: None,
+                    machine_error: None,
+                    opener_valid: true,
+                    marker_range: (self.marker_range.0, delimiter_end),
+                    block_range: (self.marker_range.0, self.line_end),
+                    payload_ranges,
+                    payload_lines,
+                    closer_range: None,
+                    closed: true,
+                };
+                resolve_set_machine(&mut set, machines);
+                SaseGesture::Set(set)
+            }
+            RawSaseRecipeKind::Clear => SaseGesture::Clear(SaseBlockClear {
+                range: self.marker_range,
+            }),
+            RawSaseRecipeKind::Incomplete => SaseGesture::IncompleteToken {
+                range: self.marker_range,
+            },
+        }
+    }
+}
+
+/// Scan physical lines for standalone recipe lines outside `fences`: after any
+/// leading spaces/tabs, a line starting with `%sase:`, or holding only exact
+/// `%sase!`, `%sa`, `%sas`, or `%sase` (with optional trailing horizontal
+/// whitespace). `draft.rs` decides whether each candidate is lifted beneath an
+/// earlier line in its item or kept on the item's first-line path.
+pub(crate) fn scan_recipe_lines(
+    raw: &str,
+    lines: &[RawLine<'_>],
+    fences: &[RawSaseFence],
+) -> Vec<RawSaseRecipeLine> {
+    if !raw.contains("%sa") {
+        return Vec::new();
+    }
+    let mut fenced_lines = vec![false; lines.len()];
+    for fence in fences {
+        for flag in fenced_lines
+            .iter_mut()
+            .take(fence.end_line_index + 1)
+            .skip(fence.open_line_index)
+        {
+            *flag = true;
+        }
+    }
+    let mut recipes = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if fenced_lines[index] {
+            continue;
+        }
+        let trimmed_start = line.text.trim_start_matches([' ', '\t']);
+        if !trimmed_start.starts_with("%sa") {
+            continue;
+        }
+        let indent_len = line.text.len() - trimmed_start.len();
+        let marker_start = line.start + indent_len;
+        if trimmed_start.starts_with("%sase:") {
+            let delimiter_end = marker_start + 6;
+            let payload_start =
+                if line.text.as_bytes().get(indent_len + 6) == Some(&b' ') {
+                    delimiter_end + 1
+                } else {
+                    delimiter_end
+                };
+            let payload = raw
+                .get(payload_start..line.end)
+                .unwrap_or_default()
+                .to_string();
+            recipes.push(RawSaseRecipeLine {
+                line_index: index,
+                line_start: line.start,
+                line_end: line.end,
+                marker_range: (marker_start, delimiter_end),
+                block_range: (marker_start, line.end),
+                kind: RawSaseRecipeKind::Set {
+                    delimiter_end,
+                    payload_start,
+                    payload,
+                },
+            });
+            continue;
+        }
+        let trimmed = trimmed_start.trim_end_matches([' ', '\t']);
+        let kind = match trimmed {
+            "%sase!" => RawSaseRecipeKind::Clear,
+            "%sa" | "%sas" | "%sase" => RawSaseRecipeKind::Incomplete,
+            _ => continue,
+        };
+        let marker_end = marker_start + trimmed.len();
+        recipes.push(RawSaseRecipeLine {
+            line_index: index,
+            line_start: line.start,
+            line_end: line.end,
+            marker_range: (marker_start, marker_end),
+            block_range: (marker_start, marker_end),
+            kind,
+        });
+    }
+    recipes
+}
+
+/// The indentation written for a recipe line beneath a task whose first
+/// physical line has `first_line_text`: its leading spaces/tabs plus two spaces.
+pub(crate) fn recipe_line_indent(first_line_text: &str) -> String {
+    let indent_len = first_line_text.len()
+        - first_line_text.trim_start_matches([' ', '\t']).len();
+    format!("{}  ", &first_line_text[..indent_len])
+}
+
 /// Cheap test used by editor paths to avoid scanning ordinary capture text.
 pub(crate) fn may_contain_sase(raw: &str) -> bool {
     raw.contains("%sase") || raw.contains("```") || raw.contains("~~~")
 }
 
-/// Whether the cursor is inside a SASE fence or after an inline `%sase:` /
-/// `%sase!` marker. The full marker range is protected so a completion or
-/// rewrite cannot reinterpret recipe bytes as ordinary capture input.
+/// Whether the cursor is inside a SASE fence, in the indentation before a
+/// lifted recipe line, on a lifted `%sase:`/`%sase!` line, or at/after an
+/// inline `%sase:` marker. The full range is protected so completion and
+/// rewrite cannot reinterpret recipe bytes or recipe-line indentation as
+/// ordinary capture input.
 pub(crate) fn cursor_in_sase_block(raw: &str, cursor: usize) -> bool {
     if cursor > raw.len() || !raw.is_char_boundary(cursor) {
         return false;
     }
-    if !may_contain_sase(raw) {
+    if !raw.contains("%sa") && !raw.contains("```") && !raw.contains("~~~") {
         return false;
     }
     let lines = super::draft::split_physical_lines(raw);
     for fence in scan_child_fences(raw, &lines) {
         if fence.block_range.0 <= cursor && cursor <= fence.block_range.1 {
             return true;
+        }
+    }
+    if raw.contains("%sa") {
+        for item in super::draft::split_capture_draft(raw).items {
+            for recipe in item.sase_recipe_lines {
+                if recipe.line_start <= cursor && cursor < recipe.marker_range.0
+                {
+                    return true;
+                }
+                if matches!(
+                    recipe.kind,
+                    RawSaseRecipeKind::Set { .. } | RawSaseRecipeKind::Clear
+                ) && recipe.marker_range.0 <= cursor
+                    && cursor <= recipe.line_end
+                {
+                    return true;
+                }
+            }
         }
     }
     lines.iter().any(|line| {
@@ -470,6 +668,66 @@ pub(crate) fn draft_has_recipe(raw: &str) -> bool {
                 &super::draft::split_physical_lines(raw),
             )
             .is_empty())
+}
+
+/// Mask SASE block payloads while keeping child fences and lifted recipe lines
+/// non-blank, so callers that re-split the masked draft (rewrites, notebook
+/// discovery) never mistake a recipe line or child fence for a blank-line item
+/// boundary. Every byte offset and line ending is preserved.
+pub(crate) fn mask_sase_blocks_preserving_items(raw: &str) -> Cow<'_, str> {
+    if !may_contain_sase(raw) {
+        return Cow::Borrowed(raw);
+    }
+    let lines = super::draft::split_physical_lines(raw);
+    let fences = scan_child_fences(raw, &lines);
+    let mut bytes = raw.as_bytes().to_vec();
+    let mut handled_lines = vec![false; lines.len()];
+    for fence in &fences {
+        for flag in handled_lines
+            .iter_mut()
+            .take(fence.end_line_index + 1)
+            .skip(fence.open_line_index)
+        {
+            *flag = true;
+        }
+        let open_line = lines[fence.open_line_index];
+        if let Some(marker) = fence_marker(open_line.text) {
+            let info_start = opener_info_start(open_line.text, &marker);
+            let keep_end = open_line.start
+                + info_start
+                + open_line.text[info_start..]
+                    .find(char::is_whitespace)
+                    .unwrap_or(open_line.text.len() - info_start);
+            if keep_end < open_line.end {
+                bytes[keep_end..open_line.end].fill(b' ');
+            }
+        }
+        let body_end = fence.close_line_index.unwrap_or(lines.len());
+        for line in &lines[(fence.open_line_index + 1)..body_end] {
+            bytes[line.start..line.end].fill(b' ');
+        }
+    }
+    for item in super::draft::split_capture_draft(raw).items {
+        for recipe in item.sase_recipe_lines {
+            if let Some(flag) = handled_lines.get_mut(recipe.line_index) {
+                *flag = true;
+            }
+            if matches!(recipe.kind, RawSaseRecipeKind::Set { .. }) {
+                bytes[recipe.marker_range.1..recipe.line_end].fill(b' ');
+            }
+        }
+    }
+    for (idx, line) in lines.iter().enumerate() {
+        if handled_lines[idx] {
+            continue;
+        }
+        if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
+            bytes[tail.delimiter_start..tail.line_end].fill(b' ');
+        }
+    }
+    Cow::Owned(
+        String::from_utf8(bytes).expect("SASE block masking preserves UTF-8"),
+    )
 }
 
 /// Mask all standalone `sase` child fences and `%sase:` raw tails on a draft
@@ -716,6 +974,7 @@ pub(crate) fn masked_item_view<'a>(
         lines,
         list: item.list.clone(),
         sase_fences: item.sase_fences.clone(),
+        sase_recipe_lines: item.sase_recipe_lines.clone(),
     }
 }
 
@@ -788,6 +1047,18 @@ pub(crate) fn collect_sase_item(
         let mut set = fence.clone().into_set();
         resolve_set_machine(&mut set, machines);
         gestures.push((SaseGesture::Set(set), false));
+    }
+
+    for recipe in &item.sase_recipe_lines {
+        let is_orphan =
+            match header_line_number {
+                Some(header_ln) => recipe.line_index < header_ln,
+                None => true,
+            } || item.list.as_ref().is_some_and(|list| list.ownerless);
+        if is_orphan && orphan_fence.is_none() {
+            orphan_fence = Some(recipe.marker_range);
+        }
+        gestures.push((recipe.clone().into_gesture(machines), false));
     }
 
     let first_line_start = item
@@ -1058,11 +1329,11 @@ pub(crate) fn invalid_sase_clear_extra_error(raw: &str) -> String {
 }
 
 pub(crate) fn orphan_sase_block_error() -> String {
-    "place a child ` ```sase ` block after a task header, never alone or before the task header".to_string()
+    "place a `%sase:` recipe line or child ` ```sase ` block after a task header, never alone or before the task header".to_string()
 }
 
 pub(crate) fn child_line_sase_error() -> String {
-    "`%sase:` and `%sase!` must sit on the task's own line, or use a standalone child ` ```sase ` fence".to_string()
+    "write `%sase:` or `%sase!` on its own line without a bullet or leading text, at the end of the task's first line, or as a child ` ```sase ` fence".to_string()
 }
 
 pub(crate) fn misplaced_sase_clear_error() -> String {
@@ -1443,6 +1714,9 @@ pub(crate) fn finalize_editor_sase_block(
                 rewrite: None,
             },
         );
+        for (gesture, _) in &scan.gestures {
+            push_sase_directive_marker_span(parsed, gesture);
+        }
         parsed.mode = EditorMode::Incomplete;
         return;
     }
@@ -1452,6 +1726,8 @@ pub(crate) fn finalize_editor_sase_block(
     };
 
     if *is_child {
+        let rewrite =
+            child_bullet_sase_rewrite(parsed, item, gesture, tag_names);
         push_unique_diag(
             &mut parsed.diagnostics,
             Diagnostic {
@@ -1459,7 +1735,7 @@ pub(crate) fn finalize_editor_sase_block(
                 code: INVALID_SASE_BLOCK_CODE,
                 message: child_line_sase_error(),
                 range: Some(gesture.range()),
-                rewrite: None,
+                rewrite,
             },
         );
         push_sase_directive_marker_span(parsed, gesture);
@@ -1820,6 +2096,50 @@ fn body_is_bare_route_only(route: Option<&str>, body: &str) -> bool {
             end: trimmed.len(),
         })
         .is_some()
+}
+
+fn child_bullet_sase_rewrite(
+    parsed: &EditorItemParse,
+    item: &CaptureItem<'_>,
+    gesture: &SaseGesture,
+    tag_names: &[&str],
+) -> Option<DiagnosticRewrite> {
+    let eligible = match gesture {
+        SaseGesture::Set(_) | SaseGesture::IncompleteToken { .. } => {
+            editor_shape_allows_sase_set(parsed, item, tag_names)
+        }
+        SaseGesture::Clear(_) => {
+            editor_existing_target_sase_eligible(parsed, tag_names)
+        }
+        SaseGesture::InvalidClearExtra { .. } => false,
+    };
+    if !eligible {
+        return None;
+    }
+    let gesture_start = gesture.range().0;
+    // Never touch the item's first line (including a first-level task bullet in
+    // an `@route` list): only a child bullet whose body starts right at the
+    // SASE marker gets the recipe-line fix.
+    let child_line = item.lines.iter().skip(1).find(|line| {
+        line.raw.start <= gesture_start && gesture_start <= line.raw.end
+    })?;
+    let super::draft::AuthoredLineClass::Item(authored) =
+        super::draft::classify_authored_line(child_line.raw)
+    else {
+        return None;
+    };
+    if authored.body_start != gesture_start {
+        return None;
+    }
+    let first_line = super::draft::split_physical_lines(item.source)
+        .into_iter()
+        .find(|line| item.start >= line.start && item.start <= line.end)?;
+    Some(DiagnosticRewrite {
+        start: child_line.raw.start,
+        end: authored.body_start,
+        replacement: recipe_line_indent(first_line.text),
+        label: "Make recipe line".to_string(),
+    })
 }
 
 fn push_unique_diag(diagnostics: &mut Vec<Diagnostic>, diagnostic: Diagnostic) {

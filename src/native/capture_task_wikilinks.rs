@@ -91,7 +91,10 @@ pub(crate) fn completion_field_at(
     cursor: usize,
     _current_note_path: &str,
 ) -> Option<WikilinkTaskField> {
-    if cursor > raw.len() || !raw.is_char_boundary(cursor) {
+    if cursor > raw.len()
+        || !raw.is_char_boundary(cursor)
+        || capture_language::sase_block::cursor_in_sase_block(raw, cursor)
+    {
         return None;
     }
     let view = capture_language::mask_inline_tails(raw);
@@ -146,8 +149,19 @@ fn is_whole_item_action(item: &capture_language::EditorItemParse) -> bool {
 }
 
 /// Parse-visible trigger spans for the same tokens that completion uses.
+#[cfg(test)]
 pub(crate) fn wikilink_task_spans(raw: &str) -> Vec<Span> {
-    wikilink_task_tokens(raw)
+    wikilink_task_spans_for_draft(raw, raw)
+}
+
+/// Parse-visible trigger spans scanned on `view` (a same-length SASE-masked
+/// copy) while item ownership is checked against the unmasked `raw` draft so
+/// blanking a recipe line never splits notes below it off their item.
+pub(crate) fn wikilink_task_spans_for_draft(
+    raw: &str,
+    view: &str,
+) -> Vec<Span> {
+    draft_tokens(raw, view)
         .into_iter()
         .flat_map(|token| {
             let mut spans = vec![Span {
@@ -184,12 +198,6 @@ pub(crate) fn wikilink_task_spans(raw: &str) -> Vec<Span> {
             spans
         })
         .collect()
-}
-
-/// Capture-draft tokens: the prose tokens minus those in Work Log text or
-/// on a whole-item action.
-fn wikilink_task_tokens(raw: &str) -> Vec<WikilinkTaskToken> {
-    draft_tokens(raw, raw)
 }
 
 /// The tokens of `view`, a same-length copy of the draft `raw`. The draft

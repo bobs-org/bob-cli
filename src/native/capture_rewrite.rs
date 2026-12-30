@@ -182,11 +182,16 @@ sigil aliases below. 'bob capture' and 'bob capture-parse' keep the literal \
 text. Without --cursor this rule is skipped rather than searching the \
 draft.\n\n\
 SASE recipe marker expansion (requires --cursor): typing lowercase 'a' \
-immediately after '%s' inserts 'se: ' on an eligible task line, so \
-'Fix @work:demo %o:agent %sa' becomes 'Fix @work:demo %o:agent %sase: ' with \
-the caret after the space. A single trailing separator space is reused \
-('se:' is inserted and the caret advances over that space). The exact '%sa' \
-token must end at --cursor on the task's own first physical line. '%s' and \
+immediately after '%s' replaces '%sa' with an indented recipe line beneath an \
+eligible task's first line (using the draft's line ending and two spaces more \
+than the first line's indentation), so 'Fix @work:demo %o:agent %sa' becomes \
+'Fix @work:demo %o:agent \\n  %sase: ' with the caret after the space. A \
+single trailing separator space is reused (the replacement ends at '%sase:' \
+and the caret advances over that space). Typed alone on a line beneath the \
+task, '%sa' expands in place and adds only missing indentation; typed as a \
+whole child bullet ('- %sa'), the edit replaces the indentation, bullet \
+prefix, and '%sa' so the bullet becomes the recipe line (never stripping a \
+first-level bullet in an '@route' list). '%s' and \
 '%s3' stay Schedule; '%SA', '%salt', '%sas', mid-token carets, following \
 text, templates, protected code, and a second recipe or child fence stay \
 literal. So does a line whose target is unfinished ('@work+', a bare '@') or \
@@ -195,7 +200,7 @@ where 'capture-complete' offers the '%sase:' row. The rule is 'expand_sase_direc
 and runs before the other typing assists. 'bob capture' and \
 'bob capture-parse' keep the literal text. Without --cursor this rule is \
 skipped rather than searching the draft. With two or more 'agents.machines' \
-in config, '%sa' inserts 'se:' and stops at the colon, where \
+in config, '%sa' stops at '%sase:' with no trailing space, where \
 'capture-complete' lists the machines.\n\n\
 SASE recipe separator (requires --cursor, and two or more 'agents.machines'): \
 typing '#', '%', '+', or '{' right after '%sase:' inserts one space before \

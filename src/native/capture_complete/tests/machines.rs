@@ -381,43 +381,64 @@ fn percent_sa_offers_a_marker_that_opens_the_menu() {
         panic!("expected directive rows: {value:?}");
     };
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].replacement, "%sase:");
-    assert_eq!(rows[0].cursor_after, 15);
+    assert_eq!(rows[0].replacement, "\n  %sase:");
+    assert_eq!(rows[0].cursor_after, 18);
     let continuation = rows[0].continuation.as_ref().expect("continuation");
-    assert_eq!(continuation.cursor, 15);
+    assert_eq!(continuation.cursor, 18);
     assert!(!continuation.next_missing_field);
+
+    // Alone on a line beneath the task, `%sa` opens the same MACHINE menu.
+    let (_, beneath) = at("Fix sink\n  %sa|");
+    let Candidates::Directive(rows) = &beneath.candidates else {
+        panic!("expected directive rows: {beneath:?}");
+    };
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].replacement, "%sase:");
+    assert_eq!(rows[0].cursor_after, 17);
+    assert_eq!(rows[0].continuation.as_ref().expect("cont").cursor, 17);
 }
 
 #[test]
 fn an_agent_tag_leads_into_the_menu() {
     for (marked, tagged, led, existing) in [
-        ("Fix sink %o:a|", "Fix sink %o:agent", " %sase:", false),
+        ("Fix sink %o:a|", "Fix sink %o:agent", "\n  %sase:", false),
         (
             "Fix sink %o:a|\n- note",
             "Fix sink %o:agent",
-            " %sase:",
+            "\n  %sase:",
             false,
         ),
         (
             "One\n\nFix sink %o:a|\r\n\r\nTwo",
             "One\n\nFix sink %o:agent",
-            " %sase:",
+            "\r\n  %sase:",
             false,
         ),
-        ("@work+ex %o:a|", "@work+ex %o:agent", " %sase:", true),
+        (
+            "One\r\rFix sink %o:a|",
+            "One\r\rFix sink %o:agent",
+            "\r  %sase:",
+            false,
+        ),
+        ("@work+ex %o:a|", "@work+ex %o:agent", "\n  %sase:", true),
         (
             "@work+ex %o:a|\n- note\n- [ ] req",
             "@work+ex %o:agent",
-            " %sase:",
+            "\n  %sase:",
             true,
         ),
         (
             "@work+ex#ideas %o:a|\n- note",
             "@work+ex#ideas %o:agent",
-            " %sase:",
+            "\n  %sase:",
             true,
         ),
-        ("@work+ex %c %o:a|", "@work+ex %c %o:agent", " %sase:", true),
+        (
+            "@work+ex %c %o:a|",
+            "@work+ex %c %o:agent",
+            "\n  %sase:",
+            true,
+        ),
     ] {
         let (raw, value) = at(marked);
         let proposal = value.auto_apply.as_ref().expect("auto_apply");
@@ -464,6 +485,7 @@ fn the_lead_stays_out_of_every_other_draft() {
         // The draft already writes a recipe somewhere.
         "%sase:apollo %o:a|",
         "Other %sase: #plan\n\nFix sink %o:a|",
+        "Fix sink %o:a|\n  %sase: #plan",
         "Fix sink %o:a|\n```sase\n#plan\n```",
         // Other tags are not agent requests.
         "Fix sink %o:h|",
@@ -492,6 +514,8 @@ fn return_never_picks_a_machine_for_a_same_line_note() {
     for marked in [
         "Note @work+ex %sase:|",
         "Note @work+ex %o:agent %sase:|\n- more",
+        "Note @work+ex\n  %sase:|",
+        "Note @work+ex %o:agent\n  %sase:|\n- more",
     ] {
         let (raw, value) = at(marked);
         assert_eq!(names(&value), ["athena", "apollo"], "{marked:?}");
@@ -508,16 +532,22 @@ fn return_never_picks_a_machine_for_a_same_line_note() {
     let (_, value) = at("Note @work+ex %sase:ap|");
     assert_eq!(value.initial_selection, None);
     assert!(value.auto_apply.is_some());
+    let (_, value) = at("Note @work+ex\n  %sase:ap|");
+    assert_eq!(value.initial_selection, None);
+    assert!(value.auto_apply.is_some());
     let (_, value) = at("Note @work+ex %sa|");
     let Candidates::Directive(rows) = &value.candidates else {
         panic!("expected directive rows: {value:?}");
     };
-    assert_eq!(rows[0].replacement, "%sase:");
+    assert_eq!(rows[0].replacement, "\n  %sase:");
     // Everywhere else the untouched menu keeps its default.
     for marked in [
         "@work+ex %sase:|\n- note",
+        "@work+ex\n  %sase:|\n- note",
         "@work+ex %sase:|",
+        "@work+ex\n  %sase:|",
         "Fix %sase:|",
+        "Fix\n  %sase:|",
     ] {
         let (_, value) = at(marked);
         assert_eq!(value.initial_selection, None, "{marked:?}");
@@ -580,6 +610,20 @@ fn shells_complete_the_whole_marker_word() {
     );
     let value = shell("Fix %sase:ap").expect("machine rows");
     assert_eq!(value.rows.len(), 1);
+
+    // Shell directive completion keeps the inline `%sase:` token (no newline)
+    // and sets `nospace: true` when a choice of machines follows the colon.
+    let sa_shell = shell("Fix %sa").expect("directive row");
+    assert_eq!(sa_shell.rows.len(), 1);
+    assert_eq!(sa_shell.rows[0].full, "%sase:");
+    assert!(sa_shell.rows[0].nospace);
+    let bare_shell = shell("Fix %").expect("directive rows");
+    let sase_row = bare_shell
+        .rows
+        .iter()
+        .find(|row| row.full == "%sase:")
+        .expect("inline %sase: shell row");
+    assert!(sase_row.nospace);
 }
 
 const GATEWAY_HOSTS: &str = concat!(

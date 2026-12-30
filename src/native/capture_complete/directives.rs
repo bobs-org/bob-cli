@@ -494,9 +494,9 @@ const SASE_ROW_TOKEN: &str = "%sase:";
 const SASE_ROW_NAME: &str = "SASE recipe";
 const SASE_ROW_SUMMARY: &str = "Save a recipe on this task";
 const SASE_ROW_DETAIL: &str =
-    "Type %sa to start. The rest of this line is the recipe.";
+    "Type %sa to start. Writes the recipe on its own indented line.";
 const SASE_ROW_MACHINE_DETAIL: &str =
-    "Type %sa to start. Choose a machine, then write the recipe.";
+    "Type %sa to start. Choose a machine, then write the recipe on the new line.";
 
 /// Exact `%sa` / `%sas` / `%sase` offer the empty recipe instead of
 /// Schedule, and nothing while the caret is still inside the word. A

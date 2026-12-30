@@ -100,12 +100,12 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
     assert_eq!(sase.summary, "Save a recipe on this task");
     assert_eq!(
         sase.detail.as_deref(),
-        Some("Type %sa to start. The rest of this line is the recipe.")
+        Some("Type %sa to start. Writes the recipe on its own indented line.")
     );
     assert_eq!(sase.kind, Some("directive"));
-    assert_eq!(sase.replacement, "%sase: ");
+    assert_eq!(sase.replacement, "\n  %sase: ");
     assert!(sase.continuation.is_none());
-    assert_eq!(sase.cursor_after, raw.len() + "%sase: ".len() - 1);
+    assert_eq!(sase.cursor_after, raw.len() + "\n  %sase: ".len() - 1);
 }
 
 #[test]
@@ -743,9 +743,43 @@ fn sase_shortcut_offers_the_empty_recipe_instead_of_schedule() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].token, "%sase:");
     assert_eq!(rows[0].name, "SASE recipe");
-    assert_eq!(rows[0].replacement, "%sase: ");
-    assert_eq!(rows[0].cursor_after, 31);
+    assert_eq!(rows[0].replacement, "\n  %sase: ");
+    assert_eq!(rows[0].cursor_after, 34);
     assert!(rows[0].continuation.is_none());
+
+    // Alone on a line beneath the task, `%sa`/`%sas`/`%sase` stay in place and
+    // add only missing indentation; indentation before the marker stays inert.
+    for (raw, expected_replacement) in [
+        ("Fix it\n%sa", "  %sase: "),
+        ("Fix it\n %sa", " %sase: "),
+        ("Fix it\n  %sa", "%sase: "),
+        ("Fix it\n  %sas", "%sase: "),
+        ("Fix it\n  %sase", "%sase: "),
+        ("Fix it\n    %sa", "%sase: "),
+    ] {
+        let rows = directive_rows(temp.path(), raw);
+        assert_eq!(rows.len(), 1, "{raw:?}: {rows:?}");
+        assert_eq!(rows[0].token, "%sase:", "{raw:?}");
+        assert_eq!(rows[0].replacement, expected_replacement, "{raw:?}");
+    }
+    assert!(
+        result(temp.path(), "Fix it\n  %sa", 8)
+            .candidates
+            .is_empty(),
+        "caret in indentation before lifted marker stays inert"
+    );
+    assert!(
+        result(temp.path(), "Fix it\n  %sase: #plan", 8)
+            .candidates
+            .is_empty(),
+        "caret in indentation before recipe line stays inert"
+    );
+    assert!(
+        result(temp.path(), "Fix it\n  %sase!", "Fix it\n  %sase!".len())
+            .candidates
+            .is_empty(),
+        "lifted clear marker offers no directive menu"
+    );
 
     let schedule = directive_rows(temp.path(), "Fix sink %s");
     assert!(schedule.iter().any(|row| row.token == "%s"), "{schedule:?}");

@@ -524,7 +524,10 @@ another thin client of that service (see `docs/capture.md`
   (`%c*`) rows below Clip. Zsh leaves out Expand now, which only an editor can do.
   On an eligible task line it also appends a Task row
   `%sase:` (SASE recipe) after Tag when present. Typing `%sa`, `%sas`, or
-  `%sase` offers that same empty-recipe row instead of Schedule. With two or
+  `%sase` (on the first line or alone on a line beneath the task) offers that
+  same empty-recipe row instead of Schedule; in editors the row starts an
+  indented recipe line beneath the task (or indents in place on a later line),
+  while Zsh keeps the inline `%sase:` token. With two or
   more `agents.machines`, the word after `%sase:` completes a machine name, and
   Zsh groups those rows as `machines`. Bob supplies
   the row labels, details, and disabled

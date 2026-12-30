@@ -378,20 +378,27 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 65` while `schema_version` stays 1. Completion stays empty inside \
-an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
-Text before an inline recipe still completes, and no edit reaches into the recipe. \
+`grammar: 66` while `schema_version` stays 1. Completion stays empty inside \
+a `%sase:` recipe line, inline `%sase:` tail, or child `sase` fence (and in \
+the indentation before a recipe line's marker), where recipe tokens are opaque. \
+Text before an inline recipe — and notes below a recipe line — still completes, \
+and no edit reaches into the recipe. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
-after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
+after Tag when present. Typing `%sa`, `%sas`, or `%sase` (on the first line or \
+alone on a line beneath the task) offers that same \
 empty-recipe row instead of Schedule; `%s` and `%s3` stay Schedule, and a \
-completed `%sase!` never converts to a set. \
-With two or more `agents.machines` in config, that row inserts `%sase:` alone, \
-and the word glued to the colon completes as `sase_machine`: the configured \
+completed `%sase!` never converts to a set. From the first line the row starts \
+a new indented recipe line (`\\n  %sase: `, or `\\n  %sase:` with two or more \
+`agents.machines` in config); on a line beneath the task it adds only missing \
+indentation, while shell completion keeps the inline `%sase:` token. \
+With two or more `agents.machines` in config, the word glued to the colon \
+completes as `sase_machine`: the configured \
 machines, default first, each with the `accelerator` letter that picks it. A \
 unique prefix or that letter adds `auto_apply` with the name and one space. \
-Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, a \
-` %sase:` that opens the menu; `lead.requires` names the preview fact an \
-existing task must hold first. The rows come from config, appending a live \
+Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, an indented \
+recipe-line `\\n  %sase:` (using the draft's line ending and two spaces more \
+than the first line) that opens the menu; `lead.requires` names the preview \
+fact an existing task must hold first. The rows come from config, appending a live \
 capacity headline from the local cache when available (never fetching or \
 locking). \
 A same-line \

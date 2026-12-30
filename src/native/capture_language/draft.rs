@@ -68,6 +68,7 @@ pub(crate) fn split_physical_lines(raw: &str) -> Vec<RawLine<'_>> {
 enum DraftElement<'a> {
     Line(ItemLine<'a>),
     Fence(super::sase_block::RawSaseFence),
+    RecipeLine(super::sase_block::RawSaseRecipeLine),
 }
 
 pub(crate) fn split_capture_draft(raw: &str) -> CaptureDraft<'_> {
@@ -100,10 +101,16 @@ fn split_capture_draft_inner(
     } else {
         Vec::new()
     };
+    let recipe_lines = if sase_blocks {
+        super::sase_block::scan_recipe_lines(raw, &lines, &fences)
+    } else {
+        Vec::new()
+    };
     let mut declarations = Vec::new();
     let mut elements = Vec::with_capacity(lines.len());
     let mut index = 0usize;
     let mut fence_cursor = 0usize;
+    let mut recipe_cursor = 0usize;
 
     while index < lines.len() {
         if let Some(fence) = fences.get(fence_cursor)
@@ -112,6 +119,14 @@ fn split_capture_draft_inner(
             elements.push(DraftElement::Fence(fence.clone()));
             index = fence.end_line_index + 1;
             fence_cursor += 1;
+            continue;
+        }
+        if let Some(recipe) = recipe_lines.get(recipe_cursor)
+            && recipe.line_index == index
+        {
+            elements.push(DraftElement::RecipeLine(recipe.clone()));
+            index += 1;
+            recipe_cursor += 1;
             continue;
         }
         let line = lines[index];
@@ -294,6 +309,23 @@ fn split_items_from_elements<'a>(
             DraftElement::Fence(fence) => {
                 current.push(DraftElement::Fence(fence));
             }
+            DraftElement::RecipeLine(recipe) => {
+                if current
+                    .iter()
+                    .any(|elem| matches!(elem, DraftElement::Line(_)))
+                {
+                    current.push(DraftElement::RecipeLine(recipe));
+                } else {
+                    current.push(DraftElement::Line(ItemLine {
+                        raw: RawLine {
+                            text: &source[recipe.line_start..recipe.line_end],
+                            start: recipe.line_start,
+                            end: recipe.line_end,
+                        },
+                        line_number: recipe.line_index + 1,
+                    }));
+                }
+            }
             DraftElement::Line(line) => {
                 if line.raw.text.trim().is_empty() {
                     push_capture_item_elements(
@@ -460,6 +492,7 @@ pub(crate) fn detect_list_header(line: &RawLine<'_>) -> Option<ListHeader> {
 struct ListBulletGroup<'a> {
     lines: Vec<ItemLine<'a>>,
     fences: Vec<super::sase_block::RawSaseFence>,
+    recipe_lines: Vec<super::sase_block::RawSaseRecipeLine>,
 }
 
 fn group_list_blocks_elements<'a>(
@@ -477,6 +510,13 @@ fn group_list_blocks_elements<'a>(
                     ownerless.fences.push(fence);
                 }
             }
+            DraftElement::RecipeLine(recipe) => {
+                if let Some(block) = current.as_mut() {
+                    block.recipe_lines.push(recipe);
+                } else {
+                    ownerless.recipe_lines.push(recipe);
+                }
+            }
             DraftElement::Line(line) => {
                 match classify_authored_line(line.raw) {
                     AuthoredLineClass::EmptyOrPlaceholder => continue,
@@ -489,6 +529,7 @@ fn group_list_blocks_elements<'a>(
                         current = Some(ListBulletGroup {
                             lines: vec![line],
                             fences: Vec::new(),
+                            recipe_lines: Vec::new(),
                         });
                     }
                     AuthoredLineClass::Item(_) | AuthoredLineClass::Invalid => {
@@ -511,12 +552,14 @@ fn group_list_blocks_elements<'a>(
 fn span_bounds(
     lines: &[ItemLine<'_>],
     fences: &[super::sase_block::RawSaseFence],
+    recipe_lines: &[super::sase_block::RawSaseRecipeLine],
 ) -> (usize, usize, usize, usize) {
     let start = lines
         .first()
         .map(|l| l.raw.start)
         .into_iter()
         .chain(fences.first().map(|f| f.block_range.0))
+        .chain(recipe_lines.first().map(|r| r.line_start))
         .min()
         .unwrap_or(0);
     let end = lines
@@ -524,6 +567,7 @@ fn span_bounds(
         .map(|l| l.raw.end)
         .into_iter()
         .chain(fences.last().map(|f| f.block_range.1))
+        .chain(recipe_lines.last().map(|r| r.line_end))
         .max()
         .unwrap_or(start);
     let line_start = lines
@@ -531,6 +575,7 @@ fn span_bounds(
         .map(|l| l.line_number)
         .into_iter()
         .chain(fences.first().map(|f| f.open_line_index + 1))
+        .chain(recipe_lines.first().map(|r| r.line_index + 1))
         .min()
         .unwrap_or(1);
     let line_end = lines
@@ -538,6 +583,7 @@ fn span_bounds(
         .map(|l| l.line_number)
         .into_iter()
         .chain(fences.last().map(|f| f.end_line_index + 1))
+        .chain(recipe_lines.last().map(|r| r.line_index + 1))
         .max()
         .unwrap_or(line_start);
     (start, end, line_start, line_end)
@@ -574,9 +620,15 @@ fn push_list_items_elements<'a>(
         has_section_hash: header.has_section_hash,
     };
     let mut emitted_ownerless = false;
-    if !ownerless.lines.is_empty() || !ownerless.fences.is_empty() {
-        let (start, end, line_start, line_end) =
-            span_bounds(&ownerless.lines, &ownerless.fences);
+    if !ownerless.lines.is_empty()
+        || !ownerless.fences.is_empty()
+        || !ownerless.recipe_lines.is_empty()
+    {
+        let (start, end, line_start, line_end) = span_bounds(
+            &ownerless.lines,
+            &ownerless.fences,
+            &ownerless.recipe_lines,
+        );
         items.push(CaptureItem {
             source,
             index: items.len(),
@@ -590,6 +642,7 @@ fn push_list_items_elements<'a>(
                 ..base.clone()
             }),
             sase_fences: ownerless.fences,
+            sase_recipe_lines: ownerless.recipe_lines,
         });
         emitted_ownerless = true;
     }
@@ -620,10 +673,20 @@ fn push_list_items_elements<'a>(
         let end = bullet
             .fences
             .last()
-            .map_or(lines_end, |f| lines_end.max(f.block_range.1));
-        let line_end = bullet.fences.last().map_or(lines_line_end, |f| {
-            lines_line_end.max(f.end_line_index + 1)
-        });
+            .map_or(lines_end, |f| lines_end.max(f.block_range.1))
+            .max(bullet.recipe_lines.last().map_or(lines_end, |r| r.line_end));
+        let line_end = bullet
+            .fences
+            .last()
+            .map_or(lines_line_end, |f| {
+                lines_line_end.max(f.end_line_index + 1)
+            })
+            .max(
+                bullet
+                    .recipe_lines
+                    .last()
+                    .map_or(lines_line_end, |r| r.line_index + 1),
+            );
         let mut lines = Vec::with_capacity(bullet.lines.len());
         lines.push(parent);
         lines.extend(bullet.lines.into_iter().skip(1));
@@ -640,6 +703,7 @@ fn push_list_items_elements<'a>(
                 ..base.clone()
             }),
             sase_fences: bullet.fences,
+            sase_recipe_lines: bullet.recipe_lines,
         });
     }
     if base.count == 0 && !emitted_ownerless {
@@ -653,6 +717,7 @@ fn push_list_items_elements<'a>(
             lines: vec![*first],
             list: Some(base),
             sase_fences: Vec::new(),
+            sase_recipe_lines: Vec::new(),
         });
     }
 }
@@ -949,15 +1014,18 @@ fn push_capture_item_elements<'a>(
 
     let mut current = Vec::new();
     let mut fences = Vec::new();
+    let mut recipe_lines = Vec::new();
     for elem in std::mem::take(elements) {
         match elem {
             DraftElement::Line(line) => current.push(line),
             DraftElement::Fence(fence) => fences.push(fence),
+            DraftElement::RecipeLine(recipe) => recipe_lines.push(recipe),
         }
     }
 
-    if has_fence {
-        let (start, end, line_start, line_end) = span_bounds(&current, &fences);
+    if has_fence || !recipe_lines.is_empty() {
+        let (start, end, line_start, line_end) =
+            span_bounds(&current, &fences, &recipe_lines);
         items.push(CaptureItem {
             source,
             index: items.len(),
@@ -968,6 +1036,7 @@ fn push_capture_item_elements<'a>(
             lines: current,
             list: None,
             sase_fences: fences,
+            sase_recipe_lines: recipe_lines,
         });
         return;
     }
@@ -987,6 +1056,7 @@ fn push_capture_item_elements<'a>(
             lines: current,
             list: None,
             sase_fences: Vec::new(),
+            sase_recipe_lines: Vec::new(),
         });
         return;
     }
@@ -1013,6 +1083,7 @@ fn push_capture_item_elements<'a>(
                 lines: vec![line],
                 list: None,
                 sase_fences: Vec::new(),
+                sase_recipe_lines: Vec::new(),
             });
         }
         return;
@@ -1077,6 +1148,7 @@ fn push_capture_item_elements<'a>(
                     lines,
                     list: None,
                     sase_fences: Vec::new(),
+                    sase_recipe_lines: Vec::new(),
                 });
             } else {
                 items.push(CaptureItem {
@@ -1089,6 +1161,7 @@ fn push_capture_item_elements<'a>(
                     lines: vec![token_line],
                     list: None,
                     sase_fences: Vec::new(),
+                    sase_recipe_lines: Vec::new(),
                 });
             }
         }
@@ -1132,6 +1205,7 @@ fn push_capture_item_elements<'a>(
                 lines: current,
                 list: None,
                 sase_fences: Vec::new(),
+                sase_recipe_lines: Vec::new(),
             });
             return;
         }
@@ -1161,6 +1235,7 @@ fn push_capture_item_elements<'a>(
                 lines: vec![token_line],
                 list: None,
                 sase_fences: Vec::new(),
+                sase_recipe_lines: Vec::new(),
             });
         }
         let owner = parent_tokens[split.owner_index];
@@ -1205,6 +1280,7 @@ fn push_capture_item_elements<'a>(
                 lines,
                 list: None,
                 sase_fences: Vec::new(),
+                sase_recipe_lines: Vec::new(),
             });
         }
         for (position, token) in trail.iter().copied().enumerate() {
@@ -1231,6 +1307,7 @@ fn push_capture_item_elements<'a>(
                 lines: vec![token_line],
                 list: None,
                 sase_fences: Vec::new(),
+                sase_recipe_lines: Vec::new(),
             });
         }
         return;
@@ -1252,6 +1329,7 @@ fn push_capture_item_elements<'a>(
         lines: current,
         list: None,
         sase_fences: Vec::new(),
+        sase_recipe_lines: Vec::new(),
     });
 }
 
@@ -2501,7 +2579,7 @@ fn parse_merge_claim<'a>(
         && !options.explicit_destination
     {
         let Some(parent) = item.lines.first().map(|line| line.raw) else {
-            return Err(missing_text_error().into());
+            return Ok(None);
         };
         let scan = super::merge_in::scan_merge_in_line(
             &parent,
@@ -3011,6 +3089,7 @@ fn capture_item_source_view<'a>(
         lines,
         list: item.list.clone(),
         sase_fences: item.sase_fences.clone(),
+        sase_recipe_lines: item.sase_recipe_lines.clone(),
     }
 }
 
@@ -3185,6 +3264,9 @@ fn parse_single_template_instance(
                     *close += offset;
                 }
                 fence.end_line_index += offset;
+            }
+            for recipe in &mut item.sase_recipe_lines {
+                recipe.line_index += offset;
             }
         }
         shifted_items

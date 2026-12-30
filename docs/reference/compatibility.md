@@ -68,9 +68,16 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 65` revision. Clients can use it to distinguish
+additive top-level `grammar: 66` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 65 is a breaking change: a trailing `^id` on a requirement or
+envelope. Grammar 66 is a breaking change for capture editor clients: a
+standalone indented `%sase:` or `%sase!` [recipe line](../capture.md#sase-recipes)
+beneath a task's first line is now accepted as equal to the inline tail (which
+remains valid), while `expand_sase_directive` and `auto_apply.lead` change edit
+shape to write that new indented line (`\n  %sase: ` / `\n  %sase:`, or in-place
+indentation beneath the task, or turning a child `- %sa` bullet into a recipe
+line). A refused child `- %sase: …` bullet now carries a `Make recipe line`
+diagnostic rewrite. Grammar 65 is a breaking change: a trailing `^id` on a requirement or
 nested note [names that row](../capture.md#naming-a-requirement-or-note), and a
 lone `^` there asks for the row's own ID. Both used to be about the bullet's
 task. An ID that is already in use, ignoring case, is refused as

@@ -147,18 +147,22 @@ fn item_state(parse: &Value, at: u64) -> (Value, bool) {
 fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
     let plain = Scratch::new("");
     let hosts = Scratch::new(TWO_MACHINES);
-    for eol in ["\n", "\r\n"] {
-        // (scratch, spaces before the line end, insertion, caret, payload)
-        for (scratch, gap, inserted, caret, payload) in [
-            (&plain, "", "se: ", 31, 31),
-            (&plain, " ", "se:", 31, 31),
-            (&hosts, "", "se:", 30, 30),
-            (&hosts, " ", "se:", 30, 31),
+    for eol in ["\n", "\r\n", "\r"] {
+        let eol_len = eol.len();
+        let marker_start = 24 + eol_len + 2;
+        let marker_end = marker_start + "%sase:".len();
+        // (scratch, spaces before the line end, suffix after `%sase:`, caret, payload)
+        for (scratch, gap, suffix, caret, payload) in [
+            (&plain, "", " ", marker_end + 1, marker_end + 1),
+            (&plain, " ", "", marker_end + 1, marker_end + 1),
+            (&hosts, "", "", marker_end, marker_end),
+            (&hosts, " ", "", marker_end, marker_end + 1),
         ] {
             let tail = format!("{gap}{eol}- détail");
+            let replacement = format!("{eol}  %sase:{suffix}");
             let raw = format!("Fix @work:demo %o:agent %sa{tail}");
-            let text = format!("Fix @work:demo %o:agent %sa{inserted}{tail}");
-            let context = format!("{inserted:?} before {tail:?}");
+            let text = format!("Fix @work:demo %o:agent {replacement}{tail}");
+            let context = format!("{replacement:?} before {tail:?}");
 
             let rewrite = scratch.rewrite(&raw, 27);
             assert_eq!(rewrite["schema_version"], 1, "{context}");
@@ -166,8 +170,8 @@ fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
             assert_eq!(
                 rewrite["edits"],
                 json!([{
-                    "range": {"start": 27, "end": 27},
-                    "replacement": inserted,
+                    "range": {"start": 24, "end": 27},
+                    "replacement": replacement,
                 }]),
                 "{context}"
             );
@@ -175,7 +179,7 @@ fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
             assert_eq!(rewrite["cursor"], caret, "{context}");
 
             let menu = scratch.complete(&raw, 27);
-            assert_eq!(menu["grammar"], 65, "{context}");
+            assert_eq!(menu["grammar"], 66, "{context}");
             assert_eq!(
                 menu["replacement"],
                 json!({"start": 24, "end": 27}),
@@ -183,25 +187,28 @@ fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
             );
             assert_eq!(tokens(&menu), ["%sase:"], "{context}");
             let row = rows(&menu)[0];
-            assert_eq!(
-                row["replacement"],
-                format!("%sa{inserted}"),
-                "{context}"
-            );
+            assert_eq!(row["replacement"], replacement, "{context}");
             assert_eq!(row["cursor_after"], caret, "{context}");
 
             let parse = scratch.parse(&text);
-            assert_eq!(ranges(&parse, "directive"), [(24, 30)], "{context}");
+            assert_eq!(
+                ranges(&parse, "directive"),
+                [(marker_start as u64, marker_end as u64)],
+                "{context}"
+            );
             assert_eq!(
                 ranges(&parse, "sase_block_payload"),
-                [(payload, payload)],
+                [(payload as u64, payload as u64)],
                 "{context}"
             );
             assert_eq!(parse["needs"], json!(["sase_payload"]), "{context}");
 
             let next = scratch.complete(&text, caret);
-            if inserted == "se:" && caret == 30 {
-                assert_eq!(row["continuation"]["cursor"], 30, "{context}");
+            if caret == marker_end {
+                assert_eq!(
+                    row["continuation"]["cursor"], marker_end,
+                    "{context}"
+                );
                 assert_eq!(next["context"], "sase_machine", "{context}");
             } else {
                 assert!(row.get("continuation").is_none(), "{context}");
@@ -240,6 +247,13 @@ const ELIGIBLE: &[&str] = &[
     "First task\n\nFix sink &- %sa|",
     "First task ^one\n\nFix sink &^one %sa|",
     "Fix sink %sa|\n\nNext task &-",
+    // Alone on a line beneath the task, in place.
+    "Fix sink\n%sa|",
+    "Fix sink\n %sa|",
+    "Fix sink\n  %sa|",
+    "Fix sink\n    %sa|",
+    "Fix sink\n  %sa|\n- note",
+    "@work+bare\n  %sa|",
 ];
 
 /// Drafts where it stays literal, whichever way the author asks.
@@ -265,9 +279,13 @@ const INELIGIBLE: &[&str] = &[
     "@work %sa|",
     // A recipe already owns the item, or the bytes are not Bob's to read.
     "Fix sink %sa|\n```sase\n#plan\n```",
+    "Fix sink %sa|\n  %sase: #plan",
+    "Fix sink\n  %sase: #plan\n  %sa|",
     "Fix sink %sase: see %sa|",
     "Fix sink\n```sase\n%sa|\n```",
     "Fix sink\n- detail %sa|",
+    "@work\n%sa|",
+    "@work\n- %sa|",
     "Fix `%sa|",
     "see [[%sa|",
     "Fix \\%sa|",
@@ -375,7 +393,7 @@ fn an_expanded_target_previews_and_never_writes_an_empty_recipe() {
         let raw = format!("@work+{id} %sa");
         let rewrite = scratch.rewrite(&raw, raw.len());
         let text = rewrite["text"].as_str().expect("text");
-        assert_eq!(text, format!("@work+{id} %sase: "));
+        assert_eq!(text, format!("@work+{id} \n  %sase: "));
         let preload = scratch.dry_run(text);
         assert_eq!(preload["ok"], true, "{preload}");
         assert_eq!(preload["existing_sase_block"]["state"], state, "{preload}");
@@ -388,11 +406,14 @@ fn an_expanded_target_previews_and_never_writes_an_empty_recipe() {
         ("@work+bare %sa|\n- one\n- two", "bare", "absent"),
         ("@work+preview %sa|\n- one\n- two", "preview", "present"),
         ("Note @work+preview %sa|", "preview", "present"),
+        ("@work+preview\n- %sa|\n- one", "preview", "present"),
+        ("@work+preview\n  %sa|\n- one", "preview", "present"),
     ] {
         let (raw, cursor) = at_caret(marked);
         let rewrite = scratch.rewrite(&raw, cursor);
         let text = rewrite["text"].as_str().expect("text");
-        assert!(text.contains(&format!("@work+{id} %sase:")), "{rewrite}");
+        assert!(text.contains(&format!("@work+{id}")), "{rewrite}");
+        assert!(text.contains("\n  %sase: "), "{rewrite}");
         let parse = scratch.parse(text);
         assert_eq!(parse["needs"], json!(["sase_payload"]), "{parse}");
         assert_eq!(parse["diagnostics"], json!([]), "{parse}");

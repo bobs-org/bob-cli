@@ -898,6 +898,7 @@ pub(crate) fn masked_item<'a>(
             .collect(),
         list: item.list.clone(),
         sase_fences: item.sase_fences.clone(),
+        sase_recipe_lines: item.sase_recipe_lines.clone(),
     }
 }
 

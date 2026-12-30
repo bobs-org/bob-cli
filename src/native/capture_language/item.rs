@@ -1729,7 +1729,9 @@ fn parse_list_bullet_item<'a>(
         ));
     }
     if list.ownerless {
-        let line = &item.lines[0];
+        let Some(line) = item.lines.first() else {
+            return Err(CaptureItemParseError::generic(missing_text_error()));
+        };
         return Err(match classify_authored_line(line.raw) {
             AuthoredLineClass::Item(authored)
                 if authored.depth == AuthoredDepth::NESTED =>

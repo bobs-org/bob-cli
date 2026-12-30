@@ -30,7 +30,9 @@ pub(crate) fn notebook_policy_for_draft(
     raw_text: &str,
 ) -> NotebookRoutePolicy {
     let visible =
-        super::capture_language::sase_block::mask_sase_blocks_in_raw(raw_text);
+        super::capture_language::sase_block::mask_sase_blocks_preserving_items(
+            raw_text,
+        );
     let mut candidates = candidate_notebook_routes(&visible);
     let creates: Vec<DiscoveredNotebookCreate> =
         discover_notebook_creates(&visible);

@@ -160,10 +160,11 @@ pub(crate) fn rewrite_draft_with(
     }
 
     // Run ordinary capture assists on an offset-preserving source in which
-    // recipe markers, fences, and their payload bytes are inert. Then apply
-    // the same edit ranges to the original bytes so opaque recipe contents
-    // survive unchanged.
-    let masked = super::sase_block::mask_sase_blocks_in_raw(raw_text);
+    // recipe payloads are inert while child fences and lifted recipe lines stay
+    // non-blank so re-splitting never breaks notes beneath a recipe off their
+    // task. Then apply the same edit ranges to the original bytes so opaque
+    // recipe contents survive unchanged.
+    let masked = super::sase_block::mask_sase_blocks_preserving_items(raw_text);
     let mut rewrite = rewrite_masked_draft_with(&masked, cursor, policies);
     rewrite.text = if rewrite.edits.is_empty() {
         raw_text.to_string()

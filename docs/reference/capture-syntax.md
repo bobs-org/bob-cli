@@ -1566,10 +1566,10 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 ### `%o:<tag>` {#percent-tag}
 
 [`bob tags`](cli/tags.md) lists the catalog. `%o:<tag>` tags a new task
-or [one existing task](#plus-tag-existing). Editors can [expand](../capture.md#tag-expansion)
-shortcuts. `bob capture` needs full names. `%o` and `%o:` are incomplete. Use
-`%o:off` for off-clock work and `%o:agent` for `%a`. `%o:agent`
-[links the task into today](../capture.md#agent-links), and needs
+or [one existing task](#plus-tag-existing). Editors [expand](../capture.md#tag-expansion)
+shortcuts; `bob capture` needs full names (`%o`/`%o:` are incomplete).
+`%o:off` marks off-clock work; `%o:agent` (`%a`)
+[links into today](../capture.md#agent-links) and needs
 [a home and name](../capture.md#agent-homes).
 
 ```bash
@@ -1582,14 +1582,19 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 
 ### `%sase:` / `%sase!` {#sase-block}
 
-A `%sase:` tail or `sase` child fence stores a recipe. A configured
-[machine name](../capture.md#machine-menu) goes immediately after the colon.
-A space starts recipe text. Put `%o:agent` before the recipe to request dispatch.
-`@route+id %sase!` clears the recipe unless this would redirect a live request.
+An indented `%sase:` **recipe line** beneath the first line, an inline `%sase:`
+tail, or a `sase` child fence stores a recipe; two-line and one-line forms match.
+A configured [machine](../capture.md#machine-menu) follows `:`; a space starts
+recipe text. Put `%o:agent` on line 1 to request dispatch. `%sase!` (own line or
+inline) clears unless it redirects a live request.
 
 ```text
-@work+prep %sase: #plan
-@work+prep %o:agent %sase:apollo #plan
+@work+prep %o:agent
+  %sase:apollo #plan
+```
+
+```bash
+bob capture '@work+prep %o:agent %sase:apollo #plan'
 ```
 
 Contract: [Recipes](../capture.md#sase-recipes),

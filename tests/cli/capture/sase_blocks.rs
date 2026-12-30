@@ -139,7 +139,7 @@ fn payload_templates_are_literal_during_parse_and_expansion() {
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 65);
+    assert_eq!(value["grammar"], 66);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 1, "{value}");
     let start = raw.find('🚲').expect("payload emoji");
@@ -178,7 +178,7 @@ fn configured_inline_machine_has_a_colored_span_and_unknowns_get_a_fix() {
     );
     let raw = "@work Fix %sase:apollo #plan";
     let value = parse_with_config(raw, config);
-    assert_eq!(value["grammar"], 65, "{value}");
+    assert_eq!(value["grammar"], 66, "{value}");
     let machine = value["spans"]
         .as_array()
         .unwrap()
@@ -252,7 +252,7 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         "\t```\r\n",
     );
     let value = parse(raw);
-    assert_eq!(value["grammar"], 65);
+    assert_eq!(value["grammar"], 66);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 3, "{value}");
     assert_eq!(
@@ -304,7 +304,7 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
     ] {
         let cursor = raw.find("#plan").unwrap() + "#plan".len();
         let completion = complete(raw, cursor);
-        assert_eq!(completion["grammar"], 65, "{completion}");
+        assert_eq!(completion["grammar"], 66, "{completion}");
         assert!(completion["context"].is_null(), "{completion}");
         assert!(completion["auto_apply"].is_null(), "{completion}");
         assert!(completion["candidates"].as_array().unwrap().is_empty());
@@ -401,7 +401,7 @@ fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
 fn marker_directive_span_covers_the_sase_token_only() {
     let raw = "Fix @work:demo %o:agent %sase: ";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 65);
+    assert_eq!(value["grammar"], 66);
     let spans = value["spans"].as_array().expect("spans");
     let marker = spans
         .iter()
@@ -430,18 +430,18 @@ fn marker_directive_span_covers_the_sase_token_only() {
 
     let pictured = "Fix @work:demo %o:agent %sa";
     let completion = complete(pictured, pictured.len());
-    assert_eq!(completion["grammar"], 65);
+    assert_eq!(completion["grammar"], 66);
     let rows = completion["candidates"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{completion}");
     assert_eq!(rows[0]["token"], "%sase:");
-    assert_eq!(rows[0]["replacement"], "%sase: ");
-    assert_eq!(rows[0]["cursor_after"], 31);
+    assert_eq!(rows[0]["replacement"], "\n  %sase: ");
+    assert_eq!(rows[0]["cursor_after"], 34);
     assert!(rows[0].get("continuation").is_none());
 
     let rewrite = rewrite(pictured, pictured.len());
     assert_eq!(rewrite["rule"], "expand_sase_directive");
-    assert_eq!(rewrite["text"], raw);
-    assert_eq!(rewrite["cursor"], 31);
+    assert_eq!(rewrite["text"], "Fix @work:demo %o:agent \n  %sase: ");
+    assert_eq!(rewrite["cursor"], 34);
 }
 
 #[test]
@@ -490,7 +490,7 @@ fn percent_o_a_chains_into_the_machine_menu() {
     let raw = "@work Fix sink %o:a";
     let tags = at_end_with_machines("capture-complete", raw);
     assert_eq!(tags["schema_version"], 1, "{tags}");
-    assert_eq!(tags["grammar"], 65, "{tags}");
+    assert_eq!(tags["grammar"], 66, "{tags}");
     assert_eq!(tags["context"], "task_tag", "{tags}");
     let proposal = &tags["auto_apply"];
     assert_eq!(proposal["overtype"], "gent", "{tags}");
@@ -499,9 +499,9 @@ fn percent_o_a_chains_into_the_machine_menu() {
         serde_json::json!({
             "text": "%sase:",
             "insert_at": 23,
-            "insertion": " %sase:",
-            "cursor_after": 30,
-            "continuation": {"cursor": 30, "next_missing_field": false},
+            "insertion": "\n  %sase:",
+            "cursor_after": 32,
+            "continuation": {"cursor": 32, "next_missing_field": false},
             "footer_hint": "⏎ default · ⌫ keep %o:agent",
         }),
         "{tags}"
@@ -572,11 +572,11 @@ fn percent_sa_stops_in_the_machine_menu_and_a_sigil_leaves_it() {
     let raw = "@work Fix sink %sa";
     let value = at_end_with_machines("capture-rewrite", raw);
     assert_eq!(value["rule"], "expand_sase_directive", "{value}");
-    assert_eq!(value["text"], "@work Fix sink %sase:", "{value}");
-    assert_eq!(value["cursor"], 21, "{value}");
+    assert_eq!(value["text"], "@work Fix sink \n  %sase:", "{value}");
+    assert_eq!(value["cursor"], 24, "{value}");
     let plain = rewrite(raw, raw.len());
-    assert_eq!(plain["text"], "@work Fix sink %sase: ", "{plain}");
-    assert_eq!(plain["cursor"], 22, "{plain}");
+    assert_eq!(plain["text"], "@work Fix sink \n  %sase: ", "{plain}");
+    assert_eq!(plain["cursor"], 25, "{plain}");
 
     let raw = "@work Fix sink %sase:#";
     let value = at_end_with_machines("capture-rewrite", raw);

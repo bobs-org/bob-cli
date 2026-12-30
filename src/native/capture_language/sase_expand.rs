@@ -15,19 +15,22 @@ use super::editor_parse::parse_for_editor_with;
 use super::model::EditorParseOptions;
 use super::rewrite::{apply_text_edits, DraftRewrite, RewriteRule, TextEdit};
 use super::sase_block::{
-    cursor_in_sase_block, machine_slot_at, SaseBlockSyntax,
+    cursor_in_sase_block, machine_slot_at, recipe_line_indent, SaseBlockSyntax,
 };
 use super::template;
 use crate::native::config::MachinesPin;
 use crate::native::url_routing::is_url_list_line;
 
-/// Whole-token replacement that inserts an empty `%sase:` recipe.
+/// Whole-token replacement that inserts an empty `%sase:` recipe on its own
+/// indented line (or indents an existing recipe line in place).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SaseDirectiveExpansion {
     /// Byte range of the typed token in the original draft.
     pub range: (usize, usize),
-    /// `%sase: `, or `%sase:` when a trailing separator space is reused or
-    /// the machine menu opens.
+    /// Replacement covering `range`: on the first line, `eol + indent + "%sase: "`
+    /// (or `"%sase:"` when a trailing separator space is reused or the machine
+    /// menu opens); on a line beneath the task, any missing indentation plus
+    /// `"%sase: "` (or `"%sase:"`).
     pub replacement: String,
     /// Caret after the separator space, ready for recipe text; right after
     /// the colon when the machine menu opens.
@@ -206,17 +209,18 @@ fn token_site_is_protected(raw: &str, token_start: usize) -> bool {
     false
 }
 
-/// Whether `probed` splits into the same items, on the same lines, as
-/// `original` once every offset past the token moves by the inserted bytes.
-/// The edited item's end may differ by the separator space, which the draft
-/// splitter trims.
+/// Whether `probed` splits into the same items as `original` once every offset
+/// past the token moves by the net byte change. When `added_line` is true, the
+/// edited item gains one line and every later item shifts down by one line.
 fn same_item_boundaries(
     original: &EditorParse,
     probed: &EditorParse,
     token_range: (usize, usize),
     replacement_len: usize,
+    added_line: bool,
 ) -> bool {
     let (token_start, token_end) = token_range;
+    let line_delta = usize::from(added_line);
     let moved = |offset: usize| {
         if offset < token_end {
             offset
@@ -224,6 +228,7 @@ fn same_item_boundaries(
             offset - (token_end - token_start) + replacement_len
         }
     };
+    let mut seen_edited = false;
     original.items.len() == probed.items.len()
         && original
             .items
@@ -232,12 +237,32 @@ fn same_item_boundaries(
             .all(|(before, after)| {
                 let owns_token =
                     before.start <= token_start && token_end <= before.end;
+                let expected_lines = if owns_token {
+                    seen_edited = true;
+                    (before.line_start, before.line_end + line_delta)
+                } else if seen_edited {
+                    (
+                        before.line_start + line_delta,
+                        before.line_end + line_delta,
+                    )
+                } else {
+                    (before.line_start, before.line_end)
+                };
                 before.index == after.index
                     && moved(before.start) == after.start
-                    && (before.line_start, before.line_end)
-                        == (after.line_start, after.line_end)
+                    && expected_lines == (after.line_start, after.line_end)
                     && (owns_token || moved(before.end) == after.end)
             })
+}
+
+/// The indentation still missing from `current` to reach `desired`. Leaves
+/// deeper or already-tabbed indentation alone.
+fn missing_indent<'a>(current: &str, desired: &'a str) -> &'a str {
+    if let Some(missing) = desired.strip_prefix(current) {
+        missing
+    } else {
+        ""
+    }
 }
 
 fn error_count(parse: &EditorParse) -> usize {
@@ -248,14 +273,17 @@ fn error_count(parse: &EditorParse) -> usize {
         .count()
 }
 
-/// Prove that replacing `token_range` with an empty `%sase:` recipe is a
+/// Prove that replacing `token_range` with an empty `%sase:` recipe line is a
 /// valid editor-only expansion at `cursor`.
 ///
-/// `cursor` is the request's real caret and must sit at the token's end. The
-/// token must be exact lowercase `%`, `%sa`, `%sas`, or `%sase` on the task's
-/// own first physical line. `options` must carry the draft's route policies:
-/// the recipe text has to be the only thing the item still needs, and the
-/// edit may not add an error or move an item boundary anywhere in the draft.
+/// `cursor` is the request's real caret and must sit at the token's end. On
+/// the task's own first physical line, the token may be `%`, `%sa`, `%sas`, or
+/// `%sase` and moves onto an indented recipe line directly beneath it. Alone
+/// on a line beneath the task, `%sa`, `%sas`, or `%sase` expands in place and
+/// adds only the missing indentation. `options` must carry the draft's route
+/// policies: the recipe text has to be the only thing the item still needs,
+/// and the edit may not add an error or move an item boundary anywhere in the
+/// draft.
 pub(crate) fn prove_sase_directive_expansion(
     raw: &str,
     cursor: usize,
@@ -285,17 +313,48 @@ pub(crate) fn prove_sase_directive_expansion(
         .items
         .iter()
         .find(|item| token_start >= item.start && token_end <= item.end)?;
-    let first_line = super::split_physical_lines(raw)
-        .into_iter()
+    let physical_lines = super::split_physical_lines(raw);
+    let first_line = physical_lines
+        .iter()
         .find(|line| item.start >= line.start && item.start <= line.end)?;
-    if token_start < first_line.start || token_end > first_line.end {
-        return None;
-    }
-    if item.mode == EditorMode::Ref
-        || remainder_is_url_list_line(raw, &first_line, token_start, token_end)
-    {
-        return None;
-    }
+    let token_line = physical_lines
+        .iter()
+        .find(|line| token_start >= line.start && token_end <= line.end)?;
+    let desired_indent = recipe_line_indent(first_line.text);
+    let (replacement_prefix, added_line) =
+        if token_line.start == first_line.start {
+            if item.mode == EditorMode::Ref
+                || remainder_is_url_list_line(
+                    raw,
+                    first_line,
+                    token_start,
+                    token_end,
+                )
+            {
+                return None;
+            }
+            let eol = super::preferred_eol(raw);
+            (format!("{eol}{desired_indent}"), true)
+        } else if token_line.start > first_line.start {
+            if token == "%" {
+                return None;
+            }
+            let line_prefix = raw.get(token_line.start..token_start)?;
+            if !line_prefix.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+                return None;
+            }
+            if item.mode == EditorMode::Ref
+                || is_url_list_line(first_line.text.trim())
+            {
+                return None;
+            }
+            (
+                missing_indent(line_prefix, &desired_indent).to_string(),
+                false,
+            )
+        } else {
+            return None;
+        };
     if item
         .diagnostics
         .iter()
@@ -311,23 +370,31 @@ pub(crate) fn prove_sase_directive_expansion(
     }
 
     let opens_machine_menu = offers_machines(options.machines);
-    let replacement = if reuse_space || opens_machine_menu {
-        SASE_SET_MARKER.to_string()
+    let marker_suffix = if reuse_space || opens_machine_menu {
+        ""
     } else {
-        format!("{SASE_SET_MARKER} ")
+        " "
     };
+    let replacement =
+        format!("{replacement_prefix}{SASE_SET_MARKER}{marker_suffix}");
     let mut candidate = raw.to_string();
     candidate.replace_range(token_start..token_end, &replacement);
+    let marker_start = token_start + replacement_prefix.len();
+    let marker_end = marker_start + SASE_SET_MARKER.len();
     let cursor_after = if reuse_space && !opens_machine_menu {
-        token_start + SASE_SET_MARKER.len() + 1
+        marker_end + 1
     } else {
         token_start + replacement.len()
     };
-    let marker_end = token_start + SASE_SET_MARKER.len();
 
     let probed = parse_for_editor_with(&candidate, options);
-    if !same_item_boundaries(&original, &probed, token_range, replacement.len())
-        || error_count(&probed) > error_count(&original)
+    if !same_item_boundaries(
+        &original,
+        &probed,
+        token_range,
+        replacement.len(),
+        added_line,
+    ) || error_count(&probed) > error_count(&original)
     {
         return None;
     }
@@ -352,7 +419,7 @@ pub(crate) fn prove_sase_directive_expansion(
     let payload_at = marker_end + usize::from(has_separator);
     if set.syntax != SaseBlockSyntax::InlineTail
         || !set.closed
-        || set.marker_range != (token_start, marker_end)
+        || set.marker_range != (marker_start, marker_end)
         || !matches!(
             set.payload_lines.as_slice(),
             [line] if (line.start, line.end) == (payload_at, payload_at)
@@ -369,10 +436,11 @@ pub(crate) fn prove_sase_directive_expansion(
     })
 }
 
-/// Typing lowercase `a` immediately after `%s` inserts `se: ` (or `se:`
-/// when a trailing separator space is reused) so `%sa` becomes `%sase: `
-/// with the caret after the space. With a choice of machines it inserts
-/// `se:` and stops at the colon, in the machine menu.
+/// Typing lowercase `a` immediately after `%s` replaces `%sa` (or a whole
+/// child `- %sa` bullet with its indentation) with an empty `%sase:` recipe
+/// line: `\n  %sase: ` from the first line, or the missing indentation plus
+/// `%sase: ` on a line beneath the task. With a choice of machines it stops at
+/// the colon, in the MACHINE menu.
 ///
 /// This is not a step of [`super::rewrite_draft_with`]: only the caller that
 /// loaded the draft's full editor policies can offer it, so no later step can
@@ -386,35 +454,77 @@ pub(crate) fn expand_sase_directive(
         return None;
     }
     let token_start = cursor - SASE_SHORTCUT.len();
-    let expansion = prove_sase_directive_expansion(
-        raw,
-        cursor,
-        (token_start, cursor),
-        options,
-    )?;
+    let (edit_start, replacement, cursor_after) = if let Some(expansion) =
+        prove_sase_directive_expansion(
+            raw,
+            cursor,
+            (token_start, cursor),
+            options,
+        ) {
+        (
+            expansion.range.0,
+            expansion.replacement,
+            expansion.cursor_after,
+        )
+    } else {
+        expand_child_bullet_sase_directive(raw, cursor, token_start, options)?
+    };
     let edits = vec![TextEdit {
-        start: cursor,
+        start: edit_start,
         end: cursor,
-        replacement: expansion
-            .replacement
-            .strip_prefix(SASE_SHORTCUT)?
-            .to_string(),
+        replacement,
     }];
     let text = apply_text_edits(raw, &edits);
-    debug_assert_eq!(text, {
-        let mut expected = raw.to_string();
-        expected.replace_range(token_start..cursor, &expansion.replacement);
-        expected
-    });
     Some(DraftRewrite {
         rule: Some(RewriteRule::ExpandSaseDirective),
         edits,
         text,
-        cursor: Some(expansion.cursor_after),
+        cursor: Some(cursor_after),
         summary: Some("Expanded SASE recipe marker".to_string()),
         notices: Vec::new(),
         alias: None,
     })
+}
+
+/// Rewrite-only expansion for `- %sa` as a whole child bullet: strip just the
+/// bullet prefix, prove the shortcut on that copy, and map the single edit
+/// back to cover the line's indentation, bullet prefix, and `%sa`. Never
+/// strips a first-level task bullet in an `@route` list.
+fn expand_child_bullet_sase_directive(
+    raw: &str,
+    cursor: usize,
+    token_start: usize,
+    options: &EditorParseOptions<'_>,
+) -> Option<(usize, String, usize)> {
+    let draft = super::draft::split_capture_draft(raw);
+    let child_line = draft.items.iter().find_map(|item| {
+        item.lines.iter().skip(1).find(|line| {
+            line.raw.start <= token_start && cursor <= line.raw.end
+        })
+    })?;
+    let super::draft::AuthoredLineClass::Item(authored) =
+        super::draft::classify_authored_line(child_line.raw)
+    else {
+        return None;
+    };
+    if authored.body_start != token_start {
+        return None;
+    }
+    let indent_len = child_line.raw.text.len()
+        - child_line.raw.text.trim_start_matches([' ', '\t']).len();
+    let indent = &child_line.raw.text[..indent_len];
+    let bullet_start = child_line.raw.start + indent_len;
+    let mut stripped = raw.to_string();
+    stripped.replace_range(bullet_start..token_start, "");
+    let stripped_end = bullet_start + SASE_SHORTCUT.len();
+    let expansion = prove_sase_directive_expansion(
+        &stripped,
+        stripped_end,
+        (bullet_start, stripped_end),
+        options,
+    )?;
+    let combined = format!("{indent}{}", expansion.replacement);
+    Some((child_line.raw.start, combined, expansion.cursor_after))
 }
 
 /// Typing a recipe sigil (`#`, `%`, `+`, or `{`) in the empty machine slot

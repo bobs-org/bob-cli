@@ -404,13 +404,15 @@ pub(super) fn agent_lead(
     let existing =
         matches!(item.mode, EditorMode::TaskToggle | EditorMode::TaskTag)
             || item.files_notes();
+    let insertion = expansion.replacement;
+    let cursor_after = insert_at + insertion.len();
     Some(AutoApplyLead {
-        insertion: format!(" {}", expansion.replacement),
-        text: expansion.replacement,
+        insertion,
+        text: "%sase:".to_string(),
         insert_at,
-        cursor_after: expansion.cursor_after,
+        cursor_after,
         continuation: CandidateContinuation {
-            cursor: expansion.cursor_after,
+            cursor: cursor_after,
             next_missing_field: false,
             rewrite: false,
         },

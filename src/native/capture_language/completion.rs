@@ -2513,6 +2513,31 @@ fn completion_field_in_view(
 
     let draft = split_capture_draft(raw_text);
     let items = draft.items;
+    if let Some(recipe) = items.iter().find_map(|item| {
+        item.sase_recipe_lines.iter().find(|recipe| {
+            cursor >= recipe.line_start && cursor <= recipe.line_end
+        })
+    }) {
+        if matches!(
+            recipe.kind,
+            super::sase_block::RawSaseRecipeKind::Incomplete
+        ) && cursor >= recipe.marker_range.0
+            && cursor <= recipe.marker_range.1
+        {
+            let query_start = recipe.marker_range.0.checked_add(1)?;
+            let query_end = cursor.clamp(query_start, recipe.marker_range.1);
+            let query = raw_text.get(query_start..query_end)?.to_string();
+            return Some(CompletionField {
+                context: CompletionContext::Directive,
+                route: None,
+                block_id: None,
+                query,
+                replacement: recipe.marker_range,
+                bare_name: false,
+            });
+        }
+        return None;
+    }
     let header_item;
     // `whole` keeps its recipe. A check that asks whether a token is the
     // entire item must still see that it is not.
@@ -2548,6 +2573,7 @@ fn completion_field_in_view(
             }],
             list: None,
             sase_fences: Vec::new(),
+            sase_recipe_lines: Vec::new(),
         };
         (&header_item, 0)
     };

@@ -282,6 +282,9 @@ pub(crate) fn draft_completion_field_at(
     cursor: usize,
     current_note_path: String,
 ) -> Option<LinkCompletionField> {
+    if capture_language::sase_block::cursor_in_sase_block(raw, cursor) {
+        return None;
+    }
     let view = capture_language::mask_inline_tails(raw);
     let mut field = completion_field_at(&view, cursor, current_note_path)?;
     field.replacement = capture_language::edit_range_before_tail(

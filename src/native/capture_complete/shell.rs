@@ -1029,10 +1029,13 @@ pub(crate) fn shell_completion_for(
                     continue;
                 }
                 rows.push(ShellRow {
-                    // The Tag row's `%o:` waits for a tag name.
+                    // The Tag row's `%o:` waits for a tag name; `%sase:` with
+                    // a machine menu keeps no space so a machine slug can
+                    // follow the colon directly. Keep the inline `%sase:` token
+                    // for shells because shells drop candidates with newlines.
                     nospace: item.continuation.is_some()
                         || item.replacement.ends_with(':'),
-                    full: item.replacement.trim_end().to_string(),
+                    full: item.replacement.trim().to_string(),
                     description: item
                         .detail
                         .map(|detail| format!("{} · {detail}", item.summary))
