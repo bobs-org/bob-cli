@@ -241,6 +241,9 @@ groups:
       - stem: notebooks
         summary: "`bob notebooks` list, check, sync, and create, the generated Notebooks catalog, JSON, and teaching refusals"
         order: 52
+      - stem: idea-notes
+        summary: "Idea notes: the note that holds an area's or project's parked tasks, its two links, who owns its tasks, pair problems, and conformance vectors"
+        order: 75
       - stem: bank
         summary: "Bank hub, month notes, row grammar, reports, acknowledgements, guarded OFX/CSV imports, journal, and JSON"
         order: 53

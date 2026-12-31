@@ -106,6 +106,7 @@ queued intake; full scans also synchronize annotations. The
 | [conflicts.md](conflicts.md) | `bob conflicts`: what counts as a conflict, how to answer one and undo that, reminders, and the JSON contract |
 | [task-templates.md](task-templates.md) | `bob templates`: named capture drafts in the config, date names, adding what is missing, what `check` refuses, and JSON |
 | [task-demote.md](task-demote.md) | `bob task demote` returning a task to a requirement or note, preview, guarded writes, refusals, JSON, and conformance vectors |
+| [idea-notes.md](idea-notes.md) | Idea notes: the note that holds an area's or project's parked tasks, its two links, who owns its tasks, pair problems, and conformance vectors |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

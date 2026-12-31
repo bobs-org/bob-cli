@@ -41,6 +41,7 @@ Find a command, check a vault field, or look up a JSON response.
 - [Day and period notes](../periods.md) for intentions, summaries, reflection, and agent briefs.
 - [Areas](../areas.md) for the area tree, nested catalogs, and `bob areas` list/check.
 - [Notebooks](../notebooks.md) for task-free notes, capture, and catalogs.
+- [Idea notes](../idea-notes.md) for parked tasks.
 - [Prose notes](../prose.md) for formatting, section numbering, and adoption.
 - [Note snapshots](../snapshots.md) for kept versions, comparisons, and PDF reading copies.
 - [Albums and record notes](../records.md) for album schemas, collections, and field validation.

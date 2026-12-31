@@ -1,0 +1,482 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "IN-01",
+      "name": "both links agree for an area and a project",
+      "notes": {
+        "dev.md": "---\ntype: \"[[area]]\"\n---\n",
+        "bob.md": "---\ntype: \"[[area]]\"\nparent: \"[[dev]]\"\nidea_note: \"[[bob_ideas]]\"\n---\n",
+        "bob_ideas.md": "---\nparent: \"[[bob]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "sase.md": "---\ntype: \"[[project]]\"\nparent: \"[[dev]]\"\nstatus: wip\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "bob_ideas.md": "bob.md",
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {
+        "bob.md": "bob_ideas.md",
+        "sase.md": "sase_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "bob.md",
+          "idea_note": "bob_ideas.md",
+          "problem": null
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": null
+        }
+      ]
+    },
+    {
+      "id": "IN-02",
+      "name": "a closed project still owns its idea note",
+      "notes": {
+        "old.md": "---\ntype: \"[[project]]\"\nstatus: done\nidea_note: \"[[old_ideas]]\"\n---\n",
+        "old_ideas.md": "---\nparent: \"[[old]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "old_ideas.md": "old.md"
+      },
+      "idea_notes": {
+        "old.md": "old_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "old.md",
+          "idea_note": "old_ideas.md",
+          "problem": null
+        }
+      ]
+    },
+    {
+      "id": "IN-03",
+      "name": "link forms resolve like every other note link",
+      "notes": {
+        "a.md": "---\ntype: \"[[area]]\"\nidea_note: [[a_ideas]]\n---\n",
+        "a_ideas.md": "---\nparent: [[a.md|the a note]]\ntype: [[idea_note]]\n---\n",
+        "b.md": "---\ntype: \"[[area]]\"\nidea_note: '[[later/b_ideas.md|ideas]]'\n---\n",
+        "later/b_ideas.md": "---\nparent: \"[[b#Tasks]]\"\ntype: ['[[idea_note]]']\n---\n",
+        "c.md": "---\ntype: \"[[area]]\"\nidea_note: \"[[c_ideas]]\"\n---\n",
+        "later/c_ideas.md": "---\nparent: \"[[c]]\"\ntype:\n  - \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "a_ideas.md": "a.md",
+        "later/b_ideas.md": "b.md",
+        "later/c_ideas.md": "c.md"
+      },
+      "idea_notes": {
+        "a.md": "a_ideas.md",
+        "b.md": "later/b_ideas.md",
+        "c.md": "later/c_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "a.md",
+          "idea_note": "a_ideas.md",
+          "problem": null
+        },
+        {
+          "owner": "b.md",
+          "idea_note": "later/b_ideas.md",
+          "problem": null
+        },
+        {
+          "owner": "c.md",
+          "idea_note": "later/c_ideas.md",
+          "problem": null
+        }
+      ]
+    },
+    {
+      "id": "IN-04",
+      "name": "a deleted key keeps the owner but breaks the pair",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": "one_way"
+        }
+      ]
+    },
+    {
+      "id": "IN-05",
+      "name": "a blank or null key says nothing",
+      "notes": {
+        "a.md": "---\ntype: \"[[area]]\"\nidea_note:\n---\n",
+        "b.md": "---\ntype: \"[[area]]\"\nidea_note: \"\"\n---\n",
+        "c.md": "---\ntype: \"[[area]]\"\nidea_note: null\n---\n",
+        "d.md": "---\ntype: \"[[area]]\"\nidea_note: ~\n---\n",
+        "e.md": "---\ntype: \"[[area]]\"\nidea_note:\ncolor: blue\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": []
+    },
+    {
+      "id": "IN-06",
+      "name": "the key names a notebook, as the old sase_ideas is",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[notebook]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": "wrong_type"
+        }
+      ]
+    },
+    {
+      "id": "IN-07",
+      "name": "an idea note has no second type",
+      "notes": {
+        "a.md": "---\ntype: \"[[area]]\"\nidea_note: \"[[a_ideas]]\"\n---\n",
+        "a_ideas.md": "---\nparent: \"[[a]]\"\ntype: [\"[[idea_note]]\", \"[[notebook]]\"]\n---\n",
+        "b.md": "---\ntype: \"[[area]]\"\nidea_note: \"[[b_ideas]]\"\n---\n",
+        "b_ideas.md": "---\nparent: \"[[b]]\"\ntype:\n  - \"[[project]]\"\n  - \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "a.md",
+          "idea_note": "a_ideas.md",
+          "problem": "wrong_type"
+        },
+        {
+          "owner": "b.md",
+          "idea_note": "b_ideas.md",
+          "problem": "wrong_type"
+        }
+      ]
+    },
+    {
+      "id": "IN-08",
+      "name": "the key names no note",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": null,
+          "problem": "note_missing"
+        }
+      ]
+    },
+    {
+      "id": "IN-09",
+      "name": "the key matches two notes",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[ideas]]\"\n---\n",
+        "one/ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "two/ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "one/ideas.md": "sase.md",
+        "two/ideas.md": "sase.md"
+      },
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": null,
+          "problem": "note_ambiguous"
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "one/ideas.md",
+          "problem": "one_way"
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "two/ideas.md",
+          "problem": "one_way"
+        }
+      ]
+    },
+    {
+      "id": "IN-10",
+      "name": "the key is not one link",
+      "notes": {
+        "a.md": "---\ntype: \"[[area]]\"\nidea_note: a_ideas\n---\n",
+        "b.md": "---\ntype: \"[[area]]\"\nidea_note: [\"[[b_ideas]]\"]\n---\n",
+        "c.md": "---\ntype: \"[[area]]\"\nidea_note:\n  - \"[[c_ideas]]\"\n---\n",
+        "d.md": "---\ntype: \"[[area]]\"\nidea_note: true\n---\n",
+        "a_ideas.md": "---\nparent: \"[[a]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "a_ideas.md": "a.md"
+      },
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "a.md",
+          "idea_note": null,
+          "problem": "link_invalid"
+        },
+        {
+          "owner": "a.md",
+          "idea_note": "a_ideas.md",
+          "problem": "one_way"
+        },
+        {
+          "owner": "b.md",
+          "idea_note": null,
+          "problem": "link_invalid"
+        },
+        {
+          "owner": "c.md",
+          "idea_note": null,
+          "problem": "link_invalid"
+        },
+        {
+          "owner": "d.md",
+          "idea_note": null,
+          "problem": "link_invalid"
+        }
+      ]
+    },
+    {
+      "id": "IN-11",
+      "name": "the idea note belongs to somebody else",
+      "notes": {
+        "bob.md": "---\ntype: \"[[area]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase.md": "---\ntype: \"[[project]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "bob.md",
+          "idea_note": "sase_ideas.md",
+          "problem": "one_way"
+        }
+      ]
+    },
+    {
+      "id": "IN-12",
+      "name": "two owners name one idea note",
+      "notes": {
+        "bob.md": "---\ntype: \"[[area]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {
+        "sase.md": "sase_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "bob.md",
+          "idea_note": "sase_ideas.md",
+          "problem": "two_owners"
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": "two_owners"
+        }
+      ]
+    },
+    {
+      "id": "IN-13",
+      "name": "a second idea note for one owner is one-way",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "sase_later.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md",
+        "sase_later.md": "sase.md"
+      },
+      "idea_notes": {
+        "sase.md": "sase_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": null
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_later.md",
+          "problem": "one_way"
+        }
+      ]
+    },
+    {
+      "id": "IN-14",
+      "name": "an idea note without an owner",
+      "notes": {
+        "none.md": "---\ntype: \"[[idea_note]]\"\n---\n",
+        "gone.md": "---\nparent: \"[[nowhere]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "plain.md": "---\nparent: sase\ntype: \"[[idea_note]]\"\n---\n",
+        "many.md": "---\nparent: \"[[twin]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "book_ideas.md": "---\nparent: \"[[book]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "self.md": "---\nparent: \"[[self]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "chain.md": "---\nparent: \"[[self]]\"\ntype: \"[[idea_note]]\"\n---\n",
+        "sase.md": "---\ntype: \"[[project]]\"\n---\n",
+        "book.md": "---\nparent: \"[[sase]]\"\ntype: \"[[notebook]]\"\n---\n",
+        "one/twin.md": "---\ntype: \"[[area]]\"\n---\n",
+        "two/twin.md": "---\ntype: \"[[area]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": null,
+          "idea_note": "book_ideas.md",
+          "problem": "owner_kind"
+        },
+        {
+          "owner": null,
+          "idea_note": "chain.md",
+          "problem": "owner_kind"
+        },
+        {
+          "owner": null,
+          "idea_note": "gone.md",
+          "problem": "owner_missing"
+        },
+        {
+          "owner": null,
+          "idea_note": "many.md",
+          "problem": "owner_ambiguous"
+        },
+        {
+          "owner": null,
+          "idea_note": "none.md",
+          "problem": "owner_missing"
+        },
+        {
+          "owner": null,
+          "idea_note": "plain.md",
+          "problem": "owner_missing"
+        },
+        {
+          "owner": null,
+          "idea_note": "self.md",
+          "problem": "owner_kind"
+        }
+      ]
+    },
+    {
+      "id": "IN-15",
+      "name": "only an area or project may have the key",
+      "notes": {
+        "book.md": "---\ntype: \"[[notebook]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "plain.md": "---\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+        "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {
+        "sase.md": "sase_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "book.md",
+          "idea_note": null,
+          "problem": "owner_kind"
+        },
+        {
+          "owner": "plain.md",
+          "idea_note": null,
+          "problem": "owner_kind"
+        },
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": null
+        },
+        {
+          "owner": "sase_ideas.md",
+          "idea_note": null,
+          "problem": "owner_kind"
+        }
+      ]
+    },
+    {
+      "id": "IN-16",
+      "name": "an owner cannot be its own idea note",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nidea_note: \"[[sase]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": "sase.md",
+          "problem": "wrong_type"
+        }
+      ]
+    },
+    {
+      "id": "IN-17",
+      "name": "a byte order mark and Windows line endings",
+      "notes": {
+        "sase.md": "\ufeff---\r\ntype: \"[[project]]\"\r\nidea_note: \"[[sase_ideas]]\"\r\n---\r\n",
+        "sase_ideas.md": "\ufeff---\r\nparent: \"[[sase]]\"\r\ntype: \"[[idea_note]]\"\r\n---\r\n"
+      },
+      "owners": {
+        "sase_ideas.md": "sase.md"
+      },
+      "idea_notes": {
+        "sase.md": "sase_ideas.md"
+      },
+      "pairs": [
+        {
+          "owner": "sase.md",
+          "idea_note": "sase_ideas.md",
+          "problem": null
+        }
+      ]
+    },
+    {
+      "id": "IN-18",
+      "name": "only top-level frontmatter counts",
+      "notes": {
+        "sase.md": "---\ntype: \"[[project]]\"\nextra:\n  idea_note: \"[[sase_ideas]]\"\n---\nidea_note: \"[[sase_ideas]]\"\n",
+        "sase_ideas.md": "---\nextra:\n  parent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n"
+      },
+      "owners": {},
+      "idea_notes": {},
+      "pairs": [
+        {
+          "owner": null,
+          "idea_note": "sase_ideas.md",
+          "problem": "owner_missing"
+        }
+      ]
+    }
+  ]
+}

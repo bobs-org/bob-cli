@@ -12,12 +12,33 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 const RESERVED_RECORD_IDS: &[&str] = &[
-    "project", "area", "ref", "day", "done", "mail", "article", "prose",
-    "type", "notebook",
+    "project",
+    "area",
+    "ref",
+    "day",
+    "done",
+    "mail",
+    "article",
+    "prose",
+    "type",
+    "notebook",
+    "idea_note",
 ];
 const ALBUM_RESERVED_RECORD_IDS: &[&str] = &[
-    "project", "area", "ref", "day", "done", "mail", "article", "prose",
-    "type", "notebook", "album", "record", "track",
+    "project",
+    "area",
+    "ref",
+    "day",
+    "done",
+    "mail",
+    "article",
+    "prose",
+    "type",
+    "notebook",
+    "idea_note",
+    "album",
+    "record",
+    "track",
 ];
 pub(crate) const ALBUM_RECORD_KEYS: &[&str] =
     &["noun", "label", "plural", "dated_notes", "fields", "legacy"];

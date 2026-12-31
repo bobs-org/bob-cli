@@ -164,6 +164,7 @@ plugins:
           - records.md
           - areas.md
           - notebooks.md
+          - idea-notes.md
           - bank.md
           - props.md
           - snapshots.md
@@ -447,4 +448,5 @@ nav:
               - "Agent notes": agents.md
               - "Note snapshots and reading copies": snapshots.md
               - "Conflicts: what sync set aside": conflicts.md
+              - "Idea notes": idea-notes.md
           # END GENERATED: contracts nav

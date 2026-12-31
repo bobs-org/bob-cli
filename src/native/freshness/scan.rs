@@ -20,7 +20,7 @@ use super::super::{
     gmail::close_guard::predicate::{
         MailNoteFacts, MailNoteReader, NoteLines, OwnLinks,
     },
-    note_tasks,
+    idea_notes, note_tasks,
     plan_budget::today::today_tasks,
     pomodoro,
     projects::{frontmatter_value, parse_frontmatter},
@@ -390,7 +390,8 @@ pub(crate) fn scan(bob_dir: &Path) -> Result<Snapshot, ScanError> {
         let note_refresh_raw = match notes.get(&task.path) {
             Some(cached) => cached.clone(),
             None => {
-                let value = read_note_refresh(&file_contents[&task.path]);
+                let value =
+                    task_note_refresh(&resolver, &task.path, &file_contents);
                 notes.insert(task.path.clone(), value.clone());
                 value
             }
@@ -1125,6 +1126,27 @@ fn read_today(
         })
         .collect();
     (blocks, lines, warnings)
+}
+
+/// The `task_refresh` that covers the tasks in `path`. An idea note's tasks
+/// follow their owner's setting, never one written in the idea note.
+fn task_note_refresh(
+    resolver: &VaultLinkResolver,
+    path: &str,
+    file_contents: &HashMap<String, String>,
+) -> Option<String> {
+    let contents = &file_contents[path];
+    let note = Path::new(path);
+    let pairs = idea_notes::DiskPairs::new(resolver.root(), resolver);
+    let Some(owner) = idea_notes::owner_of_text(&pairs, note, contents) else {
+        return read_note_refresh(contents);
+    };
+    let owner_path = owner.to_string_lossy().replace('\\', "/");
+    if let Some(contents) = file_contents.get(&owner_path) {
+        return read_note_refresh(contents);
+    }
+    let contents = fs::read_to_string(resolver.root().join(owner)).ok()?;
+    read_note_refresh(&contents)
 }
 
 fn read_note_refresh(contents: &str) -> Option<String> {

@@ -1,0 +1,328 @@
+//! Idea notes: the second note of an area or project, which holds its parked
+//! tasks.
+//!
+//! The contract lives in `docs/idea-notes.md`. This module answers three
+//! questions, and `bob-plugins` answers them the same way from the shared
+//! vectors in `tests/fixtures/idea_notes/vectors.json`:
+//!
+//! - [`owner_of`]: whose tasks does this idea note hold?
+//! - [`idea_note_of`]: which idea note does this owner name?
+//! - [`pairs`]: which pairs does the vault have, and is each one sound?
+//!
+//! Two rules keep a half-broken pair harmless. Reading follows the idea
+//! note's own `type` and `parent:`, so its tasks stay the owner's even when
+//! the owner's key is gone. Moving a task needs a sound pair, where both
+//! links agree.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+use super::{
+    projects::{
+        frontmatter_is_area, frontmatter_is_idea_note, frontmatter_is_project,
+        frontmatter_scalar, frontmatter_value, parse_frontmatter,
+        wikilink_path_target, FrontmatterScalar,
+    },
+    vault_links::{LinkResolution, VaultLinkResolver},
+};
+
+#[cfg(test)]
+mod tests;
+
+/// The owner's frontmatter key, which links to its idea note.
+pub(crate) const PROPERTY: &str = "idea_note";
+
+/// What a note is to a pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// An area or a project, open or closed.
+    Owner,
+    IdeaNote,
+    Neither,
+}
+
+/// What an owner's `idea_note:` key says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    /// Missing, blank, or null.
+    Unset,
+    /// Something other than one wikilink.
+    NotALink,
+    Link(String),
+}
+
+/// The frontmatter a pair is judged by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PairFacts {
+    side: Side,
+    parent: Option<String>,
+    key: Key,
+}
+
+impl PairFacts {
+    pub(crate) fn parse(contents: &str) -> Self {
+        let Some(frontmatter) = parse_frontmatter(contents) else {
+            return Self {
+                side: Side::Neither,
+                parent: None,
+                key: Key::Unset,
+            };
+        };
+        let side = if frontmatter_is_idea_note(&frontmatter) {
+            Side::IdeaNote
+        } else if frontmatter_is_area(&frontmatter)
+            || frontmatter_is_project(&frontmatter)
+        {
+            Side::Owner
+        } else {
+            Side::Neither
+        };
+        // The home walk reads `parent:` this way too, so a task's home and
+        // its owner never disagree.
+        let parent = frontmatter_value(&frontmatter, "parent")
+            .and_then(wikilink_path_target);
+        let raw = frontmatter_value(&frontmatter, PROPERTY).unwrap_or_default();
+        let key = match frontmatter_scalar(&frontmatter, PROPERTY) {
+            FrontmatterScalar::Absent | FrontmatterScalar::Blank => Key::Unset,
+            _ if matches!(raw, "~" | "null" | "Null" | "NULL") => Key::Unset,
+            _ => wikilink_path_target(raw).map_or(Key::NotALink, Key::Link),
+        };
+        Self { side, parent, key }
+    }
+}
+
+/// Where the lookups read notes from. Paths are vault-relative.
+pub(crate) trait PairSource {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution;
+    fn facts(&self, path: &Path) -> Option<PairFacts>;
+}
+
+/// Notes read from disk, one at a time.
+pub(crate) struct DiskPairs<'a> {
+    root: &'a Path,
+    links: &'a VaultLinkResolver,
+}
+
+impl<'a> DiskPairs<'a> {
+    pub(crate) fn new(root: &'a Path, links: &'a VaultLinkResolver) -> Self {
+        Self { root, links }
+    }
+}
+
+impl PairSource for DiskPairs<'_> {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        self.links.resolve(current, target)
+    }
+
+    fn facts(&self, path: &Path) -> Option<PairFacts> {
+        let contents = fs::read_to_string(self.root.join(path)).ok()?;
+        Some(PairFacts::parse(&contents))
+    }
+}
+
+/// The area or project whose tasks `note` holds. `None` when `note` is not an
+/// idea note, or when its `parent:` is not an area or project. The owner's own
+/// key plays no part.
+pub(crate) fn owner_of(
+    source: &impl PairSource,
+    note: &Path,
+) -> Option<PathBuf> {
+    owner_from(source, note, &source.facts(note)?)
+}
+
+/// [`owner_of`] for a caller that already holds the note's text.
+pub(crate) fn owner_of_text(
+    source: &impl PairSource,
+    note: &Path,
+    contents: &str,
+) -> Option<PathBuf> {
+    owner_from(source, note, &PairFacts::parse(contents))
+}
+
+fn owner_from(
+    source: &impl PairSource,
+    note: &Path,
+    facts: &PairFacts,
+) -> Option<PathBuf> {
+    parent_owner(source, note, facts).ok()
+}
+
+/// The idea note `owner` names, when that note says it belongs to `owner`.
+/// Follows one link and never scans the vault.
+#[cfg_attr(not(test), allow(dead_code))] // The locate and blocking phases of bob-cli-1bq.1 read it.
+pub(crate) fn idea_note_of(
+    source: &impl PairSource,
+    owner: &Path,
+) -> Option<PathBuf> {
+    let facts = source.facts(owner)?;
+    let (Side::Owner, Key::Link(target)) = (facts.side, facts.key) else {
+        return None;
+    };
+    let LinkResolution::Found(note) = source.resolve(owner, &target) else {
+        return None;
+    };
+    (owner_of(source, &note)? == owner).then_some(note)
+}
+
+/// Why a pair is not sound. No task moves in or out of an unsound pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
+pub(crate) enum PairProblem {
+    /// The key is not one wikilink.
+    LinkInvalid,
+    /// The key names no note.
+    NoteMissing,
+    /// The key matches more than one note.
+    NoteAmbiguous,
+    /// The key names a note of another type.
+    WrongType,
+    /// More than one area or project names the idea note.
+    TwoOwners,
+    /// Only one of the two links is there.
+    OneWay,
+    /// The idea note's `parent:` is missing or names no note.
+    OwnerMissing,
+    /// The idea note's `parent:` matches more than one note.
+    OwnerAmbiguous,
+    /// The note with the key, or the idea note's parent, is neither an area
+    /// nor a project.
+    OwnerKind,
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
+impl PairProblem {
+    /// The stable reason code both repositories use.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::LinkInvalid => "link_invalid",
+            Self::NoteMissing => "note_missing",
+            Self::NoteAmbiguous => "note_ambiguous",
+            Self::WrongType => "wrong_type",
+            Self::TwoOwners => "two_owners",
+            Self::OneWay => "one_way",
+            Self::OwnerMissing => "owner_missing",
+            Self::OwnerAmbiguous => "owner_ambiguous",
+            Self::OwnerKind => "owner_kind",
+        }
+    }
+}
+
+/// One `idea_note:` key, or one idea note that no owner names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
+pub(crate) struct Pair {
+    /// The note with the key, else the idea note's parent.
+    pub(crate) owner: Option<PathBuf>,
+    /// The note the key names, whatever its type.
+    pub(crate) idea_note: Option<PathBuf>,
+    /// `None` when the pair is sound.
+    pub(crate) problem: Option<PairProblem>,
+}
+
+/// Every pair among `notes`, sorted by owner and then idea note. Each key
+/// gives one row, and so does each idea note that no owner names.
+///
+/// `notes` must hold every live note: two owners can only be seen from both.
+#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
+pub(crate) fn pairs<'a>(
+    source: &impl PairSource,
+    notes: impl IntoIterator<Item = &'a Path>,
+) -> Vec<Pair> {
+    let facts: BTreeMap<&Path, PairFacts> = notes
+        .into_iter()
+        .filter_map(|note| Some((note, source.facts(note)?)))
+        .collect();
+    let mut rows = Vec::new();
+    let mut named: BTreeMap<PathBuf, BTreeSet<&Path>> = BTreeMap::new();
+    for (note, found) in &facts {
+        let target = match &found.key {
+            Key::Unset => continue,
+            _ if found.side != Side::Owner => Err(PairProblem::OwnerKind),
+            Key::NotALink => Err(PairProblem::LinkInvalid),
+            Key::Link(target) => match source.resolve(note, target) {
+                LinkResolution::Found(path) => Ok(path),
+                LinkResolution::Missing => Err(PairProblem::NoteMissing),
+                LinkResolution::Ambiguous => Err(PairProblem::NoteAmbiguous),
+            },
+        };
+        match target {
+            Ok(path) => {
+                named.entry(path).or_default().insert(note);
+            }
+            Err(problem) => rows.push(Pair {
+                owner: Some(note.to_path_buf()),
+                idea_note: None,
+                problem: Some(problem),
+            }),
+        }
+    }
+
+    for (idea_note, owners) in &named {
+        let found = source.facts(idea_note);
+        for owner in owners {
+            let problem = match &found {
+                None => Some(PairProblem::NoteMissing),
+                Some(found) if found.side != Side::IdeaNote => {
+                    Some(PairProblem::WrongType)
+                }
+                Some(_) if owners.len() > 1 => Some(PairProblem::TwoOwners),
+                Some(found) => (owner_from(source, idea_note, found)
+                    .as_deref()
+                    != Some(*owner))
+                .then_some(PairProblem::OneWay),
+            };
+            rows.push(Pair {
+                owner: Some(owner.to_path_buf()),
+                idea_note: Some(idea_note.clone()),
+                problem,
+            });
+        }
+    }
+
+    for (note, found) in &facts {
+        if found.side != Side::IdeaNote || named.contains_key(*note) {
+            continue;
+        }
+        let (owner, problem) = match parent_owner(source, note, found) {
+            Ok(owner) => (Some(owner), PairProblem::OneWay),
+            Err(problem) => (None, problem),
+        };
+        rows.push(Pair {
+            owner,
+            idea_note: Some(note.to_path_buf()),
+            problem: Some(problem),
+        });
+    }
+
+    let text = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+    };
+    rows.sort_by_key(|row| (text(&row.owner), text(&row.idea_note)));
+    rows
+}
+
+/// The owner an idea note's `parent:` reaches, or why it reaches none.
+fn parent_owner(
+    source: &impl PairSource,
+    note: &Path,
+    facts: &PairFacts,
+) -> Result<PathBuf, PairProblem> {
+    if facts.side != Side::IdeaNote {
+        return Err(PairProblem::WrongType);
+    }
+    let target = facts.parent.as_deref().ok_or(PairProblem::OwnerMissing)?;
+    let owner = match source.resolve(note, target) {
+        LinkResolution::Found(owner) => owner,
+        LinkResolution::Missing => return Err(PairProblem::OwnerMissing),
+        LinkResolution::Ambiguous => return Err(PairProblem::OwnerAmbiguous),
+    };
+    match source.facts(&owner) {
+        Some(found) if found.side == Side::Owner => Ok(owner),
+        Some(_) => Err(PairProblem::OwnerKind),
+        None => Err(PairProblem::OwnerMissing),
+    }
+}

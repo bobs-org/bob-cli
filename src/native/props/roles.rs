@@ -664,6 +664,7 @@ pub(crate) fn resolve_note_context(
                 "area"
                     | "project"
                     | "notebook"
+                    | "idea_note"
                     | "album"
                     | "record"
                     | "ref"

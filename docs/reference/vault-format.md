@@ -448,6 +448,26 @@ sync, and section protection.
 
 Contract: [Notebooks](../notebooks.md).
 
+### Idea notes
+
+Frontmatter `type: "[[idea_note]]"`, with no second type. It holds the parked
+tasks of one area or project: open tasks that are Blocked and have a priority.
+The two notes link to each other.
+
+```yaml
+# sase_ideas.md
+parent: "[[sase]]"
+type: "[[idea_note]]"
+```
+
+```yaml
+# sase.md
+idea_note: "[[sase_ideas]]"
+```
+
+It is storage, not a home: its tasks belong to the owner for home, clock, task
+type, and Stats. Contract: [Idea notes](../idea-notes.md).
+
 ### Prose notes
 
 Frontmatter `type: "[[prose]]"` marks authored prose; legacy `[[article]]`

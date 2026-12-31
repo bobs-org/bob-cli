@@ -413,6 +413,12 @@ pub(crate) fn frontmatter_is_notebook(frontmatter: &Frontmatter<'_>) -> bool {
         && frontmatter_has_type(frontmatter, "[[notebook]]")
 }
 
+/// An idea note (`docs/idea-notes.md`) has this type and no other. A note that
+/// is also an area, a project, or a notebook keeps the rules of that type.
+pub(crate) fn frontmatter_is_idea_note(frontmatter: &Frontmatter<'_>) -> bool {
+    frontmatter_type_names(frontmatter) == ["idea_note"]
+}
+
 #[allow(dead_code)] // Consumed by album parsing and registry analysis.
 pub(crate) fn frontmatter_is_album(frontmatter: &Frontmatter<'_>) -> bool {
     frontmatter_has_type(frontmatter, "[[album]]")

@@ -285,6 +285,11 @@ impl VaultLinkResolver {
         }
     }
 
+    /// The vault this resolver reads.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Return the same vault-wide note index used for basename fallback.
     /// Callers that need to resolve several links can share the scanned index
     /// rather than duplicating the resolver's visibility and ordering rules.

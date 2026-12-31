@@ -1,0 +1,195 @@
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+
+use super::*;
+use crate::native::{
+    pomodoro_homes::{
+        effective_clock, HomeKind, HomeResolver, IndexedHomeSource, TypeRules,
+    },
+    pomodoro_themes::suggest::effective_type_key,
+    vault_links::NoteIndex,
+};
+
+#[derive(Debug, Deserialize)]
+struct Vectors {
+    version: u32,
+    cases: Vec<Case>,
+}
+
+/// `owners` and `idea_notes` list every note that has an answer. Any other
+/// note in the case must have none.
+#[derive(Debug, Deserialize)]
+struct Case {
+    id: String,
+    name: String,
+    notes: BTreeMap<PathBuf, String>,
+    owners: BTreeMap<PathBuf, PathBuf>,
+    idea_notes: BTreeMap<PathBuf, PathBuf>,
+    pairs: Vec<ExpectedPair>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct ExpectedPair {
+    owner: Option<PathBuf>,
+    idea_note: Option<PathBuf>,
+    problem: Option<String>,
+}
+
+struct TextPairs<'a> {
+    index: NoteIndex,
+    notes: &'a BTreeMap<PathBuf, String>,
+}
+
+impl PairSource for TextPairs<'_> {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        self.index.resolve_detailed(Some(current), target)
+    }
+
+    fn facts(&self, path: &Path) -> Option<PairFacts> {
+        self.notes.get(path).map(|text| PairFacts::parse(text))
+    }
+}
+
+fn check(case: &Case, source: &impl PairSource, backend: &str) {
+    let label = format!("{} {} ({backend})", case.id, case.name);
+    for (note, text) in &case.notes {
+        let owner = owner_of(source, note);
+        assert_eq!(
+            owner.as_ref(),
+            case.owners.get(note),
+            "{label}: owner of {}",
+            note.display()
+        );
+        assert_eq!(
+            owner_of_text(source, note, text),
+            owner,
+            "{label}: owner of {} from its text",
+            note.display()
+        );
+        assert_eq!(
+            idea_note_of(source, note).as_ref(),
+            case.idea_notes.get(note),
+            "{label}: idea note of {}",
+            note.display()
+        );
+    }
+    let found: Vec<_> = pairs(source, case.notes.keys().map(PathBuf::as_path))
+        .into_iter()
+        .map(|pair| ExpectedPair {
+            owner: pair.owner,
+            idea_note: pair.idea_note,
+            problem: pair.problem.map(|problem| problem.code().to_string()),
+        })
+        .collect();
+    assert_eq!(found, case.pairs, "{label}: pairs");
+}
+
+#[test]
+fn shared_vectors_match_text_and_disk() {
+    let vectors: Vectors = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/idea_notes/vectors.json"
+    ))
+    .expect("idea note vectors parse");
+    assert_eq!(vectors.version, 1);
+    assert!(!vectors.cases.is_empty());
+
+    for case in &vectors.cases {
+        let text = TextPairs {
+            index: NoteIndex::from_paths(case.notes.keys().cloned()),
+            notes: &case.notes,
+        };
+        check(case, &text, "text");
+
+        let vault = tempfile::tempdir().expect("temporary vault");
+        for (path, contents) in &case.notes {
+            let path = vault.path().join(path);
+            fs::create_dir_all(path.parent().expect("note folder"))
+                .expect("create note folder");
+            fs::write(path, contents).expect("write note");
+        }
+        let links = VaultLinkResolver::new(vault.path());
+        check(case, &DiskPairs::new(vault.path(), &links), "disk");
+    }
+}
+
+#[test]
+fn an_idea_note_type_stands_alone() {
+    let is_idea_note = |contents: &str| {
+        frontmatter_is_idea_note(
+            &parse_frontmatter(contents).expect("frontmatter"),
+        )
+    };
+    assert!(is_idea_note("---\ntype: \"[[idea_note]]\"\n---\n"));
+    assert!(!is_idea_note("---\ntype: \"[[ideas]]\"\n---\n"));
+    for other in ["area", "project", "notebook", "album"] {
+        let both =
+            format!("---\ntype: [\"[[{other}]]\", \"[[idea_note]]\"]\n---\n");
+        assert!(!is_idea_note(&both), "{both:?}");
+    }
+}
+
+/// What the walks up `parent:` already give a task in an idea note: the
+/// owner's home, root parent, area, clock, and task type.
+#[test]
+fn a_parked_task_keeps_its_owners_home() {
+    let notes = BTreeMap::from(
+        [
+            (
+                "dev.md",
+                "---\ntype: \"[[area]]\"\ntask_type: DEV\n---\n".to_string(),
+            ),
+            (
+                "sase.md",
+                "---\ntype: \"[[project]]\"\nparent: \"[[dev]]\"\n\
+                 task_type: SASE\noffclock: true\n\
+                 idea_note: \"[[sase_ideas]]\"\n---\n"
+                    .to_string(),
+            ),
+            (
+                "sase_ideas.md",
+                // Settings in the idea note itself are not read.
+                "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n\
+                 task_type: WRONG\noffclock: false\n---\n"
+                    .to_string(),
+            ),
+        ]
+        .map(|(path, text)| (PathBuf::from(path), text)),
+    );
+    let index = NoteIndex::from_paths(notes.keys().cloned());
+    let mut homes =
+        HomeResolver::new(IndexedHomeSource::from_notes(&index, &notes));
+    homes.set_type_rules(TypeRules::default());
+    let line = "- [?] #task Parked [p:: 2] ^parked";
+
+    let owner = homes.home_for_task(Path::new("sase.md"), 9, line);
+    let parked = homes.home_for_task(Path::new("sase_ideas.md"), 9, line);
+    assert_eq!(parked.kind, HomeKind::Project);
+    assert_eq!(parked.key, "sase.md");
+    assert_eq!(parked.root_parent, "sase.md");
+    assert_eq!(parked.area, "dev.md");
+    assert_eq!(parked.hue, owner.hue);
+    assert_eq!(
+        parked.residence_chain,
+        ["sase_ideas.md", "sase.md", "dev.md"]
+    );
+
+    let clock = effective_clock(&mut homes, Path::new("sase_ideas.md"), line);
+    assert!(clock.off_clock);
+    assert_eq!(clock.note.as_deref(), Some("sase.md"));
+    assert_eq!(
+        effective_type_key(
+            &mut homes,
+            None,
+            None,
+            Path::new("sase_ideas.md"),
+            line
+        )
+        .as_deref(),
+        Some("sase")
+    );
+}
