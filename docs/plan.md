@@ -355,6 +355,62 @@ the daily `bob-plan` block must exclude planned-today (owned by the outer
 plugin phase, not here). No vault dashboard edit belongs here. See
 [reader contract](snooze.md#rows-time-and-identity) for `live_targets`.
 
+## Daily references
+
+`bob plan -f json` lists the references behind today's links in `daily_refs`,
+so Bob Refs can show them without reading the vault itself. Human output, the
+budget, Today and `warnings` do not change.
+
+```json
+"day_timezone": "America/New_York",
+"daily_refs": [
+  {
+    "ref": "ref/chat/swarm_blocks_one_owner.md",
+    "via": "relation",
+    "place": "closed",
+    "pomodoro": "BUILD",
+    "time_range": "1535-1550",
+    "wake_at": null,
+    "ledger_line": 78,
+    "task": {
+      "path": "sase_bob.md",
+      "block_id": "swarm-blocks",
+      "title": "Swarms in SASE Blocks"
+    }
+  }
+]
+```
+
+**Links.** Every direct child bullet that holds one Task Link counts, under open
+and closed Pomodoros alike. The link may be plain, embedded, aliased or struck,
+and its task may be done or cancelled. Prose, nested bullets, fences and
+frontmatter do not count. A live [snooze](snooze.md#rows-time-and-identity),
+asleep or due, counts too, even without a Pomodoros section.
+
+**References.** `via` says how a link leads to its reference:
+
+- `reading_task`: the link names the reference's own reading task, its `^ref`
+  tracker, or a chapter of the book.
+- `relation`: the link names another task, and one relation or dependency joins
+  that task to a reading task. LINKS, LINKED FROM, DEPENDS ON and BLOCKS all
+  count, with any label and in either direction. Text mentions do not, and the
+  search stops at the reading task. LINKED FROM and BLOCKS are generated, so Bob
+  also checks that the reading task still links back.
+
+**Order.** `place` is `open`, `snoozed` or `closed`, and rows come in that order:
+open Pomodoros in ledger order, snoozes by wake time, then closed Pomodoros from
+the latest start to the earliest, with untimed ones last. Ties keep their order
+in the note, and several references on one link sort by `ref`. Each reference
+appears once: the first `place` wins, then `reading_task`, then the first link.
+
+**Fields.** `ref` and `task.path` are vault-relative. `ledger_line` is the
+one-based line of the link or snooze, and `task` is the task it names, with a
+plain title. `pomodoro` and `time_range` (`HHMM-HHMM`) are `null` when absent,
+and only snoozed rows have a `wake_at` (`HHMM`). Times are Bob's wall time.
+`day_timezone` is the configured `timezone`, and is omitted when there is none.
+`daily_refs` is `[]` without a daily note or a match. Links that do not resolve
+are skipped.
+
 ## Lanes (NEXT and PENDING)
 
 The daily lane review in docs/freshness.md §4 walks Pending and Next tasks once a day on their lane interval, with PRE before NEW for #gtd #pre checklist chores, POST after ROTTEN for #gtd #post closeout, and the PROJECTS tier between NEW and PENDING for visible ^prj reminders on project_interval / the Ready chain. Reference tasks come due by ordinary freshness, in their lane or as NEW, TICKLER, or ROTTEN, and then walk in REF unless GMAIL or REVIEW takes them. A disabled lane walk never disables PROJECTS review.
@@ -992,6 +1048,8 @@ shows all report fields for one open type and one exempt entry:
     "on_clock": 0,
     "forecast": { "count": 3, "cap": 10, "over": false }
   },
+  "day_timezone": "America/New_York",
+  "daily_refs": [],
   "ok": true,
   "schema_version": 3
 }
@@ -1014,6 +1072,9 @@ empty); its `tasks` sum to `today.count`, and it keeps `schema_version: 3`.
 `snoozed` is the additive [Snoozed forecast](#snoozed-forecast) block;
 `next_wake_at` is omitted when no live row remains, and it also keeps
 `schema_version: 3`.
+`daily_refs` and `day_timezone` are the additive
+[Daily references](#daily-references) fields. Only `bob plan` prints them, and
+they keep `schema_version: 3`.
 
 Human output:
 

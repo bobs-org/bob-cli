@@ -50,7 +50,7 @@ That page also lists [album](json-capture.md#album-reports),
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
+| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast, `daily_refs` with `day_timezone`, and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast), [Daily references](../plan.md#daily-references) |
 | `bob ready` | `-f json` | `notes[]` with Ready counts and caps, `totals`, `warnings` | `schema_version: 1` | [Ready cap per note](../plan.md#ready-cap-per-note) |
 | `bob ready NOTE` | `-f json` | One `note`, counted Ready `tasks[]` in line order (excludes recurring tasks and `^prj`), and `also` with counts for `next`, `review`, `pending`, `blocked` and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`agent`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 19` | [Freshness](../freshness.md) |

@@ -6,6 +6,7 @@
 //! task-status hooks, and capture.
 
 pub(crate) mod cli;
+pub(crate) mod daily_refs;
 pub(crate) mod off_clock;
 pub(crate) mod review;
 pub(crate) mod roots;

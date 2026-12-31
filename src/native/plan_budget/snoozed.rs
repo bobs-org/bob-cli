@@ -73,15 +73,28 @@ impl SnoozedBudget {
 /// note contents when the note exists. Missing notes yield an empty snoozed
 /// view; a Snoozed section without a Pomodoros section still reads.
 pub(crate) fn with_snoozed_forecast(
-    mut report: PlanReport,
+    report: PlanReport,
     bob_dir: &Path,
     daily_relative: &str,
     contents: Option<&str>,
 ) -> PlanReport {
+    let resolver = VaultLinkResolver::new(bob_dir.to_path_buf());
+    with_snoozed_rows(report, bob_dir, daily_relative, contents, &resolver).0
+}
+
+/// [`with_snoozed_forecast`] over the caller's resolver, returning the
+/// classified rows too so another reader need not classify them again.
+pub(crate) fn with_snoozed_rows(
+    mut report: PlanReport,
+    bob_dir: &Path,
+    daily_relative: &str,
+    contents: Option<&str>,
+    resolver: &VaultLinkResolver,
+) -> (PlanReport, Vec<snooze::state::ClassifiedRow>) {
     let Some(contents) = contents else {
         report.snoozed =
             SnoozedBudget::empty(report.links.count, report.caps.max_links);
-        return report;
+        return (report, Vec::new());
     };
     let day_path = PathBuf::from(daily_relative);
     let note_date = canonical_daily_date(&day_path)
@@ -99,8 +112,9 @@ pub(crate) fn with_snoozed_forecast(
         now_minutes,
         zone,
     };
-    let snoozed = compute_snoozed(
+    let (snoozed, rows) = compute_snoozed(
         bob_dir,
+        resolver,
         &day_path,
         contents,
         note_date,
@@ -126,20 +140,21 @@ pub(crate) fn with_snoozed_forecast(
             entry_types: None,
         });
     }
-    report
+    (report, rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_snoozed(
     bob_dir: &Path,
+    resolver: &VaultLinkResolver,
     day_path: &Path,
     contents: &str,
     note_date: NaiveDate,
     clock: &snooze::when::SnoozeClock,
     links_count: usize,
     cap: u32,
-) -> SnoozedBudget {
+) -> (SnoozedBudget, Vec<snooze::state::ClassifiedRow>) {
     let settings = note_tasks::read_settings(bob_dir);
-    let resolver = VaultLinkResolver::new(bob_dir.to_path_buf());
     let note_index = resolver.note_index();
     let mut cache: BTreeMap<PathBuf, String> = BTreeMap::new();
     cache.insert(day_path.to_path_buf(), contents.to_string());
@@ -215,7 +230,7 @@ fn compute_snoozed(
     let forecast_count = links_count.saturating_add(on_clock);
     let over =
         u64::try_from(forecast_count).unwrap_or(u64::MAX) > u64::from(cap);
-    SnoozedBudget {
+    let budget = SnoozedBudget {
         count: planned,
         due,
         blocked,
@@ -226,7 +241,8 @@ fn compute_snoozed(
             cap,
             over,
         },
-    }
+    };
+    (budget, view.classified.rows)
 }
 
 fn canonical_daily_date(relative_path: &Path) -> Option<NaiveDate> {

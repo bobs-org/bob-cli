@@ -55,6 +55,7 @@ mod periods;
 mod periods_gap_time;
 mod periods_update;
 mod plan;
+mod plan_daily_refs;
 mod plan_off_clock;
 mod plan_snoozed;
 mod plugins;

@@ -22,10 +22,12 @@ use super::{
         env as bob_env, pomodoro,
         pomodoro_themes::Catalog as ThemeCatalog,
         style::Styler,
+        vault_links::VaultLinkResolver,
     },
     assemble_report, count_lanes,
+    daily_refs::{daily_refs, DailyRef},
     roots::human_roots,
-    snoozed::with_snoozed_forecast,
+    snoozed::with_snoozed_rows,
     today::{today_tasks, TodayResult},
     with_configured_theme_lints, with_entry_homes, with_theme_refs,
     with_today_roots, with_type_mismatch_lints, Lanes, LedgerBudget,
@@ -50,7 +52,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let output_format = OutputFormat::from_matches(&matches);
     let request = PlanRequest::from_matches(&matches);
 
-    match show_plan(&request) {
+    match show_plan(&request, output_format) {
         Ok(result) => {
             print_success(&result, output_format);
             0
@@ -170,6 +172,25 @@ struct PlanSuccess {
     report: PlanReport,
     no_daily_note: bool,
     has_section: bool,
+    /// JSON only. These stay outside [`PlanReport`], which capture and
+    /// reconcile also print.
+    daily: Option<DailyFields>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DailyFields {
+    day_timezone: Option<&'static str>,
+    daily_refs: Vec<DailyRef>,
+}
+
+impl DailyFields {
+    fn new(daily_refs: Vec<DailyRef>) -> Self {
+        Self {
+            day_timezone: bob_env::configured_timezone()
+                .map(|timezone| timezone.name()),
+            daily_refs,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +199,11 @@ enum PlanError {
     InvalidConfig(String),
 }
 
-fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
+fn show_plan(
+    request: &PlanRequest,
+    output_format: OutputFormat,
+) -> Result<PlanSuccess, PlanError> {
+    let is_json = output_format == OutputFormat::Json;
     let config =
         config::load_plan_config(&config::config_path()).map_err(|error| {
             match error {
@@ -210,6 +235,7 @@ fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
                 ),
                 no_daily_note: true,
                 has_section: false,
+                daily: is_json.then(|| DailyFields::new(Vec::new())),
             });
         }
         Err(error) => {
@@ -251,12 +277,23 @@ fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
     );
     // Snoozed forecast runs outside the Pomodoros `has_section` guard: a
     // Snoozed section without a Pomodoros section still reads.
-    let report = with_snoozed_forecast(
+    let resolver = VaultLinkResolver::new(request.bob_dir.clone());
+    let (report, snoozed_rows) = with_snoozed_rows(
         report,
         &request.bob_dir,
         &relative_day_file,
         Some(&contents),
+        &resolver,
     );
+    let daily = is_json.then(|| {
+        DailyFields::new(daily_refs(
+            &request.bob_dir,
+            &relative_day_file,
+            &contents,
+            &resolver,
+            &snoozed_rows,
+        ))
+    });
     let report = if has_section {
         with_today_roots(
             with_entry_homes(
@@ -290,6 +327,7 @@ fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
         report,
         no_daily_note: false,
         has_section,
+        daily,
     })
 }
 
@@ -357,6 +395,12 @@ fn print_success(result: &PlanSuccess, output_format: OutputFormat) {
                 serde_json::to_value(&result.report).unwrap_or(json!({}));
             value["ok"] = json!(true);
             value["schema_version"] = json!(SCHEMA_VERSION);
+            if let Some(daily) = &result.daily {
+                value["daily_refs"] = json!(daily.daily_refs);
+                if let Some(timezone) = daily.day_timezone {
+                    value["day_timezone"] = json!(timezone);
+                }
+            }
             println!("{value}");
         }
     }
