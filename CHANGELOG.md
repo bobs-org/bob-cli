@@ -2,6 +2,291 @@
 
 All notable changes to Bob are documented here.
 
+## [0.11.0](https://github.com/bobs-org/bob-cli/compare/v0.10.0...v0.11.0) - 2026-12-31
+
+### Added
+
+- *(questions)* let a question close without a record
+- *(plan)* list today's PDFs in bob plan -f json
+- *(agents)* show what a swarm's other agents did on the agent page
+- *(capture)* record zero-length past Pomodoros with x=name0
+- *(capture)* copy a saved task into the draft being typed
+- *(capture)* add task marks to capture previews
+- *(capture)* show agent marks on task picker and similar-task rows
+- *(capture)* split the item at the caret from a bulk draft
+- *(walks)* send unblocked and frees marks for today's Task Links
+- *(capture)* find a task by its agent or bead in every picker
+- *(relations)* report agent_starts in bob task relate and across moving complete labels
+- *(agents)* name owning machine in agent note JSON and text views
+- *(capture)* send Obsidian's task marks with the agenda
+- *(periods)* recognize hypnos agent markers and rename the Mac in docs
+- *(freshness)* stop REVIEW tasks from decaying
+- *(capture)* turn a buffered task into a verified capture draft
+- *(ref)* apply report_task_relation to question tasks
+- *(capture)* offer the Took card while a Pomodoro is running
+- *(agents)* add --resume option to bob agents update
+- *(agents)* record recipe: none for blockless claims and skip draft copying on log
+- *(agents)* let a task name a machine by its old name
+- *(agents)* mark report links that carry Bob's default label
+- *(capture)* show cached machine capacity in %sase: menu
+- *(agents)* add bob agents capacity command, shared cache, and docs
+- *(vault)* let config name the vault root note
+- *(agents)* file a finished run in its task's Agent Log
+- *(agents)* report a task's logged runs on its requests
+- *(tasks)* read the Agent Log as a task's own managed log
+- *(agents)* save the claimed SASE block and settle logged runs
+- *(capture)* add read-only capture-lexicon vault word list command
+- *(capture)* list the words of a draft worth a spelling check
+- *(tasks)* include the Agent Card accept message in close-after dry runs
+- *(tasks)* close waiting tasks after capture and repair missed finishes
+- *(relations)* explain close-after labels in pickers and previews
+- *(agents)* finish waiting tasks on accept and label report links
+- *(relations)* plan task completion for close-after links
+- *(ref)* backfill verified Git addresses with bob ref recatalog
+- *(agents)* include saved report addresses on request link targets
+- *(agents)* store and display closed_elsewhere on agent notes
+- *(tasks)* bring a task back to its row with bob task demote
+- *(templates)* say which tasks of a template start an agent
+- *(tasks)* plan turning a task back into a requirement or note
+- *(templates)* add bob templates add
+- *(agents)* name the other bead a run works on, and list untagged recipes
+- *(templates)* add bob templates list, show and check
+- *(capture)* link a task into today when you tag it #agent
+- *(tick)* link the tasks agents picked up every five minutes
+- *(agents)* list and link the tasks agents picked up today
+- *(relations)* say what a tagged task waits for before and after it starts
+- *(capture)* confirm a task when it is pulled into Today by hand
+- *(ref)* link a new reading task to the task that asked for it
+- *(agents)* say what a tagged task waits for
+- *(agents)* let a machine list its hostnames
+- *(agents)* signal task changes from vault sync and record them on agent notes
+- *(task-merge)* file tasks without an ID and report every write
+- *(tasks)* read separate Review, In Progress and Next sections
+- *(agents)* let a queued claim land on an edited task
+- *(albums)* walk, index, and count root-field albums by root
+- *(agents)* report link labels and read archived tasks
+- *(capture)* file a complete answer on a bare question close
+- *(records)* let a root album file its records by root
+- *(capture)* say in each `>` completion row what choosing it will do
+- *(relations)* show label descriptions in capture and warn without one
+- *(capture)* mark a draft's TODOs in capture-parse
+- *(props)* add an Agent instructions row to area and project settings
+- *(gkeep)* hand tagged Keep notes to agents
+- *(agents)* refuse agent writes to agent_instructions
+- *(relations)* give relation labels a one-sentence description
+- *(capture)* mark unfinished TODOs in capture results
+- *(agents)* report agent_instructions from area and project notes
+- *(gkeep)* show where a tagged Keep note will go
+- *(capture)* send task TODO marks with the agenda
+- *(agents)* report the emails a task links
+- *(questions)* keep, adopt, and answer questions everywhere
+- *(agents)* accept a run on an email task without closing the task
+- *(capture)* say which preview row holds a task answer
+- *(walks)* report the Gmail envelope counts Obsidian shows
+- *(refs)* queue the reading task of a reference that a server files
+- *(agents)* queue dispatch writes on servers for the enrolled machine
+- *(vault-sync)* make note changes that servers queue on one enrolled machine
+- *(capture)* answer and finish a question in one draft
+- *(conflicts)* put a set-aside change back, keep the note, or undo that
+- *(questions)* keep a question open until its answer is filed
+- *(conflicts)* list what sync set aside until the vault has it again
+- *(questions)* file an answer as a record linked to its task
+- *(vault)* commit files and journals together under a held lock
+- *(questions)* list questions and answer them from the command line
+- *(vault)* merge conflicted notes by block and journal what is set aside
+- *(tasks)* give a task's answer its own row and zone
+- *(types)* protect the type of question tasks
+- *(vault)* plan three-way note merges by block
+- *(capture)* expand a clip in the draft with `%c*`
+- *(agents)* count a task's unfinished TODOs in requests
+- *(capture)* file a saved clip with `%c:<name>`
+- *(capture)* add a private store for saved clips
+- *(capture)* save clipboard text as a file with `%c!`
+- *(capture)* list the draft's own new tasks in the (( picker
+- *(capture)* warn when a typed block link finds nothing
+- *(capture)* name the task on each relationship line of a project
+- *(capture)* link the tasks of a new project from the pickers
+- *(capture)* apply relations of project task rows with their effects
+- *(walks)* report tasks whose agents need Bryan
+- *(capture)* settle links and offers of project task rows
+- *(capture)* write dependency edges for project task rows
+- *(install)* download CI-built bob on Apple silicon Macs
+- *(capture-complete)* search the Go To rows with -g/--goto
+- *(walks)* report Today link excess to both walk clients
+- *(capture)* resolve draft references to and from project tasks
+- *(capture)* give project task rows their own relationship modifiers
+- *(agents)* parse and write named machines on SASE fences
+- *(capture)* add draft-aware completion candidates
+- *(agents)* render pinned evidence links in notes
+- *(capture)* expand and highlight the %sase: recipe marker
+- *(capture)* add draft-grammar refs with DraftRef targets and local_ref diagnostics
+- *(capture)* order ~ / ~~ -C newest close first with closed fields
+- *(gcal)* undo private note changes and browse orphan notes
+- *(gcal)* browse and edit private notes on event cards
+- *(gcal)* open a TTY picker for bob gcal note -e
+- *(gcal)* guard route-like private note text
+- *(agents)* report managed task relations and export guarded request attachments
+- *(gcal-notes)* enforce note-truth read/write semantics and noted-event counts
+- *(agents)* include ordered task rows, inline parts, attachments and metadata in request snapshots
+- *(capture)* plan Zone 3 SASE edits and dry-run metadata
+- *(tasks)* preserve SASE recipes across task transfers
+- *(capture)* isolate raw SASE block tails and child fences before marker parsing
+- *(tasks)* write bare SASE fences and normalize them in tidy
+- *(agents)* protect task SASE blocks during signed Markdown writes
+- *(markdown)* index fenced content and task-owned SASE blocks
+- *(youtube)* bot-gate-resilient metadata ladder, PDF dossiers, and video.json store
+- *(agents)* add guarded task image export
+- *(albums)* add automatic area walks, slice reports, filters, and currency probes
+- *(agents)* add sparse gate_id and writer-pinned --gate-id
+- *(albums)* hang root albums from vault root with an area field
+- *(records)* wire choice rules through capture and album updates
+- *(records)* parse, validate, and evaluate choice-field rules
+- *(pomodoro-themes)* finish configured type expansion with shared vectors
+- *(capture)* land standalone took gap-note offers with x parity
+- *(agents)* targeted note/line requests and sparse progress and report_artifact keys
+- *(highlights)* render linked page-one agent credits
+- *(ref)* credit synthesis agents on bob ref create
+- *(docs)* teach Task Card as Space in live hints and docs
+- *(refs)* sync producer attribution and expose it in reads
+- *(capture)* add past_record offer for dry-run whole-item closes
+- *(capture)* insert task-tag colon on typing o after %
+- *(capture)* add -T/--took to record a past Pomodoro on one !note:id close
+- *(took)* compose side-effect-free settle_took for task completion
+- *(highlights)* bake obsidian://bob-ref links for references
+- *(highlights)* add bob-rendered PDF link audit row to bob ref doctor
+- *(highlights)* carry linked files into reference storage
+- *(highlights)* post-render link gate on every bob-rendered PDF
+- *(recurring)* route capture, pomodoro and merge close through recurring planner
+- *(highlights)* land local file links in bob-rendered PDFs
+- *(capture)* share past placement planner, trims, and chronological insert
+- *(took)* give one completed identity a separate retirement destination
+- *(capture)* add Took task eligibility planner
+- *(task_recur)* add Skip, Stop, and pristine reopen reversal
+- *(freshness)* add recurring lints and strip leaked occurrence fields
+
+### Breaking
+
+- *(capture)* [**breaking**] close a question without a record from a draft
+- *(capture)* [**breaking**] give %sase recipes their own indented line
+- *(freshness)* [**breaking**] walk due reading tasks in a REF group after REVIEW
+- *(capture)* [**breaking**] let a trailing ^id name any requirement or nested note
+- *(capture)* [**breaking**] ask for a home and a block ID before tagging #agent
+- *(tasks)* [**breaking**] let writers split the lane sections and file waiting agents
+- *(relations)* [**breaking**] require a description for new relation labels
+- *(freshness)* [**breaking**] walk returned tasks in a REVIEW group before PENDING
+- *(gkeep)* [**breaking**] start agents from Keep notes with ## instead of #sase
+- *(ready)* [**breaking**] split returned tasks out of pending in `bob ready NOTE`
+- *(questions)* [**breaking**] file answers under their task's root
+- *(plan)* [**breaking**] split tasks waiting on Bryan out of PENDING into REVIEW
+- *(gkeep)* [**breaking**] clear launched Keep notes without importing them
+- *(gkeep)* [**breaking**] show on each Keep title how far its note has got
+- *(capture)* [**breaking**] merge tasks into records, notebooks, and prose with `>`
+- *(gkeep)* [**breaking**] file each Keep note where its tag says
+- *(task-merge)* [**breaking**] merge tasks into notebooks
+- *(capture)* [**breaking**] treat every `>` line as a transfer
+- *(task-merge)* [**breaking**] merge tasks into records and prose sections
+- *(capture)* [**breaking**] make slash always type hash and backslash always type percent
+- *(task-merge)* [**breaking**] link a reading task sent to a note section
+- *(capture)* [**breaking**] let notes share an item with a tag or recipe edit
+- *(bank)* [**breaking**] ask before a flag arms an agent task with TODOs
+- *(tasks)* [**breaking**] ask before a split or reopen arms a task that has TODOs
+- *(capture)* [**breaking**] ask before arming a task that has TODOs
+- *(freshness)* [**breaking**] walk due email tasks in a GMAIL group before NEW
+- *(capture)* [**breaking**] offer the machine menu while typing
+- *(capture)* [**breaking**] create the missing section for section bullets
+- *(capture)* [**breaking**] route SASE recipes to configured machines
+- *(capture)* [**breaking**] resolve forward draft-local edges in Pass 2
+- *(agents)* [**breaking**] route requests by machine owner
+- *(capture)* [**breaking**] resolve backward draft edges in batch planner
+- *(capture)* [**breaking**] retire legacy agent tags from capture and catalog
+- *(agents)* [**breaking**] refuse retired request tags in either order
+- *(capture)* [**breaking**] publish grammar 52 SASE block contracts
+- *(tasks)* [**breaking**] resolve SASE recipes during task merge
+- *(tasks)* [**breaking**] register the SASE block as a single child in the third writer zone
+- *(agents)* [**breaking**] version requests and bind claims to recipes
+- [**breaking**] add YouTube ref create, ingest, gkeep verification, and docs
+- [**breaking**] add YouTube URL identity and capture routing
+- *(bank)* [**breaking**] read-side flagged task resolution with bounded status
+- *(capture)* [**breaking**] add guarded existing-task tag edits
+- *(recurring)* [**breaking**] land the recurring task epic and align its refusal code
+
+### Fixed
+
+- *(capture-split)* let captures that only add to today leave in any order
+- *(capture)* split a bulk draft that closes a question without a record
+- *(capture-split)* refuse reordering #agent tasks across Pomodoro changes
+- *(capture)* report a block link once on disks that ignore case
+- *(capture)* open %sase: lead after %o:a in every bulk item
+- *(gkeep)* file a recipe for macros right after #+project
+- *(capture)* complete markers before an inline recipe
+- *(templates)* add a template with a named row more than once
+- *(tasks)* keep rows apart when a recurring task closes at the end of a note
+- *(gkeep)* retry unfinished sign-ins and notice a new token
+- *(tasks)* keep block IDs unique when rows are split, moved, or repeated
+- *(install)* recover from an interrupted build
+- *(package)* leave the REVIEW test vault out of the published crate
+- *(capture)* accept a parent on each row of a pasted URL list
+- *(questions)* nest an answer's details under its Answers bullet
+- *(gkeep)* stop release builds warning about an unused import
+- *(conflicts)* show what a held claim does, not the edit it keeps
+- *(capture)* keep a filed bullet apart from the text beside it
+- *(task-merge)* file tasks into sections where and as asked
+- *(archive)* let vault-sync finish a push that another machine beat
+- *(gkeep)* resume a rate-limited Keep download instead of restarting it
+- *(agents)* stop stacking refusal rows under a blocked task
+- *(vault-sync)* settle Keep import records that two machines finished
+- *(gkeep)* keep shared notes and typed request tags from launching agents
+- *(capture)* keep single-slash words as text in record notes
+- *(vault-sync)* keep text typed into an unfinished merge listed as a conflict
+- *(capture)* expand `%c*` as usual in a draft that answers a question
+- *(capture)* offer a draft task link only when it opens that one task
+- *(records)* cap long record filenames and skip repeated titles in the index
+- *(bank)* put new flag tasks below the Tasks status row
+- *(capture)* close the remaining same-capture dependency gaps
+- *(capture-complete)* keep draft tasks out of Closed task lists
+- *(capture)* expand %sa only where the menu offers it
+- repair CI and report a target's machine in capture dry runs
+- *(capture)* refuse unknown, unfinished, and repeated item directives on list bullets
+- *(capture)* settle same-capture dependency state
+- *(gcal)* let b reopen an answered ack card to fix its note
+- *(gcal)* guard private note drafts and report what sync kept
+- *(vault-sync)* restore notes emptied to zero bytes instead of committing them
+- *(gcal)* repair ack session navigation keys
+- *(gmail)* keep SASE payloads opaque to capture enrichment
+- *(capture)* isolate grammar 52 recipe payloads and test the dispatch contract
+- *(youtube)* landing repairs for Shorts probe, chapters, hashtags, poster CSS, video_format
+- *(tasks)* keep fenced Markdown out of task and request discovery
+- refresh the snippets decision index and register agent image argument completions
+- *(bank)* harden bank flag append, route checks, and acceptance coverage
+- *(bank)* correct flag row rendering and catalog
+- *(agent-notes)* validate note locators before reading
+- *(bank)* correct flag planning error handling
+- *(albums)* restore choice rule unset parsing
+- *(albums)* remove duplicate rule inverse field
+- *(task-block-layout)* bound drawer_entry_content_end by drawer boundary and nonblank indent
+- *(task-layout)* canonicalize authored notes before drawers
+- *(capture)* track the new Took block when moving child notes
+- *(capture)* expand unique %o: tags on existing plus targets
+- *(task-tags)* insert new tags after the freshness and minute run
+- *(capture)* pass staged capture state to the Took settle engine
+- *(highlights)* keep carried files in the ingest commit
+- *(highlights-ref)* reclassify vault-dependent doctor PDF links live
+- *(native)* repair took capture and record flows
+- *(highlights-ref)* close ladder and carry correctness gaps
+- *(highlights)* keep working PDF links and gate every bob-rendered route
+- *(highlights)* clear clippy-gate errors in local-links carry
+- *(took)* repair gate-blocking errors and fail-closed retirement gaps
+- *(task-reqs)* convert last req in place when no Notes drawer exists
+- *(tasks)* accept Next and Blocked marks in the task-line tag contract
+- *(took)* preserve identity fixtures during vector setup
+- *(capture)* point existing-task tag refusals at Task Card
+- *(tasks)* keep unclosed close fields and strip the opposite date
+
+### Performance
+
+- *(questions)* reuse filing reads and skip unrelated queue searches
+- *(capture)* read each note's structure once per task preview
+
 ## [0.10.0](https://github.com/bobs-org/bob-cli/compare/v0.9.1...v0.10.0) - 2026-12-16
 
 ### Added
