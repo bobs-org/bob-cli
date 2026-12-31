@@ -3,8 +3,10 @@ keyword: Capture
 ---
 
 One `bob capture` run over one draft: its arguments, piped stdin, or the [[capture-panel]],
-which submits the whole draft as exactly one `bob capture` call and hides only
-once bob reports success (see [[decisions:mac-capture-is-a-thin-client]]). bob splits
+which submits the whole draft as one `bob capture` call (hiding only once bob reports
+success) or submits a single item with Ctrl-G Return through `bob capture-split` while
+keeping the remaining items open (see [[decisions:mac-capture-is-a-thin-client]] and
+[[decisions:one-item-leaves-through-bobs-split]]). bob splits
 the draft into capture items, each a parent line plus optional authored child bullets,
 and each item's markers decide what it does. That is far more than GTD inbox capture: an
 item may create a task (default `mac_inbox.md`, an [[inbox-file]]), bullet, sub-bullet,

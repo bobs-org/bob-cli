@@ -13,9 +13,12 @@ bob's live preview (`bob capture --dry-run`), and errors as you write. Every sho
 puts the input line at one fixed eye line; height follows content, and width stays
 resizable. It is a thin client ([[decisions:mac-capture-is-a-thin-client]]): spans,
 completions, rewrites, previews, and picker rows all come from `bob capture` and
-`bob capture-*` JSON, and submitting sends the whole draft, one item or a
-[[bulk-capture]], as exactly one [[capture]]. The panel hides only after bob reports
-success; a failure leaves the full draft open beside an actionable error. Escape,
+`bob capture-*` JSON. Plain Return submits the whole draft — one item or a
+[[bulk-capture]] — as one [[capture]] and hides only after bob reports success; Ctrl-G
+Return splits out the item at the caret through `bob capture-split`, submits that item
+alone, and keeps the panel open on the remaining items
+([[decisions:one-item-leaves-through-bobs-split]]). A failure leaves the draft open
+beside an actionable error. Escape,
 `Ctrl+[`, and Ctrl+Tab hide it with the draft and caret retained; Discard clears the
 draft; Control-C, Quit, and Restart stash a nonempty draft that Control-S restores.
 It also works without capturing: Go To (Control-F on an empty draft, Control-Shift-F

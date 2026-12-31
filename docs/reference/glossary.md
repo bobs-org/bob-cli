@@ -366,10 +366,13 @@ before it (insertion points, block-ID checks, Pomodoro lineup numbers) exactly a
 sequential captures would, and any item's failure rolls the whole draft back. JSON
 output puts the first result in the legacy top-level fields plus an ordered `captures`
 array (`capture-parse` adds `items`), and human output numbers items `1/N`. Bob Mac
-Capture still submits one `bob capture` call: the preview stacks items under a count,
-the footer stays **Capture** instead of a single-item verb such as Link, Start, Close,
-Complete, or Queue, the notification is titled with the count, and Shift-Return in the
-`!` picker appends a blank line plus `!` for the next completion. Docs and code also say
+Capture submits the whole bulk draft as one `bob capture` call by default — the preview
+stacks items under a count, the footer stays **Capture** instead of a single-item verb
+such as Link, Start, Close, Complete, or Queue, the notification is titled with the
+count, and Shift-Return in the `!` picker appends a blank line plus `!` for the next
+completion — while Ctrl-G Return splits out and submits only the item at the caret and
+keeps the remaining items open in the panel
+([One Item Leaves Through Bob's Split](../develop/decisions.md#one-item-leaves-through-bobs-split)). Docs and code also say
 "batch" for any capture's staged writes, even a single item's.
 
 ### Cabinet {#cabinet}
@@ -441,8 +444,10 @@ See `docs/reference/plugins/cabinets.md`.
 ### Capture {#capture}
 
 One `bob capture` run over one draft: its arguments, piped stdin, or the [Capture Panel](#capture-panel),
-which submits the whole draft as exactly one `bob capture` call and hides only
-once bob reports success (see [Bob Mac Capture Is A Thin Client Of bob](../develop/decisions.md#mac-capture-is-a-thin-client)). bob splits
+which submits the whole draft as one `bob capture` call (hiding only once bob reports
+success) or submits a single item with Ctrl-G Return through `bob capture-split` while
+keeping the remaining items open (see [Bob Mac Capture Is A Thin Client Of bob](../develop/decisions.md#mac-capture-is-a-thin-client) and
+[One Item Leaves Through Bob's Split](../develop/decisions.md#one-item-leaves-through-bobs-split)). bob splits
 the draft into capture items, each a parent line plus optional authored child bullets,
 and each item's markers decide what it does. That is far more than GTD inbox capture: an
 item may create a task (default `mac_inbox.md`, an [Inbox File](#inbox-file)), bullet, sub-bullet,
@@ -563,9 +568,12 @@ bob's live preview (`bob capture --dry-run`), and errors as you write. Every sho
 puts the input line at one fixed eye line; height follows content, and width stays
 resizable. It is a thin client ([Bob Mac Capture Is A Thin Client Of bob](../develop/decisions.md#mac-capture-is-a-thin-client)): spans,
 completions, rewrites, previews, and picker rows all come from `bob capture` and
-`bob capture-*` JSON, and submitting sends the whole draft, one item or a
-[Bulk Capture](#bulk-capture), as exactly one [Capture](#capture). The panel hides only after bob reports
-success; a failure leaves the full draft open beside an actionable error. Escape,
+`bob capture-*` JSON. Plain Return submits the whole draft — one item or a
+[Bulk Capture](#bulk-capture) — as one [Capture](#capture) and hides only after bob reports success; Ctrl-G
+Return splits out the item at the caret through `bob capture-split`, submits that item
+alone, and keeps the panel open on the remaining items
+([One Item Leaves Through Bob's Split](../develop/decisions.md#one-item-leaves-through-bobs-split)). A failure leaves the draft open
+beside an actionable error. Escape,
 `Ctrl+[`, and Ctrl+Tab hide it with the draft and caret retained; Discard clears the
 draft; Control-C, Quit, and Restart stash a nonempty draft that Control-S restores.
 It also works without capturing: Go To (Control-F on an empty draft, Control-Shift-F

@@ -50,15 +50,36 @@ Type a new task with a stable block id, for example
 
 ## 3. Submit and find the task
 
-Submit the draft from the panel footer. The panel hides only after `bob`
-reports success for the whole draft. Open `workshop.md` and confirm the new
-open task with `^shears`.
+Submit the draft from the panel footer (or press `Return`). The panel hides
+only after `bob` reports success for the whole draft. Open `workshop.md` and
+confirm the new open task with `^shears`.
 
 The same draft from the CLI is:
 
 ```bash
 bob capture 'Sharpen the shears @workshop^shears'
 ```
+
+### Capture just one item from a bulk draft
+
+When your draft holds several items and you want to send only the one under
+the caret without submitting or losing the others, press `Ctrl-G` and then
+`Return` (or choose **Edit → Capture This Item**):
+
+1. `Ctrl-G` lights the item at the caret, dims the other items, and names the
+   selection in the footer (`⏎ capture 2 of 3`).
+2. `Return` asks [`bob capture-split`](../capture.md#bob-capture-split) to
+   separate that item with any shared `@@route`, list header, or `%t`
+   template, sends only that item, posts the usual capture notification, and
+   leaves the panel open on the remaining items so you can keep typing.
+3. If the item needs an answer or a fix, it stays alone above a waiting row
+   while the other items wait; press `Return` to finish it or `Esc` /
+   `Ctrl-[` to bring all items back together.
+
+Items that depend on each other or would change Pomodoro or task order refuse
+so nothing changes meaning. See
+[Capture one item from a bulk draft](../reference/mac-capture/capture-panel.md#capture-one-item-from-a-bulk-draft)
+for recovery, stash, and menu details.
 
 ## If it goes wrong
 

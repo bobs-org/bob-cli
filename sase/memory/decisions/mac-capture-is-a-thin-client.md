@@ -9,8 +9,9 @@ summary:
   it runs bob, renders the spans, candidates, and previews bob returns, and submits each
   draft as one bob capture call.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-08-13
+  superseded_by: decisions:one-item-leaves-through-bobs-split
 ---
 
 **Applies to.** Bob Mac Capture, bob-cli.
@@ -56,3 +57,9 @@ new fields with `decodeIfPresent` so an older `bob` still works, yet it rejects 
 **Reopens when.** Spawn latency measured on the Mac breaks live preview, or a second
 frontend needs an in-process library. Even then exactly one semantic implementation must
 remain: reopening can change the transport (a daemon, FFI), never add a second grammar.
+
+Superseded in part by [[decisions:one-item-leaves-through-bobs-split]]: only the rule
+that a draft is always submitted as one whole-draft `bob capture` call and the panel
+hides after success is retired for Ctrl-G Return (and **Edit → Capture This Item**),
+which splits one item through `bob capture-split`, submits it alone, and leaves the
+panel open on the remaining items.

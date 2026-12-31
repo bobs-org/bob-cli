@@ -19,8 +19,11 @@ before it (insertion points, block-ID checks, Pomodoro lineup numbers) exactly a
 sequential captures would, and any item's failure rolls the whole draft back. JSON
 output puts the first result in the legacy top-level fields plus an ordered `captures`
 array (`capture-parse` adds `items`), and human output numbers items `1/N`. Bob Mac
-Capture still submits one `bob capture` call: the preview stacks items under a count,
-the footer stays **Capture** instead of a single-item verb such as Link, Start, Close,
-Complete, or Queue, the notification is titled with the count, and Shift-Return in the
-`!` picker appends a blank line plus `!` for the next completion. Docs and code also say
+Capture submits the whole bulk draft as one `bob capture` call by default — the preview
+stacks items under a count, the footer stays **Capture** instead of a single-item verb
+such as Link, Start, Close, Complete, or Queue, the notification is titled with the
+count, and Shift-Return in the `!` picker appends a blank line plus `!` for the next
+completion — while Ctrl-G Return splits out and submits only the item at the caret and
+keeps the remaining items open in the panel
+([[decisions:one-item-leaves-through-bobs-split]]). Docs and code also say
 "batch" for any capture's staged writes, even a single item's.
