@@ -68,6 +68,7 @@ mod prose_diff;
 mod prose_snapshot;
 mod question_bare_close;
 mod question_closing;
+mod question_declining;
 mod question_drafts;
 mod question_filing;
 mod question_merge;

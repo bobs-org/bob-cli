@@ -630,6 +630,7 @@ fn question_text(question: &RequestQuestion) -> String {
         QuestionState::Unanswered => "unanswered",
         QuestionState::Answered => "answered",
         QuestionState::Filed => "filed",
+        QuestionState::Declined => "no record",
         QuestionState::DuplicateAnswer => "two answers",
     }
     .to_owned()];

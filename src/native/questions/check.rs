@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::{
     album::ALBUM_INVALID,
-    file::{plan_filing_in, FileInput, Missing},
+    file::{filed_record, plan_filing_in, FileInput, Missing, RecordAction},
     lookup::{QuestionLookup, QuestionState},
     vault::{Question, QuestionNote, QuestionVault},
 };
@@ -35,6 +35,9 @@ pub(super) struct Problem {
     pub(super) message: String,
     /// A shell command. Words in capitals are for the caller to fill in.
     pub(super) fix: String,
+    /// The command that closes the question without a record instead. Null
+    /// when it has a record already, or when that would not fix it.
+    pub(super) decline: Option<String>,
     pub(super) locator: String,
     pub(super) block_id: Option<String>,
     pub(super) title: String,
@@ -86,6 +89,7 @@ pub(super) fn check_questions(
                 code,
                 message,
                 needs: likely_needs(questions, note, task, &question),
+                can_decline: false,
                 answer,
                 question,
             });
@@ -110,6 +114,7 @@ struct Found {
     answer: TaskAnswer,
     /// What the caller has to give.
     needs: Vec<Missing>,
+    can_decline: bool,
 }
 
 impl Found {
@@ -118,6 +123,7 @@ impl Found {
         Problem {
             code: self.code,
             message: self.message,
+            decline: self.can_decline.then(|| decline_command(&question)),
             fix: repair_command(vault, &question, &self.answer, &self.needs),
             locator: question.locator,
             block_id: question.block_id,
@@ -139,6 +145,7 @@ fn plan_fixes(
     now: NaiveDateTime,
 ) -> Option<String> {
     let mut album = None;
+    let mut broken_album = None;
     for problem in found {
         if problem.code == ProblemCode::DuplicateAnswer {
             continue;
@@ -147,16 +154,51 @@ fn plan_fixes(
             locator: problem.question.locator.clone(),
             ..FileInput::default()
         };
-        match plan_filing_in(&mut album, vault, questions, &input, now) {
-            Ok(filing) => problem.needs = filing.form.missing,
-            Err(error) if error.code == ALBUM_INVALID => {
-                return Some(error.message);
+        let mut filing = None;
+        if broken_album.is_none() {
+            match plan_filing_in(&mut album, vault, questions, &input, now) {
+                Ok(planned) => filing = Some(planned),
+                Err(error) if error.code == ALBUM_INVALID => {
+                    broken_album = Some(error.message);
+                }
+                Err(_) => {}
             }
-            // The likely needs stay.
-            Err(_) => {}
+        }
+        let has_record = match &filing {
+            Some(filing) => filing.form.record.action == RecordAction::Update,
+            None => has_record(vault, questions, &problem.question),
+        };
+        problem.can_decline =
+            problem.code == ProblemCode::MissingRecord && !has_record;
+        // Without a plan the likely needs stay.
+        if let Some(filing) = filing {
+            problem.needs = filing.form.missing;
         }
     }
-    None
+    broken_album
+}
+
+/// Whether `question` has a record, for a problem whose filing could not be
+/// planned. When nobody can tell, it might have one.
+fn has_record(
+    vault: &QuestionVault,
+    questions: &mut QuestionLookup,
+    question: &Question,
+) -> bool {
+    vault
+        .resolve_question_anywhere(questions, &question.locator)
+        .and_then(|found| {
+            let lines: Vec<&str> = found.contents.lines().collect();
+            let answer =
+                read_answer(&lines, &found.scan, found.task.line_index);
+            let held = match &answer {
+                TaskAnswer::One(held) => Some(held),
+                _ => None,
+            };
+            let block_id = found.task.block_id.as_deref();
+            filed_record(vault.root(), questions, &found, block_id, held)
+        })
+        .map_or(true, |record| record.is_some())
 }
 
 /// The one thing to fix first on `question`, if anything is wrong.
@@ -169,7 +211,7 @@ fn problem(
     lane: Lane,
 ) -> Option<(ProblemCode, String)> {
     Some(match (question.state, broken_link) {
-        (QuestionState::Filed, _) => return None,
+        (QuestionState::Filed | QuestionState::Declined, _) => return None,
         (QuestionState::DuplicateAnswer, _) => {
             let TaskAnswer::Duplicate(rows) = answer else {
                 return None;
@@ -261,6 +303,14 @@ pub(super) fn repair_command(
         .collect();
     format!(
         "bob questions file {}{options}",
+        shell_quote(&question.short_locator())
+    )
+}
+
+/// The shell command that closes `question` without a record.
+fn decline_command(question: &Question) -> String {
+    format!(
+        "bob questions decline {}",
         shell_quote(&question.short_locator())
     )
 }

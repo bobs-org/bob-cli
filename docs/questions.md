@@ -1,7 +1,7 @@
 # Question tasks
 
-A question task holds one answer, and it becomes Done only after that answer is
-filed as a record. This page is the contract. If the code and this page disagree,
+A question task holds one answer. It becomes Done only after that answer is filed as
+a record, or after you say that it needs none. This page is the contract. If the code and this page disagree,
 fix this page first, in the same change. To start using questions, follow
 [Ask a question and keep the answer](guides/ask-a-question.md).
 
@@ -159,23 +159,27 @@ A question holds its answer in one managed bullet, with optional details beneath
 and what moves, merges, and splits do with it. The lead says when the answer was
 written and which agent wrote it. **No agent name means Bryan wrote it.**
 
-A question is in one of four states:
+A question is in one of five states:
 
 | State | Meaning |
 | --- | --- |
 | `unanswered` | No answer bullet, or an empty one |
 | `answered` | One answer |
 | `filed` | One answer whose `[[…\|❓ record]]` link reaches an existing record in `questions.album`. A record with a matching title is not enough |
+| `declined` | One answer bullet that ends in `· ❓ no record`, with or without text. You [declined its record](#declining) |
 | `duplicate_answer` | Two or more answer bullets. Bob cannot tell which one counts, so remove all but one |
 
-The state says nothing about the checkbox. An answered or filed question stays open
+A `filed` or `declined` question is **settled**: it may become Done. If a bullet has both
+the mark and a link that reaches a record, it is `filed`.
+
+The state says nothing about the checkbox. An answered or settled question stays open
 until you [close it](#closing).
 
 ### The answer digest {#digest}
 
 Every answer has a digest: `sha256:` and 64 hex digits over the lead, the text, and the
-details. Any edit to those changes it. Filing the answer, moving the task, or
-indenting it differently does not.
+details. Any edit to those changes it. Filing the answer, declining its record, moving
+the task, or indenting it differently does not.
 
 ## Listing questions {#list}
 
@@ -225,7 +229,8 @@ bob questions answer sase_bob:pair 'Run `bob pair` on athena.' -n 'Pairing is pe
 - **Replacing an answer needs its digest.** Read the answer first, then pass its digest
   with `-r`/`--replace`. The first 12 hex digits are enough, with or without `sha256:`.
   The new answer replaces the text, the details, the time, and the name. A link to a
-  filed record stays.
+  filed record stays. The mark of a [declined record](#declining) goes, because it was
+  about the old answer.
 - **An agent never replaces Bryan's answer**, even with the right digest. Bryan can
   replace any answer.
 - **No text is lost.** Bob holds the vault lock, checks that the note has not changed,
@@ -249,6 +254,7 @@ Obsidian or Bob would act on becomes plain text:
 | A comment opener, `<!--` | `&lt;!--` |
 | A detail that starts like a checkbox, list item, heading, or drawer | Escaped text |
 | `[[x\|❓ record]]` | `[[x]]`: only filing marks an answer as filed |
+| `· ❓ no record` at the end | `❓ no record`: only declining marks an answer that way |
 
 ### Refusals {#refusals}
 
@@ -302,6 +308,8 @@ refreshes them as usual.
 | `-r`/`--root` | The [root](#root) to file under, by note name, title, or link. Without it, Bob uses the record's or the task's own |
 | `-T`/`--title` | The new record's title. The default is the question |
 | `-e`/`--expect` | Refuse unless the task's answer has this [digest](#digest). `none` means the task has no answer |
+| `-g`/`--guard` | Refuse unless the root and the record are the ones a dry run showed ([the guard](#guard)) |
+| `-l`/`--leave-note` | Write everything except the question's note, and return [that change](#note-edit) |
 | `-d`/`--dry-run` | Return [the form](#form) and write nothing |
 
 - **The checkbox stays as it is.** Filing never closes or reopens a task. It works on a
@@ -310,6 +318,8 @@ refreshes them as usual.
 - **Agents cannot file** (`agent_refused`). Filing means Bryan accepts the answer.
 - **Filing twice leaves one record.** The second call reports `unchanged`, or updates
   the record when something is new.
+- **A declined question can still be filed**, open or Done. The record link replaces the
+  mark.
 - A question without a block ID gets one, so that its record can link to it. While a
   [queued change](agents.md#queued) is to give it one, filing refuses with
   `note_queue_pending`; file it after the next sync.
@@ -412,10 +422,89 @@ and gets back what is still missing. A form with something missing exits 0.
 
 To protect an answer that arrives while the form is open, send the digest of the question's answer back with `--expect`.
 
+### The guard {#guard}
+
+A dry run also returns a `guard`, a string that stands for the root and the record its
+form shows, with the record's whole text. Send it back with `--guard`, and the write
+refuses with `form_changed` when it would use another root, or when the record was
+created, moved, or edited in between. It checks this under the vault lock. The guard
+does not cover the answer, which `--expect` protects, so typing another answer does not
+change it. `--root` and `--title` do.
+
+### A change Obsidian makes {#note-edit}
+
+Obsidian has the question's note open, so it makes the change there itself. With
+`--leave-note`, Bob writes the record, the album, and the neighbouring records in one
+write. It returns the change to the question's note as `note_edit`, and the note stays
+as it is. If the note changes while Bob is writing, Bob starts again from the new text.
+
+| Key | Meaning |
+| --- | --- |
+| `path` | Vault-relative path of the note |
+| `line` | One-based line where both sides start: the task |
+| `before[]` | The task and everything beneath it, as Bob read them |
+| `after[]` | The same block after the change |
+
+Lines come without their line endings. A client puts `after` in place of `before` only
+when the note still has exactly those lines, and otherwise asks again. `note_edit` is null
+when the note needs no change.
+
+- **The question stays `answered` until the client makes the change.** If it never does,
+  the next filing finds the record by its `Answers [[…]]` link and returns the change
+  again. It does not write a second record.
+- **The question needs a block ID in its file**, because the record links to it. Without
+  one, a real run refuses with `block_id_required`. A dry run with `--leave-note` returns
+  `id_edit`, a change of the same shape that adds the ID. Make that change, save the note,
+  and use the new ID. `id_edit` is null when the question has an ID, and `note_edit` is
+  null while it has none.
+
+## Declining a record {#declining}
+
+```bash
+bob questions decline sase_bob:pair          # close it without a record
+bob questions decline sase_bob:pair -d       # show the change, write nothing
+bob questions decline sase_bob:port -a 'Port 8080.'
+```
+
+Not every answer is worth a record. Declining says so on the task, where the record link
+would be, and the question may then become Done:
+
+```markdown
+- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair
+	- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · ❓ no record
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-a`/`--answer` | The answer, in one line. It replaces the one on the task and is Bryan's, as when [filing](#filing) |
+| `-n`/`--note` | One more detail; repeat it for more |
+| `-e`/`--expect` | Refuse unless the task's answer has this [digest](#digest). `none` means the task has no answer |
+| `-d`/`--dry-run` | Return the change and write nothing |
+
+- **Only the question's note changes**, in one write under the vault lock. The checkbox
+  stays as it is, and it works on a Done question, in the `done/` archive too.
+- **No answer is needed.** A question without one gets a bullet with the time and the
+  mark: `- 🅰️ **ANSWER:** *2026-12-30 14:05* · ❓ no record`. It is `declined`, but nothing
+  counts it as answered: its `answer` is null, and `--expect none` matches it.
+- **The choice belongs to one answer.** Sending the same answer again keeps the mark, and
+  [replacing it](#answering) drops the mark. The mark moves and is archived with the
+  answer.
+- **A question that has a record is refused** with `answer_filed`, which names the record.
+  That includes a record that only says `Answers [[…]]`, because filing was interrupted or
+  the link was lost. Close the question as it is, or file it again to repair the link. A
+  link to a record that no longer exists holds nothing up, and the mark replaces it.
+- **Neither a root nor a working album is needed**, only a readable `questions:` block.
+- **Agents cannot decline** (`agent_refused`). Whether an answer is kept is Bryan's choice.
+- **You can change your mind.** `bob questions file` still files the answer.
+
+The JSON has a [`note_edit`](#note-edit), with or without `-d`. It is null when the
+question already says exactly this. Obsidian uses `-d` and makes the change itself.
+
 ## Closing a question {#closing}
 
-A question becomes Done only after its answer is filed. `!note:block-id`, on a line of
-its own in a capture, does both in one write when [the form](#form) of an open question
+A question becomes Done only after it is settled: its answer is filed, or its record is
+[declined](#declining). `!note:block-id`, on a line of its own in a capture, files the
+answer and closes the question in one write when [the form](#form) of an open question
 misses nothing:
 
 ```text
@@ -425,7 +514,7 @@ $ bob capture '!sase_bob:pair'
 ```
 
 So an answered question needs nothing more, as long as its note has a [root](#root). In
-every other case, a command that would finish an unfiled question refuses with
+every other case, a command that would finish a question that is not settled refuses with
 `question_answer_required` and changes no file:
 
 ```text
@@ -448,14 +537,16 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 - **One at a time.** A draft that would finish two unfiled questions refuses, even when
   both are complete.
 - **A question that is already filed just closes.** Its record stays as you left it.
+- **A declined question just closes too**, by every command below, and nothing is filed.
 - Finishing a question also finishes eligible reports linked `closed after` it when
   [close-after labels](task-relations.md#25-close-after-labels) are enabled.
 - An agent is refused, because [agents cannot file](#filing).
-- **No option skips the rule.** When a question no longer matters, cancel it, merge it,
-  or mark it as a duplicate. None of those needs an answer, and an answer that is
-  already there stays.
+- **No option of these commands skips the rule.** To close a question without a record,
+  [decline it](#declining) first. When a question no longer matters, cancel it, merge it,
+  or mark it as a duplicate. None of those needs an answer, and an answer that is already
+  there stays.
 - **One refusal covers the whole run.** It names every question the command would
-  finish, with its note, and nothing is written until all of them are filed.
+  finish, with its note, and nothing is written until all of them are settled.
 - A subtask that closes with its parent is checked too.
 - A record written in the same run counts as filed.
 - A question that was already Done is not checked again.
@@ -537,7 +628,7 @@ object; otherwise the key is absent.
 
 | Key | Meaning |
 | --- | --- |
-| `questions[]` | Each question that is not filed, with [the usual keys](#json) and `fix`, the command that files its answer. `fix` is null for a question that is not saved yet |
+| `questions[]` | Each question that is not settled, with [the usual keys](#json) and `fix`, the command that files its answer. `fix` is null for a question that is not saved yet |
 | `form` | [The form](#form) that `bob questions file LOCATOR -d` returns, when there is exactly one question. Otherwise null |
 | `form_error` | Null, or the `code` and `message` that say why one question has no form: a [filing refusal](#filing-refusals), `config_invalid`, or `question_not_saved` |
 | `draft_edit` | Null, or the [change to the draft](#draft-edit) that adds what is missing |
@@ -570,9 +661,9 @@ These also write Done, or move tasks that are Done, and cannot finish a question
 | Merging and cancelling, one task or a whole project | They write Cancelled, not Done |
 | Moving, archiving, restoring, splitting, and tidying | They keep the checkbox or open it again |
 | Gmail and Google Keep syncs, and new captured tasks | They only create or reopen tasks |
-| `bob questions file` | It never touches the checkbox |
-| `bob vault-sync` | It only brings in a close made on another device. `bob questions check` finds one that was never filed |
-| `bob conflicts` | It only puts back a version that was already saved on another device, as `bob vault-sync` does, and `bob questions check` finds a close that was never filed |
+| `bob questions file` and `decline` | They never touch the checkbox |
+| `bob vault-sync` | It only brings in a close made on another device. `bob questions check` finds one that was never settled |
+| `bob conflicts` | It only puts back a version that was already saved on another device, as `bob vault-sync` does, and `bob questions check` finds a close that was never settled |
 
 A new command that can finish a task calls `unfiled_closes` in
 `src/native/questions/close.rs` before it writes, and gets a row here.
@@ -588,26 +679,30 @@ repair, each with the command that repairs it:
     it is done, but its answer was never filed
     dev.md:12
     fix bob questions file 'dev:pair'
+    or  bob questions decline 'dev:pair'
 ```
 
 | Code | Problem |
 | --- | --- |
-| `missing_record` | The question is Done and its answer was never filed. It was closed on a phone, in query results, or by hand, or before the rule |
+| `missing_record` | The question is Done, and its answer was neither filed nor declined. It was closed on a phone, in query results, or by hand, or before the rule. Unless a record already says that it answers this question, a second command [declines the record](#declining) instead |
 | `broken_record_link` | The answer's record link reaches no record in `questions.album` |
 | `duplicate_answer` | The question has two or more answers. The command opens the note; keep one |
 
 Words in capitals are yours to fill in; a command without any runs as it stands. When the
-album cannot hold an answer, no command can work, and `warnings[]` says why. A cancelled
-question needs no record. The command is read-only. It exits 1 when it finds a problem and 0 when it finds none.
+album cannot hold an answer, no filing can work, and `warnings[]` says why. Declining
+still does. A cancelled or declined question needs no record. The command is read-only. It exits 1 when it finds a problem and 0 when it finds none.
 
-## Filing refusals {#filing-refusals}
+## Filing and declining refusals {#filing-refusals}
 
-`bob questions file` uses the [codes above](#refusals), with `--expect` in place of
+`bob questions file` and `bob questions decline` use the [codes above](#refusals), with `--expect` in place of
 `--replace`, and these:
 
 | Code | Exit | Cause |
 | --- | --- | --- |
 | `agent_refused` | 2 | An agent ran it, with or without `-d` |
+| `answer_filed` | 2 | `decline`: the question already has a record |
+| `block_id_required` | 2 | `--leave-note`, and the question has [no block ID in its file](#note-edit) |
+| `form_changed` | 3 | The root or the record is not the one `--guard` stands for |
 | `form_incomplete` | 2 | An answer, a root, or a title with letters or digits is missing |
 | `note_queue_pending` | 1 | The question gets its block ID from a change that is still queued or held. A dry run refuses too |
 | `answer_differs` | 2 | The task and its record give different answers |
@@ -621,8 +716,8 @@ question needs no record. The command is read-only. It exits 1 when it finds a p
 ## Without the block
 
 `bob questions` and `bob questions check` say that questions are off and exit 0, with
-`"enabled": false` in JSON. `bob questions list -t`, `bob questions answer`, and
-`bob questions file` refuse with `questions_off`. Every task closes as it did before.
+`"enabled": false` in JSON. `bob questions list -t`, `bob questions answer`,
+`bob questions decline`, and `bob questions file` refuse with `questions_off`. Every task closes as it did before.
 
 ## JSON {#json}
 
@@ -633,8 +728,9 @@ All of these use `schema_version: 1`.
 | `bob questions list -f json` | `enabled`, `count`, `answered`, `questions[]`, `warnings[]` |
 | `bob questions list -t LOCATOR -f json` | `question` |
 | `bob questions answer … -f json` | `changed`, `action` (`answered`, `replaced`, or `unchanged`), `question` |
-| `bob questions file … -d -f json` | `dry_run: true`, `question`, [`form`](#form) |
-| `bob questions file … -f json` | `dry_run: false`, `changed`, `action` (`filed`, `updated`, or `unchanged`), `question` as it is now, and the `form` that was filed |
+| `bob questions decline … -f json` | `dry_run`, `changed`, `action` (`declined` or `unchanged`), `question` as it is now, and [`note_edit`](#note-edit) or null. With `-d` nothing is written, so `question` is still the old one |
+| `bob questions file … -d -f json` | `dry_run: true`, `question`, [`form`](#form), [`guard`](#guard). With `-l` also [`note_edit` and `id_edit`](#note-edit) |
+| `bob questions file … -f json` | `dry_run: false`, `changed`, `action` (`filed`, `updated`, or `unchanged`), `question` as it is now, the `form` that was filed, and its `guard`. With `-l` also [`note_edit`](#note-edit) |
 | `bob questions check -f json` | `enabled`, `count`, `problems[]`, `warnings[]` |
 
 Each question has:
@@ -648,9 +744,10 @@ Each question has:
 | `created` | `YYYY-MM-DDTHH:MM`, only the date when no minute is known, or null |
 | `age_days` | Whole days since `created`, or null |
 | `state` | [The question's state](#the-answer) |
-| `answer` | Null for `unanswered` and `duplicate_answer`. Otherwise `text`, `details[]` (`{depth, text}`), `stamp`, `signer` (null means Bryan), `digest`, and `record` (the filed record's path, or null) |
+| `answer` | Null for `unanswered`, `duplicate_answer`, and a `declined` question without text or details. Otherwise `text`, `details[]` (`{depth, text}`), `stamp`, `signer` (null means Bryan), `digest`, and `record` (the filed record's path, or null) |
 
-Each problem has a `code`, a `message`, a `fix`, and the question's `locator`,
+Each problem has a `code`, a `message`, a `fix`, a `decline` (the command that declines
+the record, or null when that would not repair it), and the question's `locator`,
 `block_id`, `title`, `note`, `line`, and `lane`.
 
 ### In agent requests {#requests}

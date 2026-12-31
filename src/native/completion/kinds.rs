@@ -923,6 +923,26 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["questions", "decline"],
+        arg: "answer",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "decline"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "decline"],
+        arg: "locator",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "decline"],
+        arg: "note",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["questions", "file"],
         arg: "answer",
         kind: Kind::FreeText,
@@ -930,6 +950,11 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["questions", "file"],
         arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "guard",
         kind: Kind::FreeText,
     },
     Entry {

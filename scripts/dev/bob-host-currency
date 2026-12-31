@@ -47,6 +47,10 @@ Probes:
                        values: root, walks it by root, counts a project's
                        record under its area, and lists roots[] in a
                        throwaway vault under the host's temp directory
+  question-decline     bob questions decline -d -f json returns note_edit with
+                       the no-record mark, and bob questions file -l -d
+                       returns note_edit with the record link, in a throwaway
+                       vault under the host's temp directory
   question-root        bob questions file -d -f json returns form.root, the
                        root of the question's own note, and is ready without
                        any option in a throwaway vault under the host's temp
@@ -388,6 +392,69 @@ esac
 exit 1
 PROBE
             ;;
+        question-decline)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault" || exit 1
+printf '%s\n' 'types:' '  QUESTION: auto' 'questions:' '  type: QUESTION' \
+    '  album: probe' >"$tmp/config.yml" || exit 1
+printf '%s\n' '# Root' >"$vault/root.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[root]]"' '---' '' \
+    '# Dev' >"$vault/dev.md" || exit 1
+printf '%s\n' '---' 'type: "[[project]]"' 'parent: "[[dev]]"' '---' '' \
+    '# Tool' >"$vault/tool.md" || exit 1
+cat <<'NOTE' >"$vault/tool_sub.md" || exit 1
+---
+type: "[[project]]"
+parent: "[[tool]]"
+---
+# Tool sub
+
+- [ ] #task Does it work? [type:: QUESTION] ^ask
+	- 🅰️ **ANSWER:** *2026-01-01 08:00* — Yes.
+NOTE
+cat <<'ALBUM' >"$vault/probe.md" || exit 1
+---
+type: "[[album]]"
+parent: "[[root]]"
+summary: Probe question filing.
+tracks: false
+record:
+  noun: probe
+  fields:
+    root:
+      values: root
+      required: true
+      description: Area or root project.
+    ask:
+      required: true
+      description: The question.
+    answer:
+      description: The answer.
+---
+# Probe
+ALBUM
+ask() {
+    BOB_CONFIG_FILE="$tmp/config.yml" BOB_DIR="$vault" \
+        XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+        BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+        BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+        bob questions "$@" -b "$vault" tool_sub:ask -d -f json 2>/dev/null
+}
+declined=$(ask decline) || exit 1
+filed=$(ask file -l) || exit 1
+case $declined in
+    *'"note_edit":{'*'Yes. · ❓ no record'*) ;;
+    *) exit 1 ;;
+esac
+case $filed in
+    *'"guard":"'*'"note_edit":{'*'Yes. · [[probe/does_it_work|❓ record]]'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         question-root)
             cat <<'PROBE'
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
@@ -521,6 +588,7 @@ probe_detail() {
         choice-field-rules) printf 'bob albums check and capture-parse support rules and always_sets' ;;
         root-albums) printf 'bob albums list reports root_album, walk_by_effective area, and slices[]' ;;
         root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
+        question-decline) printf 'bob questions decline -d and file -l -d return note_edit' ;;
         question-root) printf "bob questions file -d returns form.root from the question's note" ;;
         task-templates) printf 'bob templates add adds a dated task once' ;;
         vault-root-file) printf 'bob areas list reports configured life.md with top_level 1' ;;
@@ -529,7 +597,7 @@ probe_detail() {
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root task-templates vault-root-file)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-decline question-root task-templates vault-root-file)\n' "$probe" >&2
         exit 2
     fi
 done

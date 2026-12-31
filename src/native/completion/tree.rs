@@ -342,6 +342,9 @@ impl NativeCommand {
             NativeCommand::QuestionsCheck => {
                 crate::native::questions::cli::check_command()
             }
+            NativeCommand::QuestionsDecline => {
+                crate::native::questions::cli::decline_command()
+            }
             NativeCommand::QuestionsFile => {
                 crate::native::questions::cli::file_command()
             }

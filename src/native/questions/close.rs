@@ -1,4 +1,5 @@
-//! The close rule: a question becomes Done only after its answer is filed.
+//! The close rule: a question becomes Done only after its answer is filed or
+//! its record is declined.
 //!
 //! A command that can finish tasks compares its notes before and after with
 //! [`unfiled_closes`], just before it writes them. The rule and the list of
@@ -144,8 +145,8 @@ pub(crate) struct UnfiledCloses {
     typed: bool,
 }
 
-/// Find every question that `changes` turn Done while its answer is not
-/// filed. A record that is among `changes` counts as filed.
+/// Find every question that `changes` turn Done while it is neither filed nor
+/// declined. A record that is among `changes` counts as filed.
 ///
 /// `origins` is asked only about a note with a newly finished task, and the
 /// config is read only then, so other writes pay for one pass over their
@@ -219,9 +220,9 @@ fn finished_questions<'c, 'a>(
 }
 
 impl Finished<'_, '_> {
-    /// Drop the questions whose answer is filed once `changes` land. Returns
-    /// the notes of the vault after them.
-    fn drop_filed(
+    /// Drop the questions that are settled once `changes` land. Returns the
+    /// notes of the vault after them.
+    fn drop_settled(
         &mut self,
         root: &Path,
         changes: &[NoteChange<'_>],
@@ -240,7 +241,7 @@ impl Finished<'_, '_> {
         // With a broken config Bob cannot tell what is filed.
         self.closes.retain(|close| {
             self.broken.is_some()
-                || close.state(&self.questions, &index) != QuestionState::Filed
+                || !close.state(&self.questions, &index).is_settled()
         });
         Ok(index)
     }
@@ -266,7 +267,7 @@ pub(crate) fn finishes_only(
         return Ok(false);
     }
     if !finished.closes.is_empty() {
-        finished.drop_filed(root, changes)?;
+        finished.drop_settled(root, changes)?;
     }
     Ok(finished.closes.is_empty())
 }
@@ -283,7 +284,7 @@ pub(crate) fn unfiled_draft_closes(
     let Some(mut finished) = finished_questions(root, changes, origins) else {
         return Ok(None);
     };
-    let index = finished.drop_filed(root, changes)?;
+    let index = finished.drop_settled(root, changes)?;
     let Finished {
         closes,
         mut questions,
@@ -452,6 +453,7 @@ impl UnfiledQuestion {
             QuestionState::Answered | QuestionState::Filed => {
                 "has an answer that is not filed"
             }
+            QuestionState::Declined => "says that it needs no record",
         };
         format!("{place} {problem}: {fix}")
     }

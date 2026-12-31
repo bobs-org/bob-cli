@@ -28,8 +28,17 @@ pub(crate) enum QuestionState {
     Answered,
     /// The answer links to an existing record in `questions.album`.
     Filed,
+    /// The answer says that it needs no record.
+    Declined,
     /// Two or more answer bullets: nobody can say which one counts.
     DuplicateAnswer,
+}
+
+impl QuestionState {
+    /// Whether the question may become Done.
+    pub(super) fn is_settled(self) -> bool {
+        matches!(self, Self::Filed | Self::Declined)
+    }
 }
 
 /// What a request on a question says about its answer. Bead pages can be
@@ -209,13 +218,16 @@ impl QuestionLookup {
     ) -> (QuestionState, Option<PathBuf>) {
         match answer {
             TaskAnswer::Duplicate(_) => (QuestionState::DuplicateAnswer, None),
-            TaskAnswer::One(answer) if !answer.is_blank() => {
+            TaskAnswer::One(answer) => {
+                let blank = answer.is_blank();
                 match self.record_path(notes, residence, answer) {
-                    Some(path) => (QuestionState::Filed, Some(path)),
-                    None => (QuestionState::Answered, None),
+                    Some(path) if !blank => (QuestionState::Filed, Some(path)),
+                    _ if answer.declined => (QuestionState::Declined, None),
+                    _ if blank => (QuestionState::Unanswered, None),
+                    _ => (QuestionState::Answered, None),
                 }
             }
-            _ => (QuestionState::Unanswered, None),
+            TaskAnswer::None => (QuestionState::Unanswered, None),
         }
     }
 

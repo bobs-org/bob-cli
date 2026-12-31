@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::*;
+use super::{super::lookup::QuestionState, *};
 use crate::native::{capture::test_fail_rename_at, env::TestEnvGuard};
 
 const DEV: &str = "\
@@ -540,6 +540,123 @@ fn a_question_reads_as_plain_text() {
     ] {
         assert_eq!(question_text(title), expected, "{title}");
     }
+}
+
+/// Bob writes the record and stops there. The next filing finds that record.
+#[test]
+fn a_filing_that_leaves_the_note_can_be_finished_later() {
+    let fixture = Fixture::new();
+    let input = FileInput {
+        leave_note: true,
+        ..input("dev:pair", None)
+    };
+    let filed = fixture.file(&input, || {}).expect("filed");
+    assert_eq!(filed.action, FileAction::Filed);
+    assert_eq!(filed.question.state, QuestionState::Answered);
+    assert_eq!(fixture.read("dev.md"), DEV);
+    assert_eq!(fixture.records(), 1);
+    let files: Vec<&str> =
+        filed.form.files.iter().map(|file| &*file.path).collect();
+    assert_eq!(files, ["question/how_do_i_pair_it.md", "question.md"]);
+
+    // Obsidian never made the change, so the next call returns it again.
+    let vault = fixture.vault();
+    let again = fixture.file(&input, || {}).expect("filed again");
+    assert_eq!(again.action, FileAction::Updated);
+    assert_eq!(again.note_edit, filed.note_edit);
+    assert_eq!(fixture.vault(), vault);
+
+    let whole = FileInput {
+        leave_note: false,
+        ..input.clone()
+    };
+    fixture.file(&whole, || {}).expect("filed whole");
+    assert!(fixture.read("dev.md").contains("❓ record]]"));
+    assert_eq!(fixture.records(), 1);
+    let last = fixture.file(&input, || {}).expect("nothing is left");
+    assert_eq!(last.action, FileAction::Unchanged);
+    assert_eq!(last.note_edit, None);
+}
+
+#[test]
+fn a_note_edit_follows_an_edit_during_the_write() {
+    let fixture = Fixture::new();
+    let input = FileInput {
+        leave_note: true,
+        ..input("dev:pair", None)
+    };
+    let runs = Cell::new(0);
+    let filed = fixture
+        .file(&input, || {
+            if runs.replace(runs.get() + 1) == 0 {
+                fixture.write("dev.md", &DEV.replace("Run it.", "Run it now."));
+            }
+        })
+        .expect("filed");
+    assert_eq!(runs.get(), 2);
+    let edit = serde_json::to_value(filed.note_edit).expect("edit");
+    assert_eq!(
+        edit["before"][1],
+        "\t- 🅰️ **ANSWER:** *2026-12-21 08:00 · 🤖 athena.k3* — Run it now."
+    );
+    assert!(fixture
+        .read("question/how_do_i_pair_it.md")
+        .contains("answer: \"Run it now.\""));
+}
+
+/// The root or the record of the form changes while Bob writes.
+#[test]
+fn a_guard_rejects_another_root_or_record() {
+    let fixture = Fixture::new();
+    let guard = |input: &FileInput| {
+        let vault = QuestionVault::open(fixture.root()).expect("open vault");
+        let mut questions = QuestionLookup::load(&fixture.root())
+            .expect("config")
+            .expect("questions are on");
+        plan_filing(&vault, &mut questions, input, now())
+            .expect("form")
+            .guard
+    };
+    let plain = input("dev:pair", None);
+    let read = guard(&plain);
+    // The answer has its own digest.
+    assert_eq!(guard(&input("dev:pair", Some("Another."))), read);
+    let guarded = |guard: &str| FileInput {
+        guard: Some(guard.to_owned()),
+        ..plain.clone()
+    };
+    let project = "---\nparent: \"[[home]]\"\ntype: \"[[project]]\"\n---\n";
+    fixture.write("tool.md", project);
+    let moved = DEV.replace(
+        "it? [type:: QUESTION] ^pair",
+        "it? [root:: [[tool]]] [type:: QUESTION] ^pair",
+    );
+    let before = fixture.records();
+    let error = fixture
+        .file(&guarded(&read), || fixture.write("dev.md", &moved))
+        .expect_err("another root");
+    assert_eq!((error.code, error.exit_code), ("form_changed", 3));
+    assert_eq!(fixture.records(), before);
+
+    let read = guard(&plain);
+    fixture
+        .file(&guarded(&read), || {})
+        .expect("the root it showed");
+    let error = fixture
+        .file(&guarded(&read), || {})
+        .expect_err("there is a record now");
+    assert_eq!(error.code, "form_changed");
+
+    let read = guard(&plain);
+    fixture.file(&guarded(&read), || {}).expect("unchanged");
+    let record = "question/how_do_i_pair_it.md";
+    let edited = format!("{}- Mine.\n", fixture.read(record));
+    fixture.write(record, &edited);
+    let error = fixture
+        .file(&guarded(&read), || {})
+        .expect_err("the record was edited");
+    assert_eq!(error.code, "form_changed");
+    assert_eq!(fixture.read(record), edited);
 }
 
 mod queue;

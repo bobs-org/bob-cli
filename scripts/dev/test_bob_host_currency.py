@@ -254,6 +254,7 @@ class HostCurrencyTest(unittest.TestCase):
         self.assertIn("choice-field-rules", proc.stdout)
         self.assertIn("root-albums", proc.stdout)
         self.assertIn("root-field", proc.stdout)
+        self.assertIn("question-decline", proc.stdout)
         self.assertIn("question-root", proc.stdout)
         self.assertIn("task-templates", proc.stdout)
         self.assertIn("vault-root-file", proc.stdout)
@@ -330,6 +331,23 @@ class HostCurrencyTest(unittest.TestCase):
             "--probe", "question-root",
             version="bob 0.8.0",
             failing_probe="question-root",
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed", failed.stdout)
+
+    def test_question_decline_probe(self) -> None:
+        passed = self.currency("--probe", "question-decline", version="bob 0.8.0")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertIn("file -l -d return note_edit", passed.stdout)
+
+        unknown = self.currency("--probe", "question", version="bob 0.8.0")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("question-decline ", unknown.stderr)
+
+        failed = self.currency(
+            "--probe", "question-decline",
+            version="bob 0.8.0",
+            failing_probe="question-decline",
         )
         self.assertEqual(failed.returncode, 1)
         self.assertIn("failed", failed.stdout)

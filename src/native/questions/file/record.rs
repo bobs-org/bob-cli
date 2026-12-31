@@ -62,7 +62,7 @@ impl TaskRef<'_> {
     }
 
     /// Whether `record` says that it answers this task.
-    fn is_answered_by(&self, path: &Path, contents: &str) -> bool {
+    pub(super) fn is_answered_by(&self, path: &Path, contents: &str) -> bool {
         contents.contains(self.block_id)
             && RecordText::parse(contents).links().any(|(line, link)| {
                 line.contains(ANSWERS) && self.is_target(path, link)

@@ -1,7 +1,8 @@
 //! The `bob questions` commands.
 //!
-//! `list` and `check` are read-only. `answer` writes one answer bullet and
-//! `file` an answer with its record, both under the vault lock, and like the
+//! `list` and `check` are read-only. `answer` writes one answer bullet,
+//! `decline` marks one as needing no record, and `file` writes an answer with
+//! its record, all under the vault lock, and like the
 //! `bob agents` writers they never sync or commit. The contract is
 //! `docs/questions.md`.
 
@@ -28,8 +29,10 @@ use crate::native::{
     task_log_stamp::task_log_stamp,
 };
 
+mod declining;
 mod filing;
 
+pub(crate) use declining::{decline_command, run_decline};
 pub(super) use filing::refuse_agent;
 pub(crate) use filing::{check_command, file_command, run_check, run_file};
 
@@ -395,7 +398,13 @@ fn unknown_author(warning: &AgentWarning) -> AgentsError {
 fn answered_count(scan: &QuestionScan) -> usize {
     scan.questions
         .iter()
-        .filter(|question| question.answer.is_some())
+        .filter(|question| {
+            let declined = question.state == QuestionState::Declined;
+            question
+                .answer
+                .as_ref()
+                .is_some_and(|answer| !(declined && answer.text.is_empty()))
+        })
         .count()
 }
 
@@ -404,6 +413,7 @@ fn state_label(state: QuestionState) -> &'static str {
         QuestionState::Unanswered => "○ unanswered",
         QuestionState::Answered => "● answered",
         QuestionState::Filed => "✓ filed",
+        QuestionState::Declined => "✓ no record",
         QuestionState::DuplicateAnswer => "! two answers",
     }
 }
@@ -412,7 +422,7 @@ fn paint_state(styler: &Styler, state: QuestionState, text: &str) -> String {
     match state {
         QuestionState::Unanswered => styler.dim(text),
         QuestionState::Answered => styler.green(text),
-        QuestionState::Filed => styler.cyan(text),
+        QuestionState::Filed | QuestionState::Declined => styler.cyan(text),
         QuestionState::DuplicateAnswer => styler.yellow(text),
     }
 }

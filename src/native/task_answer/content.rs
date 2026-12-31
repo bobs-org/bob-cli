@@ -1,4 +1,4 @@
-//! What an answer bullet says: its lead, text, details, record link, and
+//! What an answer bullet says: its lead, text, details, how it ends, and its
 //! digest, plus the bytes a writer puts there (`docs/questions.md`).
 //!
 //! Text written by a caller goes through [`inert_answer_text`] or
@@ -24,7 +24,33 @@ use crate::native::{
 /// writes a link with this alias.
 pub(crate) const RECORD_LINK_ALIAS: &str = "❓ record";
 
+/// What stands where the record link would be when Bryan closes a question
+/// without one. Only Bob writes it, after a `·`.
+const NO_RECORD: &str = "❓ no record";
+
 const DIGEST_PREFIX: &str = "sha256:";
+
+/// What stands after an answer's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnswerEnd<'a> {
+    /// Nothing: the question is not settled.
+    Open,
+    /// The link to its record, as [`render_record_link`] writes it.
+    Record(&'a str),
+    /// The mark of a question that needs no record.
+    NoRecord,
+}
+
+impl AnswerEnd<'_> {
+    /// The end with the `·` before it.
+    fn suffix(self) -> String {
+        match self {
+            Self::Open => String::new(),
+            Self::Record(link) => format!(" · {link}"),
+            Self::NoRecord => format!(" · {NO_RECORD}"),
+        }
+    }
+}
 
 /// Fewest hex digits a caller may pass as an answer digest.
 const DIGEST_MIN_HEX: usize = 12;
@@ -47,11 +73,13 @@ pub(crate) struct Answer {
     pub(crate) stamp: Option<String>,
     /// The agent that signed the lead. `None` means Bryan wrote it.
     pub(crate) signer: Option<String>,
-    /// The one-line answer, without its lead or record link.
+    /// The one-line answer, without its lead, record link, or mark.
     pub(crate) text: String,
     pub(crate) details: Vec<AnswerDetail>,
     /// The record link's bytes, exactly as they are in the note.
     pub(crate) record_link: Option<String>,
+    /// It ends in the mark that says it needs no record.
+    pub(crate) declined: bool,
     /// `sha256:` over the lead, text, and details ([`digest_matches`]).
     pub(crate) digest: String,
     /// A nested `#task` sits beneath the bullet, so its lines are not only
@@ -123,8 +151,8 @@ pub(crate) fn read_answer(
 fn read_bullet(lines: &[&str], scan: &NoteTaskScan, head: usize) -> Answer {
     let line = lines[head];
     let marker = marker_range(line).expect("an answer bullet has a marker");
-    let (lead_and_text, record_link) =
-        split_record_link(line[marker.end..].trim());
+    let (lead_and_text, record_link, declined) =
+        split_end(line[marker.end..].trim());
     let (stamp, signer, text) = split_lead(lead_and_text);
     let base = indent_len(line);
 
@@ -196,6 +224,7 @@ fn read_bullet(lines: &[&str], scan: &NoteTaskScan, head: usize) -> Answer {
         text: text.to_owned(),
         details,
         record_link: record_link.map(str::to_owned),
+        declined,
         digest: format!("{DIGEST_PREFIX}{}", hex::encode(hasher.finalize())),
         holds_task: !nested.is_empty(),
     }
@@ -222,13 +251,36 @@ fn split_lead(text: &str) -> (Option<String>, Option<String>, &str) {
     if let Some((stamp, signer)) = lead(text) {
         return (stamp, signer, strip_note_stamp(text).trim());
     }
-    // A lead whose text was deleted is still a lead.
-    if text.ends_with(" —")
-        && let Some((stamp, signer)) = lead(&format!("{text} x"))
-    {
+    // A lead without text is still a lead, with or without its dash.
+    let bare = text.strip_suffix(" —").unwrap_or(text);
+    if let Some((stamp, signer)) = lead(&format!("{bare} — x")) {
         return (stamp, signer, "");
     }
     (None, None, text)
+}
+
+/// Split the record link and the no-record mark off an answer's text. A
+/// bullet edited by hand can have both, in any order.
+fn split_end(text: &str) -> (&str, Option<&str>, bool) {
+    let (mut text, mut link, mut declined) = (text, None, false);
+    loop {
+        if !declined && let Some(before) = split_no_record(text) {
+            (text, declined) = (before, true);
+        } else if link.is_none()
+            && let (before, Some(found)) = split_record_link(text)
+        {
+            (text, link) = (before, Some(found));
+        } else {
+            return (text, link, declined);
+        }
+    }
+}
+
+/// The text before a trailing `· ❓ no record`. Without the `·` those words
+/// are part of the answer.
+fn split_no_record(text: &str) -> Option<&str> {
+    let before = text.strip_suffix(NO_RECORD)?.trim_end();
+    before.strip_suffix('·').map(str::trim_end)
 }
 
 /// Split a trailing `· [[target|❓ record]]` off an answer's text.
@@ -272,13 +324,14 @@ pub(crate) fn digest_matches(digest: &str, expected: &str) -> bool {
 }
 
 /// The bullet and its details, with no indentation on the first line.
-/// `text` and `details` are already inert, and `unit` indents a detail.
+/// `text` and `details` are already inert, and `unit` indents a detail. The
+/// lead of an answer without text has no dash.
 pub(crate) fn render_answer(
     minute: &str,
     signer: Option<&str>,
     text: &str,
     details: &[String],
-    record_link: Option<&str>,
+    end: AnswerEnd<'_>,
     unit: &str,
 ) -> String {
     let signer = signer
@@ -286,13 +339,12 @@ pub(crate) fn render_answer(
         .unwrap_or_default();
     // The lead is written here, never through the backdating stamp writer:
     // an answer such as `2027-01-05: the release` is text, not a date.
-    let mut block = format!(
-        "- {ANSWER_EMOJI}\u{FE0F} {ANSWER_LABEL} *{minute}{signer}* — {text}"
-    );
-    if let Some(link) = record_link {
-        block.push_str(" · ");
-        block.push_str(link);
+    let mut block =
+        format!("- {ANSWER_EMOJI}\u{FE0F} {ANSWER_LABEL} *{minute}{signer}*");
+    if !text.is_empty() {
+        block.push_str(&format!(" — {text}"));
     }
+    block.push_str(&end.suffix());
     for detail in details {
         block.push_str(&format!("\n{unit}- {detail}"));
     }
@@ -305,14 +357,23 @@ pub(crate) fn render_record_link(target: &str) -> String {
     format!("[[{target}|{RECORD_LINK_ALIAS}]]")
 }
 
-/// The answer bullet `line` with `link` as its only record link. The lead
-/// and the text keep their bytes. Any other line comes back unchanged.
-pub(crate) fn with_record_link(line: &str, link: &str) -> String {
+/// The answer bullet `line` with `end` in place of its record link and its
+/// mark. The lead and the text keep their bytes. Any other line comes back
+/// unchanged.
+pub(crate) fn with_end(line: &str, end: AnswerEnd<'_>) -> String {
     let Some(marker) = marker_range(line) else {
         return line.to_owned();
     };
-    let (text, _) = split_record_link(line[marker.end..].trim());
-    format!("{}{text} · {link}", &line[..marker.end])
+    let (text, ..) = split_end(line[marker.end..].trim());
+    let (head, text) = match split_lead(text) {
+        // Nothing follows the lead, so its dash goes.
+        (Some(_), _, "") => {
+            (&line[..marker.end], text.strip_suffix(" —").unwrap_or(text))
+        }
+        _ if text.is_empty() => (line[..marker.end].trim_end(), ""),
+        _ => (&line[..marker.end], text),
+    };
+    format!("{head}{text}{}", end.suffix())
 }
 
 /// An answer or detail as a person reads it, for places that are not
@@ -400,6 +461,10 @@ pub(crate) fn inert_answer_text(raw: &str) -> Result<String, LineProblem> {
         rest = span.end();
     }
     inert.push_str(&inert_plain(&raw[rest..]));
+    // Only Bob writes the no-record mark, so this one loses its `·`.
+    while let Some(before) = split_no_record(&inert) {
+        inert = format!("{before} {NO_RECORD}").trim_start().to_owned();
+    }
     Ok(inert)
 }
 

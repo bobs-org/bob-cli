@@ -658,6 +658,19 @@ pub(crate) const ENTRIES: &[Row] = &[
         slots: &[("LOCATOR", "task"), ("locator", "task")],
         invalidates: &["tasks"],
         ..writes(
+            "questions-decline",
+            &["questions", "decline"],
+            "Close without a record",
+            &["questions", "decline", "answer", "record", "none", "skip"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            60,
+        )
+    },
+    Row {
+        slots: &[("LOCATOR", "task"), ("locator", "task")],
+        invalidates: &["tasks"],
+        ..writes(
             "questions-file",
             &["questions", "file"],
             "File an answer",

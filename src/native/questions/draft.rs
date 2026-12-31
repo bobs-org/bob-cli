@@ -68,7 +68,7 @@ pub(crate) fn question_policy_for_draft(
 }
 
 /// The locator of the open question `^block_id` in the note at `relative`
-/// while its answer is not filed, and `None` for every other task.
+/// while it is not settled, and `None` for every other task.
 ///
 /// Every `!note:block-id` of a draft asks this, so an ordinary task costs one
 /// search of its note, and only a question is parsed.
@@ -94,7 +94,7 @@ pub(crate) fn unfiled_question(
         return None;
     }
     let answer = read_answer(&lines, &scan, task.line_index);
-    (questions.state(notes, relative, &answer) != QuestionState::Filed)
+    (!questions.state(notes, relative, &answer).is_settled())
         .then(|| requests::stable_key(relative, &scan, task, settings))
 }
 
@@ -223,7 +223,7 @@ impl DraftFiling {
             details: answer.details.clone(),
             root: given(&answer.root).map(str::to_owned),
             title: given(&answer.title).map(str::to_owned),
-            expect: None,
+            ..FileInput::default()
         };
         Self::plan(root, input, now)
     }

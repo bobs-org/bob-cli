@@ -634,9 +634,10 @@ Bob checks these restrictions **before** skipping a Done task or leaving a
   stays in review, and the closed task still fails the recurrence check.
 - Cancelled tasks return `invalid_value`. Reopen the task before accepting.
 
-A [question](questions.md#closing) whose answer is not filed returns
+A [question](questions.md#closing) that is not settled returns
 `question_answer_required`, and nothing changes. This covers the bound task and the
-subtasks that would close with it. File the answer, then accept again.
+subtasks that would close with it. File the answer or
+[decline its record](questions.md#declining), then accept again.
 
 While a [queued change](#queued) to the bound task is on its way, accept exits 1
 (`note_queue_pending`). Accept again after the next sync.
@@ -1131,7 +1132,7 @@ Each record carries:
 | `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. A well-formed named fence stays `present`; the machine is reported separately |
 | `todo_count`, `todos[]` | The [TODOs](task-todos.md) still in the task, as `{line, kind, header, text}` in document order; `0` and `[]` for a closed task. No digest depends on them |
-| `question` | For a [question task](questions.md#requests), its answer's `state`, `signer`, `stamp`, and `digest`, never the text; null for any other task |
+| `question` | For a [question task](questions.md#requests), its answer's `state` (`declined` when it needs no record), `signer`, `stamp`, and `digest`, never the text; null for any other task |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `waits_for[]` | What [holds the task's agent](#waiting-requests). Present only in schema 4 |
 | `flags` | `gmail` (a link to a [saved email](#email-reads) on the line or in a direct link-only bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
@@ -1720,7 +1721,7 @@ commands see.
 | --- | --- |
 | An anchor or claim is held or cannot be made yet | `requests` leaves its request out and says why in `warnings[]`. A targeted read still finds the task by any locator its note has |
 | You run `anchor`, `refuse`, or `bind` on such a task | Exit 1 (`note_queue_pending`). Answer it in [`bob conflicts`](conflicts.md) |
-| You answer, show, or file a question by a block ID that is held or cannot be made yet | Exit 1 (`note_queue_pending`) |
+| You answer, show, decline, or file a question by a block ID that is held or cannot be made yet | Exit 1 (`note_queue_pending`) |
 | You [file](questions.md#filing) a question that is still to get its queued block ID | Exit 1 (`note_queue_pending`). Try again after the next sync |
 | A bind by hand names a task with a queued change | Exit 1 (`note_queue_pending`), unless it [adopts](#claim) the queued claim |
 | Another claim of the task is still queued | Exit 2 (`request_conflict`), unless `-U` names its agent |
@@ -1848,7 +1849,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `run_logged` | 2 | `accept`, `redo`, or `update --resume` on a run that is filed in its task's [Agent Log](#logged) |
 | `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace`, or `drop --log` or `update --resume` while one is pending |
 | `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
-| `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
+| `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is neither filed nor declined |
 | `contributions_invalid` | 2 | `-j` is unreadable or not one of the [accepted shapes](#contributions-json) |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, `-U`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `--resume` lacks an active `-s` or `-q`, targets a manual note without a request, or combines with `--next` or `--log-settled`, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |

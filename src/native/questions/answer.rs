@@ -21,7 +21,7 @@ use crate::native::{
     task_answer::{
         content::{
             digest_matches, inert_answer_text, inert_detail_text,
-            parse_answer_digest, read_answer, render_answer, Answer,
+            parse_answer_digest, read_answer, render_answer, Answer, AnswerEnd,
             LineProblem, TaskAnswer,
         },
         DUPLICATE_ANSWER,
@@ -323,7 +323,10 @@ fn render(
         author.signer,
         &answer.text,
         &answer.details,
-        held.and_then(|held| held.record_link.as_deref()),
+        // A record outlives the answer it was filed with. A declined
+        // record was about the old answer only.
+        held.and_then(|held| held.record_link.as_deref())
+            .map_or(AnswerEnd::Open, AnswerEnd::Record),
         unit,
     );
     let write = match held {

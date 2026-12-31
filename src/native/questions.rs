@@ -12,10 +12,12 @@ mod answers_block;
 mod check;
 pub(crate) mod cli;
 pub(crate) mod close;
+mod decline;
 pub(crate) mod draft;
 mod file;
 pub(crate) mod lookup;
 pub(crate) mod nest;
+mod note_edit;
 mod vault;
 
 #[cfg(test)]

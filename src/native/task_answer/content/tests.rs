@@ -152,6 +152,7 @@ fn the_digest_follows_what_the_answer_says() {
     // Filing, moving, line endings, and the emoji's selector do not count.
     for same in [
         base.replace("Yes.", "Yes. · [[question/pair|❓ record]]"),
+        base.replace("Yes.", "Yes. · ❓ no record"),
         base.replace('\u{FE0F}', ""),
         base.replace("Why.", "Why.  "),
     ] {
@@ -199,7 +200,7 @@ fn a_rendered_answer_reads_back() {
         Some("athena.k3"),
         "2027-01-05: the release",
         &details,
-        Some("[[question/pair|❓ record]]"),
+        AnswerEnd::Record("[[question/pair|❓ record]]"),
         "\t",
     );
     assert_eq!(
@@ -238,6 +239,11 @@ fn text_is_inert_and_links_survive() {
         // Nobody can claim an answer is filed by typing the link.
         ("Yes. · [[q/x|❓ record]]", "Yes. · [[q/x]]"),
         ("Yes. · [[a::b|❓ record]]", "Yes. · [[a\\:\\:b]]"),
+        // Or that it needs none.
+        ("Yes. · ❓ no record", "Yes. ❓ no record"),
+        ("Yes. ·· ❓ no record", "Yes. ❓ no record"),
+        ("·❓ no record", "❓ no record"),
+        ("There is ❓ no record", "There is ❓ no record"),
     ] {
         assert_eq!(inert_answer_text(raw).as_deref(), Ok(inert), "{raw}");
         assert_eq!(inert_answer_text(inert).as_deref(), Ok(inert), "{raw}");
@@ -282,11 +288,98 @@ fn a_record_link_changes_nothing_else_on_the_bullet() {
             "- 🅰️ **ANSWER:** Yes. · [[question/gone|❓ record]]",
             "- 🅰️ **ANSWER:** Yes. · [[question/pair|❓ record]]",
         ),
+        (
+            "- 🅰️ **ANSWER:** Yes. · ❓ no record",
+            "- 🅰️ **ANSWER:** Yes. · [[question/pair|❓ record]]",
+        ),
         ("- An ordinary note.", "- An ordinary note."),
     ] {
-        assert_eq!(with_record_link(line, &link), linked);
-        assert_eq!(with_record_link(linked, &link), linked);
+        assert_eq!(with_end(line, AnswerEnd::Record(&link)), linked);
+        assert_eq!(with_end(linked, AnswerEnd::Record(&link)), linked);
     }
+}
+
+#[test]
+fn the_no_record_mark_reads_apart() {
+    let now = Some("2026-12-22 19:30");
+    for (body, text, stamp, link) in [
+        ("Yes. · ❓ no record", "Yes.", None, None),
+        (
+            "*2026-12-22 19:30* — Yes. · ❓ no record",
+            "Yes.",
+            now,
+            None,
+        ),
+        // The date of an answer without text is a stamp.
+        ("*2026-12-22 19:30* · ❓ no record", "", now, None),
+        ("*2026-12-22 19:30* — · ❓ no record", "", now, None),
+        ("· ❓ no record", "", None, None),
+        // Edited by hand: the link and the mark, in either order.
+        (
+            "Yes. · [[q/a|❓ record]] · ❓ no record",
+            "Yes.",
+            None,
+            Some("q/a"),
+        ),
+        (
+            "Yes. · ❓ no record · [[q/a|❓ record]]",
+            "Yes.",
+            None,
+            Some("q/a"),
+        ),
+    ] {
+        let answer = one(&under_task(&format!("- 🅰️ **ANSWER:** {body}")));
+        assert!(answer.declined, "{body}");
+        assert_eq!(answer.text, text, "{body}");
+        assert_eq!(answer.stamp.as_deref(), stamp, "{body}");
+        assert_eq!(answer.record_target(), link, "{body}");
+        assert_eq!(answer.is_blank(), text.is_empty(), "{body}");
+    }
+    for body in [
+        "❓ no record",
+        "Yes. ❓ no record",
+        "Yes. · ❓ no record at all",
+        "Yes. · `❓ no record`",
+        "Yes. · ❓ record",
+    ] {
+        let answer = one(&under_task(&format!("- 🅰️ **ANSWER:** {body}")));
+        assert!(!answer.declined, "{body}");
+        assert_eq!(answer.text, body);
+    }
+}
+
+#[test]
+fn the_no_record_mark_changes_nothing_else_on_the_bullet() {
+    for (line, marked) in [
+        (
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 a.b* — Run it.",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 a.b* — Run it. · ❓ no record",
+        ),
+        (
+            "- 🅰️ **ANSWER:** Yes. · [[question/gone|❓ record]]",
+            "- 🅰️ **ANSWER:** Yes. · ❓ no record",
+        ),
+        (
+            "- 🅰️ **ANSWER:** *2026-12-22 19:30* —",
+            "- 🅰️ **ANSWER:** *2026-12-22 19:30* · ❓ no record",
+        ),
+        ("- 🅰️ **ANSWER:**", "- 🅰️ **ANSWER:** · ❓ no record"),
+        ("- An ordinary note.", "- An ordinary note."),
+    ] {
+        assert_eq!(with_end(line, AnswerEnd::NoRecord), marked);
+        assert_eq!(with_end(marked, AnswerEnd::NoRecord), marked);
+    }
+    assert_eq!(
+        render_answer(
+            "2026-12-22 19:30",
+            None,
+            "",
+            &[],
+            AnswerEnd::NoRecord,
+            "\t"
+        ),
+        "- 🅰️ **ANSWER:** *2026-12-22 19:30* · ❓ no record"
+    );
 }
 
 #[test]
@@ -310,7 +403,14 @@ proptest! {
     fn any_answer_survives_a_round_trip(
         raw in r"[a-zA-Z0-9 #:^\[\]()|`%!·❓<>/*_\\-]{0,40}",
         extra in r"[a-zA-Z0-9 #:^\[\]()|`%!<>/*_\\-]{0,30}",
+        tail in "( ?·? ?❓ no record){0,2}",
+        declined: bool,
     ) {
+        let raw = raw + &tail;
+        let end = match declined {
+            true => AnswerEnd::NoRecord,
+            false => AnswerEnd::Open,
+        };
         let (Ok(text), Ok(detail)) =
             (inert_answer_text(&raw), inert_detail_text(&extra))
         else {
@@ -324,7 +424,7 @@ proptest! {
 
         let details = vec![detail];
         let block = render_answer(
-            "2026-12-22 19:30", Some("a.b"), &text, &details, None, "\t",
+            "2026-12-22 19:30", Some("a.b"), &text, &details, end, "\t",
         );
         prop_assert_eq!(block.lines().count(), 2);
         for line in block.lines() {
@@ -333,5 +433,6 @@ proptest! {
         let answer = one(&under_task(&block));
         prop_assert!(answer.says(&text, &details), "{:?}", answer);
         prop_assert_eq!(answer.record_link, None);
+        prop_assert_eq!(answer.declined, declined);
     }
 }

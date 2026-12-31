@@ -124,6 +124,16 @@ Bob recognizes these bytes on every task, whatever its type. The lead is a
 Bryan wrote it.
 [`bob questions answer`](questions.md#answering) writes it on a question task, and
 [`bob questions file`](questions.md#filing) files it as a record and adds the link.
+[`bob questions decline`](questions.md#declining) ends the bullet with a mark instead:
+
+```markdown
+	- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · ❓ no record
+	- 🅰️ **ANSWER:** *2026-12-30 14:05* · ❓ no record
+```
+
+The mark is the last thing on the row, after a `·`. Without that `·` the words are part
+of the answer. A bullet has a link or a mark, and writing one replaces the other. The
+second row has no answer text, so its lead has no dash. A lead alone is never read as text.
 
 A task holds at most one answer. A second one is reported as
 `duplicate_answer`. Tidy keeps both, and a writer that needs the answer
@@ -143,7 +153,7 @@ The answer belongs to its task, not to its notes:
 | [TODO counts](task-todos.md) | Never counts |
 
 Where an answer becomes a note, only the `🅰️ **ANSWER:**` marker goes. The
-stamp, text, record link, and details stay.
+stamp, text, record link or mark, and details stay.
 
 ### Bob's warnings {#warnings}
 

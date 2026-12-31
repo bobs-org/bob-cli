@@ -5,14 +5,21 @@
 //! write would change; it never writes. [`file_answer`] commits a complete
 //! plan in one guarded write, so a failure at any file leaves all of them as
 //! they were. The caller holds the vault lock.
+//!
+//! With [`FileInput::leave_note`] the write leaves the question's own note
+//! alone and returns that change, for Obsidian to make.
+
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::{
     album::{AnswerAlbum, ChosenRoot, FiledRecord, OfferedRoot, RootSource},
     answer::duplicate_answer,
     lookup::{QuestionLookup, TaskRoot},
+    note_edit::NoteEdit,
     vault::{Question, QuestionVault},
 };
 use crate::native::{
@@ -33,18 +40,22 @@ use crate::native::{
     },
     task_answer::content::{
         read_answer, readable_text, render_record_link, Answer, AnswerDetail,
-        TaskAnswer,
+        AnswerEnd, TaskAnswer,
     },
     task_log_stamp::task_log_stamp,
 };
-use merge::{note_with_answer, NewAnswer};
+use merge::with_block_id;
+pub(super) use merge::{note_with_answer, NewAnswer};
 use record::{record_fields, record_notes, Place, Planner, TaskRef};
 
 mod merge;
 mod record;
 
 /// How often one call plans again after a note changed under it.
-const MAX_ATTEMPTS: usize = 5;
+pub(super) const MAX_ATTEMPTS: usize = 5;
+
+/// Exit status when the vault is not as the caller read it.
+const EXIT_STALE_FORM: i32 = 3;
 
 /// One filing as the caller typed it. Everything but the locator is
 /// optional: the form says what is still missing.
@@ -60,6 +71,10 @@ pub(super) struct FileInput {
     pub(super) title: Option<String>,
     /// The digest of the answer the caller read, or `none`.
     pub(super) expect: Option<String>,
+    /// The [`Filing::guard`] of the form the caller read.
+    pub(super) guard: Option<String>,
+    /// Return the change to the question's note instead of writing it.
+    pub(super) leave_note: bool,
 }
 
 /// One thing a real run still needs.
@@ -151,22 +166,31 @@ pub(super) struct Filing {
     /// Empty when something is missing or nothing changes.
     pub(super) staged: Vec<StagedTextFile>,
     pub(super) deps: ReadDependencies,
+    /// Names the root and the record that the form shows, with the record's
+    /// text. The answer has its own digest.
+    pub(super) guard: String,
+    /// The change to the question's note that `leave_note` asks for. The
+    /// note is a read dependency then.
+    pub(super) note_edit: Option<NoteEdit>,
+    /// The block ID the question needs before `leave_note` can file it.
+    pub(super) id_edit: Option<NoteEdit>,
 }
 
-/// Keep the projection and its line map with the plan that used them.
-/// Each retry reads a fresh inventory, queue and album.
-pub(super) struct Attempt {
+/// The question a command names, and the notes it was found among.
+pub(super) struct Located {
+    /// Finds the question as `asked` has it.
     pub(super) vault: QuestionVault,
-    pub(super) filing: Filing,
+    pub(super) asked: ResolvedTask,
+    inventory: FilingInventory,
+    /// The queue, when no change in it can reach the question.
     skipped: Option<Queue>,
 }
 
-impl Attempt {
-    pub(super) fn plan(
+impl Located {
+    pub(super) fn find(
         vault: &QuestionVault,
         questions: &mut QuestionLookup,
-        input: &FileInput,
-        now: NaiveDateTime,
+        locator: &str,
     ) -> Result<Self, AgentsError> {
         // Folding the journals is independent of walking note paths.
         // Finish both before reading the task, within this attempt.
@@ -187,12 +211,38 @@ impl Attempt {
                 format!("cannot read the note queue: {error}"),
             )
         })?;
-        let (vault, asked, skipped) = vault.filing_task(
-            questions,
-            &input.locator,
-            inventory.live(),
-            queue,
-        )?;
+        let (vault, asked, skipped) =
+            vault.filing_task(questions, locator, inventory.live(), queue)?;
+        Ok(Self {
+            vault,
+            asked,
+            inventory,
+            skipped,
+        })
+    }
+}
+
+/// Keep the projection and its line map with the plan that used them.
+/// Each retry reads a fresh inventory, queue and album.
+pub(super) struct Attempt {
+    pub(super) vault: QuestionVault,
+    pub(super) filing: Filing,
+    skipped: Option<Queue>,
+}
+
+impl Attempt {
+    pub(super) fn plan(
+        vault: &QuestionVault,
+        questions: &mut QuestionLookup,
+        input: &FileInput,
+        now: NaiveDateTime,
+    ) -> Result<Self, AgentsError> {
+        let Located {
+            vault,
+            asked,
+            inventory,
+            skipped,
+        } = Located::find(vault, questions, &input.locator)?;
         let filing = plan_resolved(
             &mut None,
             Some(inventory),
@@ -237,11 +287,18 @@ impl Attempt {
             action,
             form: filing.form,
             question,
+            guard: filing.guard,
+            note_edit: filing.note_edit,
         })
     }
 }
 
 impl Filing {
+    /// Whether the question is filed exactly like this already.
+    pub(super) fn changes_nothing(&self) -> bool {
+        self.staged.is_empty() && self.note_edit.is_none()
+    }
+
     /// Describe the successful postimage, including any minted ID and the
     /// new record path. Never use projected bytes as the task's postimage.
     fn after_write(
@@ -301,6 +358,9 @@ pub(super) struct Filed {
     pub(super) action: FileAction,
     pub(super) form: Form,
     pub(super) question: Question,
+    pub(super) guard: String,
+    /// What `leave_note` left for the caller.
+    pub(super) note_edit: Option<NoteEdit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,7 +405,7 @@ pub(super) fn file_answer(
         let filing = &attempt.filing;
         refuse_incomplete(filing)?;
         before_write();
-        let action = FileAction::of(&filing.form, filing.staged.is_empty());
+        let action = FileAction::of(&filing.form, filing.changes_nothing());
         if action == FileAction::Unchanged {
             return attempt.finish(action, questions, now);
         }
@@ -375,6 +435,14 @@ pub(super) fn file_answer(
 /// Turn what a form still needs into a refusal that says how to give it.
 fn refuse_incomplete(filing: &Filing) -> Result<(), AgentsError> {
     let form = &filing.form;
+    if filing.id_edit.is_some() {
+        return Err(AgentsError::refused(
+            "block_id_required",
+            "--leave-note needs a question with a block ID, so that its \
+             record can link to it; make the id_edit of a dry run first"
+                .to_owned(),
+        ));
+    }
     if form.missing.is_empty() {
         return Ok(());
     }
@@ -470,7 +538,7 @@ fn plan_resolved(
     FILINGS_PLANNED.with(|planned| planned.set(planned.get() + 1));
     let found = vault.in_its_file(&asked)?;
     vault.agents().check_no_id_queued(&asked, &found)?;
-    let held = held_answer(&found)?;
+    let held = held_answer(&found, "files nothing")?;
     let block_id = match &found.task.block_id {
         Some(id) => id.clone(),
         None => mint_id(&found, vault.settings(), vault.agents())?,
@@ -531,6 +599,20 @@ fn plan_resolved(
             .unwrap_or_default(),
     );
     let choice = choose_root(album, input, record, of_task.as_ref().ok())?;
+    let guard = form_guard(&place, choice.as_ref(), &title);
+    if input.guard.as_ref().is_some_and(|read| *read != guard) {
+        return Err(AgentsError {
+            code: "form_changed",
+            message: "the root or the record changed since you read the \
+                      form; read it again with --dry-run, then pass the new \
+                      guard"
+                .to_owned(),
+            exit_code: EXIT_STALE_FORM,
+        });
+    }
+    let id_edit = (input.leave_note && found.task.block_id.is_none())
+        .then(|| NoteEdit::of(&found, &with_block_id(&found, &block_id)))
+        .flatten();
     let missing: Vec<Missing> = [
         answer.missing.then_some(Missing::Answer),
         choice.is_none().then_some(Missing::Root),
@@ -573,6 +655,9 @@ fn plan_resolved(
             locator,
             staged: Vec::new(),
             deps: ReadDependencies::default(),
+            guard,
+            note_edit: None,
+            id_edit,
         });
     };
 
@@ -595,8 +680,8 @@ fn plan_resolved(
         &found,
         held.as_ref(),
         &answer,
-        &link,
-        &block_id,
+        AnswerEnd::Record(&link),
+        Some(&block_id),
         &minute,
     )?;
 
@@ -626,8 +711,13 @@ fn plan_resolved(
             ),
         ));
     }
-    if note == found.contents {
-        deps.insert(found.relative.clone(), Some(note));
+    let mut note_edit = None;
+    if input.leave_note || note == found.contents {
+        // Without its ID the note is not yet the one this edit changes.
+        if id_edit.is_none() {
+            note_edit = NoteEdit::of(&found, &note);
+        }
+        deps.insert(found.relative.clone(), Some(found.contents.clone()));
     } else {
         staged.push(StagedTextFile {
             target,
@@ -657,19 +747,100 @@ fn plan_resolved(
         locator,
         staged,
         deps,
+        guard,
+        note_edit,
+        id_edit,
     })
 }
 
-/// The question's one answer. Filing works on a Done question too, because
-/// that is how a close without a record is repaired.
-fn held_answer(found: &ResolvedTask) -> Result<Option<Answer>, AgentsError> {
+/// A digest of what a form says about the root and the record. A record's
+/// own text is part of it, so an edit there counts as a change.
+fn form_guard(
+    place: &Place,
+    choice: Option<&RootChoice>,
+    title: &str,
+) -> String {
+    let (kind, record) = match place {
+        Place::Existing(record) => ("update", Some(record)),
+        Place::New(_) => ("create", None),
+        Place::Taken(_) => ("taken", None),
+        Place::NoFilename => ("no_filename", None),
+    };
+    let path = place.path().map(requests::slash_path).unwrap_or_default();
+    let root = choice.map(|choice| (&choice.root.note, &choice.root.link));
+    let (note, link) = root.map_or(("", ""), |(note, link)| (note, link));
+    let mut hasher = Sha256::new();
+    for part in [
+        kind,
+        &path,
+        note,
+        link,
+        record.map_or(title, |record| &record.title),
+        record.map_or("", |record| &record.contents),
+    ] {
+        hasher.update(part.len().to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The record of the question `found`: the one its answer links to, or one
+/// in the album's folder that says it answers this task. It needs no valid
+/// album, because a broken one still holds records.
+pub(super) fn filed_record(
+    root: &Path,
+    questions: &QuestionLookup,
+    found: &ResolvedTask,
+    block_id: Option<&str>,
+    held: Option<&Answer>,
+) -> Result<Option<PathBuf>, AgentsError> {
+    let index = &found.note_index;
+    if let Some(path) = held
+        .and_then(|held| questions.record_path(index, &found.relative, held))
+    {
+        return Ok(Some(path));
+    }
+    let Some(block_id) = block_id else {
+        return Ok(None);
+    };
+    let task = TaskRef {
+        index,
+        residence: &found.relative,
+        block_id,
+    };
+    let album = Path::new(questions.album());
+    for path in index.relative_paths() {
+        if path.parent() != Some(album) {
+            continue;
+        }
+        let contents =
+            std::fs::read_to_string(root.join(path)).map_err(|error| {
+                AgentsError::io(
+                    "io_error",
+                    format!("read {}: {error}", requests::slash_path(path)),
+                )
+            })?;
+        if task.is_answered_by(path, &contents) {
+            return Ok(Some(path.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
+/// The question's one answer. Filing and declining work on a Done question
+/// too, because that is how a close without either is repaired. `cancelled`
+/// says why a cancelled one is refused.
+pub(super) fn held_answer(
+    found: &ResolvedTask,
+    cancelled: &str,
+) -> Result<Option<Answer>, AgentsError> {
     let residence = requests::slash_path(&found.relative);
     if found.lane() == Lane::Cancelled {
         return Err(AgentsError::refused(
             "task_closed",
             format!(
                 "the question at {residence} line {} is cancelled, and a \
-                 cancelled question files nothing; reopen it first",
+                 cancelled question {cancelled}; reopen it first",
                 found.task.line_index + 1
             ),
         ));

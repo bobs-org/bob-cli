@@ -1064,6 +1064,14 @@ const QUESTIONS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "decline",
+        about: "Say that one question needs no record",
+        leaf: Leaf {
+            native_command: NativeCommand::QuestionsDecline,
+            script_command: None,
+        },
+    },
+    Member {
         name: "file",
         about: "File the answer of one question as a record",
         leaf: Leaf {
@@ -1092,6 +1100,7 @@ Examples:
   bob questions answer sase_bob:pair-gateway 'Use the app.' -r 1a2b3c4d5e6f
   bob questions file sase_bob:pair-gateway -d          Show the filing form
   bob questions file sase_bob:pair-gateway             File the answer
+  bob questions decline sase_bob:pair-gateway          Keep no record of it
   bob questions check                        Find answers that need repair
 
 See docs/questions.md for what counts as a question and how answers work.
@@ -1761,13 +1770,13 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "questions",
-        about: "List questions, write their answers, and file them",
+        about: "List questions, write their answers, and file or decline them",
         section: Section::TasksAndProjects,
         target: Target::Group(Group {
             members: QUESTIONS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Every `bob questions` command works on question tasks and their answers. Bare `bob questions` runs the read-only list. `answer` writes one answer bullet, and `file` files the answer as a record. Neither closes the task.",
+                "Every `bob questions` command works on question tasks and their answers. Bare `bob questions` runs the read-only list. `answer` writes one answer bullet, `file` files the answer as a record, and `decline` says that it needs none. None of them closes the task.",
             ),
             after_help: QUESTIONS_AFTER_HELP,
             usage: "bob questions [COMMAND]",
@@ -3607,6 +3616,7 @@ mod tests {
             NativeCommand::Projects,
             NativeCommand::QuestionsAnswer,
             NativeCommand::QuestionsCheck,
+            NativeCommand::QuestionsDecline,
             NativeCommand::QuestionsFile,
             NativeCommand::QuestionsList,
             NativeCommand::PropsShow,

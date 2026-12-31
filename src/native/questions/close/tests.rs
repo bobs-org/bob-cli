@@ -54,6 +54,15 @@ fn a_question_that_turns_done_needs_a_filed_answer() {
 }
 
 #[test]
+fn a_declined_question_may_turn_done() {
+    for body in ["Yes. · ❓ no record", "*2026-12-22 19:30* · ❓ no record"]
+    {
+        let declined = format!("{DONE}\t- 🅰️ **ANSWER:** {body}\n");
+        assert!(unfiled(&[("dev.md", OPEN, &declined)]).is_empty(), "{body}");
+    }
+}
+
+#[test]
 fn a_record_written_in_the_same_run_counts_as_filed() {
     let filed = format!(
         "{DONE}\t- 🅰️ **ANSWER:** Yes. · [[question/pair|❓ record]]\n"

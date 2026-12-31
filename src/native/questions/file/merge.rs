@@ -17,13 +17,13 @@ use crate::native::{
     note_stamp::strip_note_stamp,
     task_answer::content::{
         digest_matches, inert_answer_text, readable_text, render_answer,
-        with_record_link, Answer, AnswerDetail,
+        with_end, Answer, AnswerDetail, AnswerEnd,
     },
     task_block_layout::{self, child_indent},
 };
 
 /// The answer after this filing.
-pub(super) struct NewAnswer {
+pub(in super::super) struct NewAnswer {
     /// Inert, in one line. Empty when nobody has answered.
     pub(super) text: String,
     source: AnswerSource,
@@ -43,7 +43,7 @@ impl NewAnswer {
     /// `--answer` wins. Without it the task's text counts, unless the
     /// record says something else: the record is the living copy, so the
     /// form starts from it and the caller chooses.
-    pub(super) fn merge(
+    pub(in super::super) fn merge(
         held: Option<&Answer>,
         record: Option<&FiledRecord>,
         input: &FileInput,
@@ -121,6 +121,19 @@ impl NewAnswer {
             added,
             difference,
         })
+    }
+
+    /// This answer without a record. A bullet that has no text, but has
+    /// details or is declined already, keeps its lead too.
+    pub(in super::super) fn keeping_lead_of(
+        mut self,
+        held: Option<&Answer>,
+    ) -> Self {
+        self.text_stays |= self.text.is_empty()
+            && held.is_some_and(|held| {
+                held.stamp.is_some() && (held.declined || !held.is_blank())
+            });
+        self
     }
 
     /// The lead of the text after this filing. Text that is new on the task
@@ -203,22 +216,25 @@ fn check_expected(
     }
     Err(stale_answer(
         "the answer changed since you read it",
-        "read the form again with --dry-run, then file with the new digest",
+        "read it again with --dry-run, then pass the new digest",
     ))
 }
 
-/// The question's note with `answer` on the task, linked to its record.
-/// Every byte that this filing does not change stays.
-pub(super) fn note_with_answer(
+/// The question's note with `answer` on the task, and `end` after its text.
+/// `block_id` is for a task that has none. Every other byte stays.
+pub(in super::super) fn note_with_answer(
     vault: &QuestionVault,
     found: &ResolvedTask,
     held: Option<&Answer>,
     answer: &NewAnswer,
-    link: &str,
-    block_id: &str,
+    end: AnswerEnd<'_>,
+    block_id: Option<&str>,
     minute: &str,
 ) -> Result<String, AgentsError> {
-    let contents = with_block_id(found, block_id);
+    let contents = match block_id {
+        Some(id) => with_block_id(found, id),
+        None => found.contents.clone(),
+    };
     let indent = child_indent(&line_spans(&contents), &found.task);
     let unit = indent
         .strip_prefix(found.task.indentation.as_str())
@@ -226,7 +242,7 @@ pub(super) fn note_with_answer(
         .unwrap_or("\t");
     let rows = answer.added_rows(minute);
     let bullet = |details: &[String]| {
-        render_answer(minute, None, &answer.text, details, Some(link), unit)
+        render_answer(minute, None, &answer.text, details, end, unit)
     };
     let Some(held) = held else {
         return task_block_layout::insert_answer(
@@ -247,7 +263,7 @@ pub(super) fn note_with_answer(
     let ending = ending.to_owned();
     let indent = line[..indent_len(line)].to_owned();
     lines[head] = match answer.text_stays {
-        true => format!("{}{ending}", with_record_link(line, link)),
+        true => format!("{}{ending}", with_end(line, end)),
         false => format!("{indent}{}{ending}", bullet(&[])),
     };
     insert_rows(&mut lines, held, &format!("{indent}{unit}"), &rows);
@@ -295,7 +311,7 @@ fn insert_rows(
 }
 
 /// The note with ` ^id` on the task's line, when it had no block ID.
-fn with_block_id(found: &ResolvedTask, block_id: &str) -> String {
+pub(super) fn with_block_id(found: &ResolvedTask, block_id: &str) -> String {
     if found.task.block_id.is_some() {
         return found.contents.clone();
     }

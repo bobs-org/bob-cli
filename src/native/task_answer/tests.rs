@@ -47,6 +47,10 @@ fn an_answer_becomes_a_stamped_note() {
         "\t- *2026-12-22 19:30* — Yes. · [[question/q|❓ record]]\r\n\t\t- Detail.\r\n"
     );
     assert_eq!(answer_as_note("- 🅰️ **ANSWER:** Yes."), "- Yes.");
+    assert_eq!(
+        answer_as_note("- 🅰️ **ANSWER:** *2026-12-22 19:30* · ❓ no record"),
+        "- *2026-12-22 19:30* · ❓ no record"
+    );
 }
 
 #[test]

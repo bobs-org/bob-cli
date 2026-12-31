@@ -847,6 +847,49 @@ pairs at the fixed time, `parse-plain` p95 went from 12.73 to 12.30 ms and
 `dry-run-plain` from 18.95 to 19.19 ms. Their output matched byte for byte.
 These are Athena results. The Mac budgets still need a run on the Mac.
 
+### Declining a record (bob-cli-1az.1.2)
+
+`bob questions decline -d` reads the question's note and, when the answer has no
+record link, the notes in the album's folder. It never loads the vault snapshot, so it
+takes about a third as long as the filing form.
+
+Both rows use a scratch clone of the vault with 10,040 Markdown files on Athena, a warm
+cache, and nearest ranks over 30 runs. The load average was about 30.
+
+| `questions decline -d` | p50 / p95 (ms) |
+| --- | ---: |
+| Nothing queued | 30.4 / 33.2 |
+| One unrelated change queued | 70.4 / 78.4 |
+
+**The 60 ms target holds only with an empty queue.** With a change queued, Bob also folds
+the conflict history to learn whether that change is held. That costs the other 40 ms,
+in the filing form too.
+
+The filing form and the bare close did not slow down. Each row is 20 runs per binary in
+randomized order, with one change queued, against `adf243e9b`:
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `questions file -d` | 211.0 / 240.5 | 211.4 / 261.8 | +8.9% |
+| `capture -d '!qbench:bench'` (question) | 668.2 / 708.1 | 656.8 / 729.7 | +3.1% |
+
+**The capture controls passed the 20% p95 gate.** These pool two `bench_capture` passes
+of 15 runs in reversed binary order. Output sizes matched on every row. The host was
+busy, which shows in the p95 of the short rows.
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `complete-caret` | 35.2 / 52.9 | 34.8 / 61.1 | +15.4% |
+| `complete-hash` | 20.2 / 32.7 | 15.1 / 18.5 | -43.4% |
+| `dry-run-link` | 112.2 / 129.4 | 93.0 / 126.7 | -2.1% |
+| `dry-run-plain` | 14.8 / 31.8 | 15.5 / 34.2 | +7.6% |
+| `dry-run-routed` | 42.1 / 63.7 | 42.9 / 64.4 | +1.1% |
+| `parse-link` | 11.6 / 23.4 | 9.9 / 11.1 | -52.5% |
+| `parse-plain` | 10.0 / 27.4 | 9.7 / 15.6 | -43.0% |
+| `parse-typed` | 13.4 / 28.6 | 12.5 / 13.6 | -52.4% |
+
+These are Athena results. The Mac budgets still need a run on the Mac.
+
 ### Answer in a draft (bob-cli-13r.1.7)
 
 [Bullets under `!note:block-id`](../questions.md#drafts) are the only drafts that cost

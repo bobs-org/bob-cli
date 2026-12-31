@@ -67,9 +67,10 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob logs`](logs.md) | List and search phrase history from task logs and Gap Notes |
 | [`bob logs list`](logs.md#bob-logs-list) | List reusable phrases from task logs and Gap Notes (default) |
 | [`bob projects`](projects.md) | List and sync project notes via their ^prj tasks |
-| [`bob questions`](questions.md) | List questions, write their answers, and file them |
+| [`bob questions`](questions.md) | List questions, write their answers, and file or decline them |
 | [`bob questions answer`](questions.md#bob-questions-answer) | Write the answer of one open question |
 | [`bob questions check`](questions.md#bob-questions-check) | Find questions whose answers were not filed properly |
+| [`bob questions decline`](questions.md#bob-questions-decline) | Say that one question needs no record |
 | [`bob questions file`](questions.md#bob-questions-file) | File the answer of one question as a record |
 | [`bob questions list`](questions.md#bob-questions-list) | List open questions, answered ones first (default) |
 | [`bob relations`](relations.md) | List, describe, hide, unhide, and rename relation labels |
@@ -242,7 +243,7 @@ Tasks and projects:
   agents       Bind agents; list requests; list, show, and update agent notes
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
-  questions    List questions, write their answers, and file them
+  questions    List questions, write their answers, and file or decline them
   relations    List, describe, hide, unhide, and rename relation labels
   tags         List the task tags `%o:` and the Task Card can write
   task         Task maintenance: archive, merge, move, reconcile, reroll, split,

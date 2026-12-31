@@ -36,9 +36,10 @@ pub(crate) fn check_command() -> ClapCommand {
         .about("Find questions whose answers were not filed properly")
         .long_about(
             "Check every question in the vault, archived ones included: Done \
-             questions with no record, record links that reach no record, \
-             and questions with more than one answer. Each problem comes \
-             with the command that fixes it; fill in the words in capitals. \
+             questions that were neither filed nor declined, record links \
+             that reach no record, and questions with more than one answer. \
+             Each problem comes with the command that fixes it; fill in the \
+             words in capitals. \
              The command is read-only.",
         )
         .after_help(format!(
@@ -83,7 +84,9 @@ pub(crate) fn file_command() -> ClapCommand {
              under its root, and never makes a second one. --dry-run shows \
              the form: the answer, the root, the record, and what is still \
              missing. Agents cannot file answers; they use `bob questions \
-             answer`.",
+             answer`.\n\n\
+             --leave-note is for Obsidian: Bob writes the record and returns \
+             the change to the question's note instead of making it.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -103,7 +106,7 @@ pub(crate) fn file_command() -> ClapCommand {
              queued change is in the way\n  \
              2  usage or configuration error, not a question, or something \
              is still missing\n  \
-             3  --expect does not match the current answer\n\n\
+             3  --expect or --guard does not match the vault any more\n\n\
              See docs/questions.md."
         ))
         .disable_help_flag(true)
@@ -130,7 +133,27 @@ pub(crate) fn file_command() -> ClapCommand {
                 ),
         )
         .arg(format_arg())
+        .arg(
+            Arg::new("guard")
+                .long("guard")
+                .short('g')
+                .value_name("GUARD")
+                .help(
+                    "Refuse unless the root and the record are the ones that \
+                     a dry run with this guard showed",
+                ),
+        )
         .arg(help_arg())
+        .arg(
+            Arg::new("leave-note")
+                .long("leave-note")
+                .short('l')
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Write everything but the question's note, and return \
+                     that change as note_edit",
+                ),
+        )
         .arg(
             text("note", 'n', "TEXT")
                 .action(ArgAction::Append)
@@ -205,6 +228,8 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
         root: text("root"),
         title: text("title"),
         expect: text("expect"),
+        guard: text("guard"),
+        leave_note: matches.get_flag("leave-note"),
     };
     let vault = open_vault(matches)?;
     let mut questions = load_questions(&vault)?.ok_or_else(questions_off)?;
@@ -216,48 +241,62 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
         let Attempt { vault, filing, .. } =
             Attempt::plan(&vault, &mut questions, &input, now)?;
         let question = vault.describe(&questions, &filing.asked, now.date());
-        let human = form_text(&filing.form, &question, &styler);
-        return Ok(Output::done(
-            json!({
-                "ok": true,
-                "schema_version": SCHEMA_VERSION,
-                "dry_run": true,
-                "question": question,
-                "form": filing.form,
-            }),
-            human,
-        ));
+        let mut human = form_text(&filing.form, &question, &styler);
+        let mut json = json!({
+            "ok": true,
+            "schema_version": SCHEMA_VERSION,
+            "dry_run": true,
+            "question": question,
+            "form": filing.form,
+            "guard": filing.guard,
+        });
+        if input.leave_note {
+            json["note_edit"] = json!(filing.note_edit);
+            json["id_edit"] = json!(filing.id_edit);
+            if filing.id_edit.is_some() || filing.note_edit.is_some() {
+                human.push_str(&left_text(&question, &styler));
+            }
+        }
+        return Ok(Output::done(json, human));
     }
     let _lock = vault.lock()?;
     let now = bob_env::current_datetime();
     let filed = file_answer(&vault, &mut questions, &input, now, || {})?;
     let question = filed.question;
-    let human = filed_text(filed.action, &filed.form, &question, &styler);
-    Ok(Output::done(
-        json!({
-            "ok": true,
-            "schema_version": SCHEMA_VERSION,
-            "dry_run": false,
-            "changed": filed.action != FileAction::Unchanged,
-            "action": filed.action.as_str(),
-            "question": question,
-            "form": filed.form,
-        }),
-        human,
-    ))
+    let mut human = filed_text(filed.action, &filed.form, &question, &styler);
+    let mut json = json!({
+        "ok": true,
+        "schema_version": SCHEMA_VERSION,
+        "dry_run": false,
+        "changed": filed.action != FileAction::Unchanged,
+        "action": filed.action.as_str(),
+        "question": question,
+        "form": filed.form,
+        "guard": filed.guard,
+    });
+    if input.leave_note {
+        json["note_edit"] = json!(filed.note_edit);
+        if filed.note_edit.is_some() {
+            human.push_str(&left_text(&question, &styler));
+        }
+    }
+    Ok(Output::done(json, human))
 }
 
 /// Filing says Bryan accepts the answer, so an agent cannot do it.
 pub(in crate::native::questions) fn refuse_agent() -> Result<(), AgentsError> {
+    refuse_agent_who(
+        "agents cannot file answers, because filing means Bryan accepts \
+         one; write yours with `bob questions answer` and leave the \
+         question open",
+    )
+}
+
+/// Refuse a run by an agent, or by someone Bob cannot name.
+pub(super) fn refuse_agent_who(message: &str) -> Result<(), AgentsError> {
     let (agent, warnings) = resolve_agent_for_records();
     if agent_present(agent.as_ref(), &warnings) {
-        return Err(AgentsError::refused(
-            "agent_refused",
-            "agents cannot file answers, because filing means Bryan accepts \
-             one; write yours with `bob questions answer` and leave the \
-             question open"
-                .to_owned(),
-        ));
+        return Err(AgentsError::refused("agent_refused", message.to_owned()));
     }
     match warnings.first() {
         Some(warning) => Err(unknown_author(warning)),
@@ -271,7 +310,7 @@ fn check_text(report: &CheckReport, styler: &Styler) -> String {
     let mut out = String::new();
     match report.problems.len() {
         0 => out.push_str(&format!(
-            "{} every finished question has its record\n",
+            "{} every finished question has its record or needs none\n",
             styler.success_prefix(false)
         )),
         1 => out.push_str(&format!("{}\n", styler.bold("1 problem"))),
@@ -291,6 +330,13 @@ fn check_text(report: &CheckReport, styler: &Styler) -> String {
             styler.dim("fix"),
             styler.cyan(&problem.fix),
         ));
+        if let Some(decline) = &problem.decline {
+            out.push_str(&format!(
+                "    {}  {}\n",
+                styler.dim("or"),
+                styler.cyan(decline)
+            ));
+        }
     }
     for warning in &report.warnings {
         out.push_str(&format!("{}: {warning}\n", styler.warning_prefix()));
@@ -407,6 +453,17 @@ fn form_text(form: &Form, question: &Question, styler: &Styler) -> String {
         out.push_str(&format!("  - {need}\n"));
     }
     out
+}
+
+/// What `--leave-note` leaves for the caller to change.
+fn left_text(question: &Question, styler: &Styler) -> String {
+    format!(
+        "  {}\n",
+        styler.dim(&format!(
+            "{} is left for you to change; -f json has the change.",
+            question.note
+        ))
+    )
 }
 
 /// The roots to pick from, by title, with the note name to type for each.
