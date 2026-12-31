@@ -134,6 +134,16 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Lines: 28
 - Approx. tokens: 373
 
+### `sase/memory/compiling_bob.md`
+
+- Type: `reference`
+- Parent: `AGENTS.md`
+- Description: Read before building or checking `bob_cli`. Do not compile on the 8 GB
+  MacBook (`hypnos`), even over SSH. Use the installed `bob` or build on athena or
+  apollo (16 GB or more recommended).
+- Lines: 22
+- Approx. tokens: 242
+
 ### `sase/memory/docs.md`
 
 - Type: `reference`
@@ -160,8 +170,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
   types and tiers, the status lifecycle agents must never hand-edit, task-bead triage,
   phase-bead description prefixes, and non-cascading close, resolution, and note
   semantics.
-- Lines: 161
-- Approx. tokens: 2210
+- Lines: 162
+- Approx. tokens: 2211
 
 ### `sase/memory/sase_sizes.md`
 
@@ -174,12 +184,12 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 
 ## Statistics
 
-- Total notes: 10
+- Total notes: 11
 - Core notes: 2
-- Reference notes: 5
+- Reference notes: 6
 - Web descriptor notes: 3
-- Total lines: 1428
-- Total approx. tokens: 22675
+- Total lines: 1451
+- Total approx. tokens: 22918
 
 ## Commands
 

@@ -113,11 +113,14 @@ memory files directly.
 
 1. **`sase/memory/cli_rules.md`** - Read anytime new CLI subcommands or options are
    added.
-2. **`sase/memory/docs.md`** - Read before changing docs/, mkdocs.yml, tools/docs,
+2. **`sase/memory/compiling_bob.md`** - Read before building or checking `bob_cli`. Do
+   not compile on the 8 GB MacBook (`hypnos`), even over SSH. Use the installed `bob` or
+   build on athena or apollo (16 GB or more recommended).
+3. **`sase/memory/docs.md`** - Read before changing docs/, mkdocs.yml, tools/docs,
    README front doors, or user-visible CLI help.
-3. **`sase/memory/sase_artifacts.md`** - Read before creating, consuming, resolving,
+4. **`sase/memory/sase_artifacts.md`** - Read before creating, consuming, resolving,
    linking, or managing retention for SASE artifact references and indexed files.
-4. **`sase/memory/sase_beads.md`** - Read before creating, updating, closing, or
+5. **`sase/memory/sase_beads.md`** - Read before creating, updating, closing, or
    querying sase beads — bead types and tiers, the status lifecycle agents must never
    hand-edit, task-bead triage, phase-bead description prefixes, and non-cascading
    close, resolution, and note semantics.
