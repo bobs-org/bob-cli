@@ -10,8 +10,9 @@ summary:
   stays open-only.
 metadata:
   scope: project
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-21
+  superseded_by: decisions:duplicate-inserts-a-checked-copy
 ---
 
 *Accepted · project*
@@ -81,3 +82,6 @@ decisions; bob-cli `c06fb5b2e`, `10e312a5a`; bob-plugins `6ff32a90`, `36acd181`,
 Links [[decisions:mac-capture-is-a-thin-client]],
 [[decisions:capture-keystrokes-have-latency-budgets]],
 [[decisions:task-lines-carry-birth-and-close-minutes]].
+
+Superseded in part: only the closed list of eligible pickers. Mac Capture's Duplicate
+card is eligible too; see [[decisions:duplicate-inserts-a-checked-copy]].

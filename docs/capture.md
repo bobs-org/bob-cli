@@ -13357,7 +13357,7 @@ The two flags are mutually exclusive. Without either flag,
 
 **Eligible (Open default ⇄ Closed on toggle):** Obsidian Task Card Links to
 (`l`) and Linked from (`⇧L`); Obsidian `((` Task Wikilink Modal; Obsidian
-`((` prose LINK bands; Mac `Ctrl-F` Go To · Tasks, `((` Draft Task Wikilink,
+`((` prose LINK bands; Mac `Ctrl-F` Go To · Tasks and `⌘D` Duplicate, `((` Draft Task Wikilink,
 `~` / `=` Links To, `~~` Linked From; Mac Pull-In reason `((` bands.
 
 **Open-only (no toggle, no silent merge):** Mac `&` and Obsidian Depends on
