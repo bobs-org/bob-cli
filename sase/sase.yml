@@ -1,4 +1,6 @@
 is_sase_managed: true
+roles:
+  worker: { weight: 4 }
 repos:
   linked:
     - name: bob-plugins
