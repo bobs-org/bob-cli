@@ -12,9 +12,9 @@
 # replaces older ones. Every job works on master's tip when `needed` ran, not
 # on the commit that triggered the run.
 #
-# GitHub drops a job that gets no macOS runner within 15 minutes. `retry` then
-# starts a new run, a few times at most. A build that fails on a runner does not
-# retry.
+# GitHub drops a job that gets no macOS runner, after 15 minutes or, on a bad day,
+# more than an hour. `retry` then starts a new run, a few times at most. A build
+# that fails on a runner does not retry.
 #
 # scripts/lib/ci_build holds the logic shared with the installer.
 #

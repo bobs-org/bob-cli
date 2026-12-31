@@ -1,0 +1,42 @@
+# Rerun macOS jobs on master that GitHub cancelled because no runner was free.
+#
+# tools/ci/rerun_missed.py decides. It reruns only when every bad job never got a
+# runner, GitHub's annotation says so, and nothing newer replaces the run. A job that
+# failed on a runner is never rerun. It gives up after four reruns.
+#
+# This is a workflow of its own because a run cannot rerun itself, and because the
+# release train calls macos.yml with fewer permissions than a rerun needs.
+#
+# Action pins match ci.yml.
+name: Rerun missed jobs
+
+on:
+  workflow_run:
+    workflows: [macOS]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: rerun
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Check out master
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: master
+
+      - name: Rerun the jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 -B tools/ci/rerun_missed.py "$RUN_ID"

@@ -22,6 +22,21 @@ through workflow_call. Only `ci.yml` accepts full, a boolean that defaults to fa
 
 A busy master can therefore skip macOS for a commit, but always tests its latest one.
 
+### Missed macOS runners
+
+GitHub sometimes cancels a macOS job because no runner was free. The run then ends red
+without testing anything. `rerun-missed.yml` starts after each macOS run on master and
+reruns only the missed jobs, on the same commit, up to four times.
+`tools/ci/rerun_missed.py` decides, and leaves the run alone when:
+
+- a job failed, timed out, or was cancelled after it started;
+- GitHub's annotation does not confirm the missing runner;
+- a newer run exists, or master has moved on.
+
+Pass `--dry-run` and a run ID to see its decision for any finished run. It does not cover
+the release train; see [Recover a failed
+release](releases/recover-a-failed-release.md#a-macos-runner-was-never-acquired).
+
 ## Jobs
 
 | Workflow | Job | Checks | Local equivalent |
