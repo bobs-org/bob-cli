@@ -107,6 +107,21 @@ impl QuestionAnswer {
         fields
     }
 
+    /// The given fields, for a caller that moves their ranges. The pattern
+    /// names every field, so a new one cannot be forgotten.
+    pub(crate) fn fields_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut RecordFieldInput> {
+        let Self {
+            answer,
+            root,
+            title,
+            record,
+            details: _,
+        } = self;
+        [answer, root, title, record].into_iter().flatten()
+    }
+
     /// Whether the question is finished without a record.
     pub(crate) fn declines(&self) -> bool {
         given(&self.record) == Some(NO_RECORD_VALUE)

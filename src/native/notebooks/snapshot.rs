@@ -774,6 +774,8 @@ pub(crate) fn first_alias(contents: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
@@ -821,24 +823,37 @@ mod tests {
         ]);
         let root = vault.path();
         let note = Path::new("work.md");
-        let load = || FilingInventory::discover(root).load(root);
+        let kind = || {
+            let snapshot = FilingInventory::discover(root).load(root);
+            snapshot.files[note].lite.kind
+        };
+        let file = || {
+            let vaults = cache.path().join("bob-cli/vault-cache");
+            let dir = fs::read_dir(vaults).ok()?.next()?.ok()?.path();
+            Some(dir.join(format!("{SNAPSHOT_NAMESPACE}.json")))
+        };
+        let cached = || fs::read(file()?).ok();
+        // A load skips its write while another test holds the lock that
+        // admits cache writes, so load until the cache is filled.
+        let fill = |expected: LiteKind| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                assert_eq!(kind(), expected);
+                match cached() {
+                    Some(bytes) if bytes != b"invalid" => return bytes,
+                    _ => assert!(Instant::now() < deadline, "no cache"),
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
         fs::write(root.join(note), "# One").unwrap();
-        assert_eq!(load().files[note].lite.kind, LiteKind::Untyped);
-        let dir = fs::read_dir(cache.path().join("bob-cli/vault-cache"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        let file = dir.join(format!("{SNAPSHOT_NAMESPACE}.json"));
-        let cold = fs::read(&file).unwrap();
+        let cold = fill(LiteKind::Untyped);
         fs::write(root.join(note), "---\ntype: \"[[area]]\"\n---\n# Two")
             .unwrap();
-        assert_eq!(load().files[note].lite.kind, LiteKind::Area);
-        assert_eq!(fs::read(&file).unwrap(), cold);
-        fs::write(&file, "invalid").unwrap();
-        assert_eq!(load().files[note].lite.kind, LiteKind::Area);
-        assert!(fs::read(&file).unwrap().len() > 7);
+        assert_eq!(kind(), LiteKind::Area);
+        assert_eq!(cached().unwrap(), cold);
+        fs::write(file().unwrap(), "invalid").unwrap();
+        fill(LiteKind::Area);
     }
 
     #[test]

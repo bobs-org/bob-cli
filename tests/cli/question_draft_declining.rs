@@ -384,3 +384,29 @@ fn took_and_waiting_reports_work_as_with_a_record() {
     let day = bob.read("2026/20261222.md");
     assert!(day.contains("- [x] (**"), "{day}");
 }
+
+#[test]
+fn a_question_leaves_a_bulk_draft_with_its_bullets() {
+    let bob = bob("draft-no-split");
+    for bullets in [
+        "- record:: no",
+        "- answer:: Use the app.\n- record:: no",
+        "- answer:: Use the app.\n- root:: dev\n- title:: Pairing",
+    ] {
+        let question = format!("!dev:pair\n{bullets}");
+        let draft = format!("Buy milk\n\n{question}\n\nBuy bread");
+        for (caret, item, rest) in [
+            ("milk", "Buy milk", format!("{question}\n\nBuy bread")),
+            ("pair", &question, "Buy milk\n\nBuy bread".to_owned()),
+            ("bread", "Buy bread", format!("Buy milk\n\n{question}")),
+        ] {
+            let caret = draft.find(caret).expect("a caret").to_string();
+            let args = ["capture-split", "-f", "json", "-c", &caret, &draft];
+            let output = bob.run_as(None, &args);
+            assert_success(&output);
+            let split = parse(&output);
+            assert_eq!(split["item"]["text"], item, "{draft}");
+            assert_eq!(split["rest"]["text"], rest, "{draft}");
+        }
+    }
+}

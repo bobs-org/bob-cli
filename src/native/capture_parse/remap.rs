@@ -360,11 +360,7 @@ impl Remap<'_> {
                 answer: Some(answer),
                 ..
             } => {
-                for field in
-                    [&mut answer.answer, &mut answer.root, &mut answer.title]
-                        .into_iter()
-                        .flatten()
-                {
+                for field in answer.fields_mut() {
                     self.field(field)?;
                 }
             }
