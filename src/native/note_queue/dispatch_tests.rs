@@ -476,6 +476,38 @@ fn is_spoken_for(claim: &Queued) {
     }
 }
 
+#[test]
+fn a_draft_follows_a_moved_request_but_prefers_its_original_note() {
+    let before = format!("{BED} ^weed-bed");
+    let operation = Operation::RefuseTask(RefuseTask {
+        before: before.clone(),
+        after: format!("{before}\n\t- ⚠️ AGENT: busy · wait"),
+        intent_digest: digest(&before),
+        twin: None,
+        row: Some("busy · wait".to_string()),
+    });
+    for moved in [false, true] {
+        let original = format!("{before}\n");
+        // A longer ID in the old note is only a prefix match.
+        let other = format!("{before}-2\n");
+        let vault = garden(if moved { &other } else { &original });
+        vault.put("shed.md", &original);
+        vault.append(&[change(
+            "q-refuse",
+            &[],
+            Some("weed-bed"),
+            operation.clone(),
+        )]);
+        let full = Projection::read(&vault.root, &vault.env).unwrap();
+        let draft = Projection::for_draft(&vault.root, &vault.env).unwrap();
+        let path = if moved { "shed.md" } else { "garden.md" };
+        assert!(full.text(path).unwrap().contains("busy · wait"));
+        for note in ["garden.md", "shed.md"] {
+            assert_eq!(draft.text(note), full.text(note));
+        }
+    }
+}
+
 /// Until the queued claim is in the note, its agent is known from the queue
 /// alone. The task that starts after it must not start in the meantime.
 #[test]

@@ -13,7 +13,7 @@ use super::{
     album::{AnswerAlbum, ChosenRoot, FiledRecord, OfferedRoot, RootSource},
     answer::duplicate_answer,
     lookup::{QuestionLookup, TaskRoot},
-    vault::QuestionVault,
+    vault::{Question, QuestionVault},
 };
 use crate::native::{
     agents::{
@@ -23,6 +23,9 @@ use crate::native::{
     },
     capture::{write_staged_files_guarded, CaptureFailureKind, StagedTextFile},
     host_catalog::ReadDependencies,
+    note_queue::Queue,
+    note_tasks::{self, BlockIdLookup},
+    notebooks::snapshot::FilingInventory,
     projects::catalog::reduce_links,
     records::{
         catalog::{read_frontmatter_head, RecordCatalog},
@@ -150,13 +153,145 @@ pub(super) struct Filing {
     pub(super) deps: ReadDependencies,
 }
 
-impl Filing {
-    fn into_filed(self, action: FileAction) -> Filed {
-        Filed {
+/// Keep the projection and its line map with the plan that used them.
+/// Each retry reads a fresh inventory, queue and album.
+pub(super) struct Attempt {
+    pub(super) vault: QuestionVault,
+    pub(super) filing: Filing,
+    skipped: Option<Queue>,
+}
+
+impl Attempt {
+    pub(super) fn plan(
+        vault: &QuestionVault,
+        questions: &mut QuestionLookup,
+        input: &FileInput,
+        now: NaiveDateTime,
+    ) -> Result<Self, AgentsError> {
+        // Folding the journals is independent of walking note paths.
+        // Finish both before reading the task, within this attempt.
+        let root = vault.root();
+        let (inventory, queue) =
+            if crate::native::worker_threads::available(1) > 1 {
+                std::thread::scope(|scope| {
+                    let queue = scope.spawn(|| Queue::read(root));
+                    let inventory = FilingInventory::discover(root);
+                    (inventory, queue.join().expect("queue reader panicked"))
+                })
+            } else {
+                (FilingInventory::discover(root), Queue::read(root))
+            };
+        let queue = queue.map_err(|error| {
+            AgentsError::io(
+                "io_error",
+                format!("cannot read the note queue: {error}"),
+            )
+        })?;
+        let (vault, asked, skipped) = vault.filing_task(
+            questions,
+            &input.locator,
+            inventory.live(),
+            queue,
+        )?;
+        let filing = plan_resolved(
+            &mut None,
+            Some(inventory),
+            &vault,
+            questions,
+            input,
+            now,
+            asked,
+        )?;
+        Ok(Self {
+            vault,
+            filing,
+            skipped,
+        })
+    }
+
+    fn finish(
+        self,
+        action: FileAction,
+        questions: &mut QuestionLookup,
+        now: NaiveDateTime,
+    ) -> Result<Filed, AgentsError> {
+        let Self {
+            vault,
+            mut filing,
+            skipped,
+        } = self;
+        // A changed note can affect where a queued edit lands, or why it
+        // is held. Reproject those cases against the committed bytes.
+        let question = match skipped.and_then(|queue| {
+            filing.after_write(&vault, questions, now, &queue)
+        }) {
+            Some(question) => question,
+            None => {
+                let projected = vault.with_queue()?;
+                let found = projected
+                    .resolve_question_anywhere(questions, &filing.locator)?;
+                projected.describe(questions, &found, now.date())
+            }
+        };
+        Ok(Filed {
             action,
-            form: self.form,
-            locator: self.locator,
+            form: filing.form,
+            question,
+        })
+    }
+}
+
+impl Filing {
+    /// Describe the successful postimage, including any minted ID and the
+    /// new record path. Never use projected bytes as the task's postimage.
+    fn after_write(
+        &mut self,
+        vault: &QuestionVault,
+        questions: &QuestionLookup,
+        now: NaiveDateTime,
+        queue: &Queue,
+    ) -> Option<Question> {
+        let asked = &mut self.asked;
+        let target = vault.root().join(&asked.relative);
+        // Unchanged filings skip the guarded write. Reuse the plan only
+        // while the task is still exactly as we read it.
+        if self.staged.is_empty()
+            && std::fs::read_to_string(&target).ok()? != asked.contents
+        {
+            return None;
         }
+        let text = self
+            .staged
+            .iter()
+            .find(|file| file.target == target)
+            .map_or(&asked.contents, |file| &file.updated_target);
+        if !queue.unrelated(&requests::slash_path(&asked.relative), text) {
+            return None;
+        }
+        let index = std::mem::take(&mut asked.note_index).adding(
+            self.staged
+                .iter()
+                .filter(|file| !file.target_existed)
+                .filter_map(|file| {
+                    file.target
+                        .strip_prefix(vault.root())
+                        .ok()
+                        .map(std::path::Path::to_path_buf)
+                }),
+        );
+        let scan = note_tasks::scan(text, vault.settings());
+        let (_, id) = self.locator.rsplit_once("#^")?;
+        let BlockIdLookup::Found(task) = scan.by_block_id(id) else {
+            return None;
+        };
+        let lines = text.lines().collect::<Vec<_>>();
+        let note = super::vault::QuestionNote {
+            index: &index,
+            relative: &asked.relative,
+            lines: &lines,
+            scan: &scan,
+        };
+        Some(vault.question(questions, &note, task, now.date()))
     }
 }
 
@@ -165,7 +300,7 @@ impl Filing {
 pub(super) struct Filed {
     pub(super) action: FileAction,
     pub(super) form: Form,
-    pub(super) locator: String,
+    pub(super) question: Question,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,18 +341,18 @@ pub(super) fn file_answer(
     let mut changed = String::new();
     for _ in 0..MAX_ATTEMPTS {
         questions.forget_homes();
-        let vault = &vault.with_queue()?;
-        let filing = plan_filing(vault, questions, input, now)?;
-        refuse_incomplete(&filing)?;
+        let attempt = Attempt::plan(vault, questions, input, now)?;
+        let filing = &attempt.filing;
+        refuse_incomplete(filing)?;
         before_write();
         let action = FileAction::of(&filing.form, filing.staged.is_empty());
         if action == FileAction::Unchanged {
-            return Ok(filing.into_filed(action));
+            return attempt.finish(action, questions, now);
         }
         match write_staged_files_guarded(&filing.staged, || {
             filing.deps.validate(vault.root())
         }) {
-            Ok(()) => return Ok(filing.into_filed(action)),
+            Ok(()) => return attempt.finish(action, questions, now),
             Err(error)
                 if error.typed == Some(CaptureFailureKind::NoteChanged) =>
             {
@@ -311,9 +446,28 @@ pub(super) fn plan_filing_in(
     input: &FileInput,
     now: NaiveDateTime,
 ) -> Result<Filing, AgentsError> {
+    let inventory = album
+        .is_none()
+        .then(|| FilingInventory::discover(vault.root()));
+    let asked = vault.resolve_in(
+        questions,
+        &input.locator,
+        inventory.as_ref().and_then(FilingInventory::live),
+    )?;
+    plan_resolved(album, inventory, vault, questions, input, now, asked)
+}
+
+fn plan_resolved(
+    album: &mut Option<AnswerAlbum>,
+    inventory: Option<FilingInventory>,
+    vault: &QuestionVault,
+    questions: &mut QuestionLookup,
+    input: &FileInput,
+    now: NaiveDateTime,
+    asked: ResolvedTask,
+) -> Result<Filing, AgentsError> {
     #[cfg(test)]
     FILINGS_PLANNED.with(|planned| planned.set(planned.get() + 1));
-    let asked = vault.resolve_question_anywhere(questions, &input.locator)?;
     let found = vault.in_its_file(&asked)?;
     vault.agents().check_no_id_queued(&asked, &found)?;
     let held = held_answer(&found)?;
@@ -336,16 +490,18 @@ pub(super) fn plan_filing_in(
 
     let album = match album {
         Some(album) => album,
-        None => {
-            album.insert(AnswerAlbum::open(vault.root(), questions.album())?)
-        }
+        None => album.insert(AnswerAlbum::open(
+            vault.root(),
+            questions.album(),
+            inventory.expect("new album has an inventory"),
+        )?),
     };
     let mut catalog = RecordCatalog::new(vault.root());
     let linked = held.as_ref().and_then(|held| {
-        questions.record_path(&found.note_index, &found.relative, held)
+        questions.read_record(&found.note_index, &found.relative, held)
     });
-    let place =
-        planner.place(album, &mut catalog, linked.as_deref(), &task, &title)?;
+    let has_link = linked.is_some();
+    let place = planner.place(album, &mut catalog, linked, &task, &title)?;
     let record = place.record();
     if let Some(record) = record
         && input.title.is_some()
@@ -425,9 +581,9 @@ pub(super) fn plan_filing_in(
     let notes = record_notes(record, &answer, &task, &minute);
     let staged =
         planner.stage(album, &mut catalog, &title, record, &fields, &notes)?;
-    let link = match (&linked, &held) {
+    let link = match (has_link, &held) {
         // A link that already reaches the record keeps its spelling.
-        (Some(_), Some(held)) => held.record_link.clone(),
+        (true, Some(held)) => held.record_link.clone(),
         _ => None,
     }
     .unwrap_or_else(|| {

@@ -129,11 +129,19 @@ impl AgentsVault {
     }
 
     /// The same vault with everything queued already in its notes.
-    pub(crate) fn with_queue(mut self) -> Result<Self, AgentsError> {
+    pub(crate) fn with_queue(self) -> Result<Self, AgentsError> {
         let queued = Projection::read(&self.root, &ob::child_env())
             .map_err(|message| AgentsError::io("io_error", message))?;
-        self.queued = Some(Rc::new(queued));
-        Ok(self)
+        Ok(self.with_projection(queued))
+    }
+
+    /// Use the same queue whose streams the caller already checked.
+    pub(in crate::native) fn with_projection(
+        mut self,
+        projection: Projection,
+    ) -> Self {
+        self.queued = Some(Rc::new(projection));
+        self
     }
 
     /// The notes to read tasks from.

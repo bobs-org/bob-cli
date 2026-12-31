@@ -770,6 +770,83 @@ areas twice and built the note index again for every topic. Both now happen once
 `bob questions file -d` fell from 245 to 101 ms, and creating a record with no typed
 area skips that read too.
 
+### Filing a question (bob-cli-1az.1.1)
+
+On Athena, opening the form took about a third as long after the change.
+Filing saved another search because Bob could report the question from the
+successful write, including its new block ID, file line and record link.
+
+The comparison used the installed `e013df2` and a `local-install` build of
+this phase on a scratch copy of the vault. Its 10,040 Markdown files included
+a test project with an answered question, an unanswered question and an
+ordinary task. One unrelated change was pending in the real queue history.
+Each binary had its own warm cache. We touched the project file immediately
+before each call to simulate a save. Each row has 20 runs per binary in
+randomized order. The times include process startup and use nearest ranks.
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `questions file -d` | 621.3 / 673.2 | 197.5 / 207.1 | -69.2% |
+| `questions file` | 989.4 / 1064.5 | 270.9 / 299.9 | -71.8% |
+| `capture -d '!qbench:bench'` (question) | 869.3 / 920.2 | 599.2 / 644.1 | -30.0% |
+| `capture -d '!qbench:plain'` (ordinary task) | 467.1 / 505.0 | 428.3 / 459.7 | -9.0% |
+
+With `BOB_NOW` fixed at `2026-12-30 18:15:00`, each pair started with the
+same files. Exit codes, stdout, stderr and the bytes of the task, album and
+record files matched. The comparison included `form.roots` on real writes.
+Separate comparisons covered updates, unchanged filings, missing and stale
+answers, a typed draft, a newly assigned ID, a queued ID, a moved task,
+a same-note edit and ambiguous or missing locators.
+
+The old form searched the vault for a moved task even when the queued change
+could not reach the question. Bob now checks the queue while it lists the
+notes. It skips that search only for a unique task on disk and a provably
+unrelated queue. A matching path, a mention of the queued ID anywhere in
+the note, or uncertainty brings back the full projection. Writes start from
+disk and each retry reads fresh inputs.
+
+The CPU profile also showed that album validation resolved each child's
+parent once per album. It now does so once per child. Task lookup and album
+discovery share a walk. A warm read checks the saved note and leaves the
+8.7 MB snapshot cache alone. A cold read fills it when cache writes are allowed.
+
+**Both medians missed the 150 ms estimate.** Loading and validating the
+snapshot and reading the queue's conflict history still accounted for most
+of the sampled CPU time in the form. Filing also checks the inputs again and
+commits the files together under the vault lock.
+
+Capture plans from disk and checks the final batch separately. To report
+which agents can start, it must consider tasks outside the question's note.
+The queued task in this copy had moved. Its old note held a longer ID with
+the same prefix, so capture still had to search for the exact ID.
+
+To isolate the search, we repeated the 20 pairs on a second copy with only
+the queued target path corrected to the current note. Bob still checked the
+request's owner and intent. The question preview went from 876.8 / 899.2 ms
+to 394.0 / 405.4 ms (p50 / p95). The ordinary close went from 465.7 / 487.4 ms
+to 223.1 / 236.1 ms.
+
+**The eight capture controls passed the 20% p95 gate.** We ran
+`scripts/dev/bench_capture` twice, reversing binary order, with two warmups
+and 30 samples per pass. These are the pooled 60 runs per binary. Output
+sizes matched on every row.
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `complete-caret` | 34.7 / 36.3 | 34.9 / 38.4 | +5.6% |
+| `complete-hash` | 25.2 / 27.5 | 24.1 / 26.4 | -3.9% |
+| `dry-run-link` | 45.5 / 51.3 | 45.7 / 49.3 | -3.9% |
+| `dry-run-plain` | 15.4 / 17.8 | 15.3 / 21.0 | +18.1% |
+| `dry-run-routed` | 38.9 / 42.6 | 38.3 / 42.6 | +0.1% |
+| `parse-link` | 10.1 / 12.8 | 9.7 / 10.9 | -15.0% |
+| `parse-plain` | 9.6 / 10.7 | 9.5 / 12.7 | +19.3% |
+| `parse-typed` | 28.6 / 30.5 | 28.7 / 30.8 | +1.0% |
+
+The two plain drafts came closest to the limit. In a further 200 randomized
+pairs at the fixed time, `parse-plain` p95 went from 12.73 to 12.30 ms and
+`dry-run-plain` from 18.95 to 19.19 ms. Their output matched byte for byte.
+These are Athena results. The Mac budgets still need a run on the Mac.
+
 ### Answer in a draft (bob-cli-13r.1.7)
 
 [Bullets under `!note:block-id`](../questions.md#drafts) are the only drafts that cost

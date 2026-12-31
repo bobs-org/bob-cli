@@ -40,7 +40,7 @@ pub(crate) struct DraftVault<'a> {
     settings: NoteTaskSettings,
     /// By vault-relative path.
     staged: BTreeMap<String, String>,
-    /// `None` when the note queue cannot be read. The files still can, and a
+    /// `None` if nothing can run or the queue is unreadable. The files can, and a
     /// message is not worth failing a capture for.
     queued: Option<Projection>,
 }
@@ -60,7 +60,7 @@ impl<'a> DraftVault<'a> {
                 .into_iter()
                 .map(|(path, text)| (slash_path(&path), text))
                 .collect(),
-            queued: Projection::read(root, &ob::child_env()).ok(),
+            queued: Projection::for_draft(root, &ob::child_env()),
         }
     }
 

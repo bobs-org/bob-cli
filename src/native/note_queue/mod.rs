@@ -199,6 +199,33 @@ impl Queue {
         changes
     }
 
+    /// Can a reader of this one, uniquely resolved disk task ignore the
+    /// queue? Evidence follows edits outside their original path only into
+    /// files mentioning `^id` (including links). Check the entire note, not
+    /// just the requested task: a sibling can change its line or identity.
+    /// Reading tasks can be redirected by the reference, and unknown
+    /// operations and damaged streams give us no proof.
+    pub(super) fn unrelated(&self, path: &str, text: &str) -> bool {
+        self.streams.warnings.is_empty()
+            && self.pending().iter().all(|(change, _)| {
+                let target = &change.target;
+                !target.path.eq_ignore_ascii_case(path)
+                    && matches!(
+                        operation::known(change),
+                        Some(
+                            operation::Operation::EditTask(_)
+                                | operation::Operation::AnchorTask(_)
+                                | operation::Operation::ClaimTask(_)
+                                | operation::Operation::RefuseTask(_)
+                        )
+                    )
+                    && target
+                        .block
+                        .as_ref()
+                        .is_none_or(|id| !text.contains(&format!("^{id}")))
+            })
+    }
+
     /// The block IDs that pending changes to a note have or will give out,
     /// except for one change.
     pub(super) fn promised_ids(

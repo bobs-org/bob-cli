@@ -28,7 +28,7 @@ pub(super) fn collect_markdown_files(
 ) -> io::Result<()> {
     let mut entries =
         fs::read_dir(directory)?.collect::<Result<Vec<_>, io::Error>>()?;
-    entries.sort_by_key(|entry| entry.path());
+    entries.sort_by_cached_key(|entry| entry.file_name());
     for entry in entries {
         let path = entry.path();
         let file_type = entry.file_type()?;

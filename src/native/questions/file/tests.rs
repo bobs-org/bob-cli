@@ -292,7 +292,7 @@ fn filing_gives_a_question_the_block_id_its_record_links_to() {
     let filed = fixture
         .file(&input(&key, Some("Yes.")), || {})
         .expect("filed");
-    let (_, id) = filed.locator.split_once("#^").expect("block ID");
+    let (_, id) = filed.question.locator.split_once("#^").expect("block ID");
     let note = fixture.read("dev.md");
     assert!(
         note.contains(&format!("No ID yet? [type:: QUESTION] ^{id}\n")),
@@ -541,3 +541,5 @@ fn a_question_reads_as_plain_text() {
         assert_eq!(question_text(title), expected, "{title}");
     }
 }
+
+mod queue;

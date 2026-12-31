@@ -59,6 +59,55 @@ impl Projection {
     ) -> Result<Self, String> {
         let queue = Queue::read(vault)
             .map_err(|error| format!("cannot read the note queue: {error}"))?;
+        Ok(Self::from_queue(vault, child_env, queue))
+    }
+
+    /// Draft waits read only projected text. If no change can run, there
+    /// can be no such text. In particular, explaining a hold requires a
+    /// search for moved tasks, but a held change never edits a note.
+    pub(in crate::native) fn for_draft(
+        vault: &Path,
+        child_env: &ChildEnv,
+    ) -> Option<Self> {
+        let queue = Queue::read(vault).ok()?;
+        let pending = queue.pending();
+        if pending.iter().all(|(_, state)| *state == State::Held) {
+            return None;
+        }
+
+        // A single dispatch change cannot depend on an earlier edit
+        // moving its task. Evidence::target always prefers a candidate
+        // in the original note, before considering any other clue. If
+        // that note still identifies the task, a vault-wide search can
+        // add no information to the draft. Run the usual plan anyway,
+        // including ownership, intent and hold checks, on those bytes.
+        if queue.streams.warnings.is_empty()
+            && let [(change, State::Ready)] = pending.as_slice()
+            && change.target.block.is_some()
+            && matches!(
+                operation::known(change),
+                Some(Operation::RefuseTask(_) | Operation::ClaimTask(_))
+            )
+        {
+            let local = Evidence::gather(vault, child_env, std::iter::empty());
+            let record = operation::record(vault, change, local.settings());
+            if let Ok(Some((path, _))) = local.target(&record)
+                && path == change.target.path
+            {
+                let mut projection = Self::default();
+                projection.apply(vault, &queue, &pending, local);
+                projection.queue = queue;
+                return Some(projection);
+            }
+        }
+        Some(Self::from_queue(vault, child_env, queue))
+    }
+
+    pub(in crate::native) fn from_queue(
+        vault: &Path,
+        child_env: &ChildEnv,
+        queue: Queue,
+    ) -> Self {
         let mut projection = Self {
             warnings: queue.streams.warnings.clone(),
             ..Self::default()
@@ -68,7 +117,7 @@ impl Projection {
             projection.make(vault, child_env, &queue, &pending);
         }
         projection.queue = queue;
-        Ok(projection)
+        projection
     }
 
     /// Make the changes in the order their writers relied on.
@@ -86,7 +135,16 @@ impl Projection {
             .collect::<Vec<_>>();
         let evidence = Evidence::gather(vault, child_env, records.iter());
         self.warnings.extend(evidence.warnings.iter().cloned());
+        self.apply(vault, queue, pending, evidence);
+    }
 
+    fn apply(
+        &mut self,
+        vault: &Path,
+        queue: &Queue,
+        pending: &[(&Queued, State)],
+        evidence: Evidence<'_>,
+    ) {
         let mut made = BTreeSet::new();
         let mut reasons = BTreeMap::new();
         loop {

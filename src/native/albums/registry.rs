@@ -157,11 +157,7 @@ impl AlbumRegistry {
             .collect::<Vec<_>>();
         declarations.sort_by(|left, right| left.path.cmp(&right.path));
 
-        let mut buffers = Vec::new();
-        for (path, file) in files {
-            buffers.push((display_slash(path), file.header.clone()));
-        }
-        let source = IndexedHomeSource::from_buffers(&index, &buffers);
+        let source = IndexedHomeSource::from_snapshot(&index, snapshot);
         let mut resolver = HomeResolver::new(source);
 
         let mut albums = Vec::with_capacity(declarations.len());
@@ -811,43 +807,52 @@ fn add_child_reparent_findings(
     files: &BTreeMap<PathBuf, SnapshotFile>,
     index: &NoteIndex,
 ) {
-    for album in albums {
-        let album_path = PathBuf::from(&album.declaration.path);
-        let expected_folder = album.declaration.stem.to_ascii_lowercase();
-        for (child_path, child) in files {
-            let Some(raw) = child.lite.parent_raw.as_deref() else {
-                continue;
-            };
-            if child.lite.parent_count != 1 {
-                continue;
-            }
-            let Some(target) = wikilink_path_target(raw) else {
-                continue;
-            };
-            if index.resolve_detailed(Some(child_path), &target).path()
-                != Some(album_path.as_path())
-            {
-                continue;
-            }
-            let in_album_folder = child_path.parent().is_some_and(|parent| {
-                parent
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&expected_folder)
+    // Resolve each child's parent once. Iterating files in path order
+    // preserves the order of findings within every album.
+    let mut owners: BTreeMap<_, _> = albums
+        .iter_mut()
+        .map(|album| (PathBuf::from(&album.declaration.path), album))
+        .collect();
+    if owners.is_empty() {
+        return;
+    }
+    for (child_path, child) in files {
+        if child.lite.parent_count != 1 {
+            continue;
+        }
+        let Some(target) = child
+            .lite
+            .parent_raw
+            .as_deref()
+            .and_then(wikilink_path_target)
+        else {
+            continue;
+        };
+        let Some(parent) = index.resolve(Some(child_path), &target) else {
+            continue;
+        };
+        let Some(album) = owners.get_mut(&parent) else {
+            continue;
+        };
+        let expected_folder = &album.declaration.stem;
+        let in_album_folder = child_path.parent().is_some_and(|parent| {
+            parent
+                .to_string_lossy()
+                .eq_ignore_ascii_case(expected_folder)
+        });
+        if !in_album_folder {
+            album.findings.push(AlbumFinding {
+                code: "album_child_reparent",
+                severity: AlbumIssueSeverity::Info,
+                path: display_slash(child_path),
+                line_number: child.lite.parent_line,
+                key_path: Some("parent".to_owned()),
+                message: format!(
+                    "this child lives outside {}/; keep [[{}]] as its owner by moving it into that folder, or change its parent",
+                    album.declaration.stem, album.declaration.stem
+                ),
+                suggestions: vec![format!("{}/", album.declaration.stem)],
             });
-            if !in_album_folder {
-                album.findings.push(AlbumFinding {
-                    code: "album_child_reparent",
-                    severity: AlbumIssueSeverity::Info,
-                    path: display_slash(child_path),
-                    line_number: child.lite.parent_line,
-                    key_path: Some("parent".to_owned()),
-                    message: format!(
-                        "this child lives outside {}/; keep [[{}]] as its owner by moving it into that folder, or change its parent",
-                        album.declaration.stem, album.declaration.stem
-                    ),
-                    suggestions: vec![format!("{}/", album.declaration.stem)],
-                });
-            }
         }
     }
 }

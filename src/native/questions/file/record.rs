@@ -62,11 +62,10 @@ impl TaskRef<'_> {
     }
 
     /// Whether `record` says that it answers this task.
-    fn is_answered_by(&self, record: &FiledRecord) -> bool {
-        RecordText::parse(&record.contents)
-            .links()
-            .any(|(line, link)| {
-                line.contains(ANSWERS) && self.is_target(&record.path, link)
+    fn is_answered_by(&self, path: &Path, contents: &str) -> bool {
+        contents.contains(self.block_id)
+            && RecordText::parse(contents).links().any(|(line, link)| {
+                line.contains(ANSWERS) && self.is_target(path, link)
             })
     }
 }
@@ -113,19 +112,17 @@ impl Planner<'_> {
         &self,
         album: &AnswerAlbum,
         catalog: &mut RecordCatalog,
-        linked: Option<&Path>,
+        linked: Option<(PathBuf, String)>,
         task: &TaskRef<'_>,
         title: &str,
     ) -> Result<Place, AgentsError> {
         let root = self.vault.root();
-        if let Some(path) = linked {
-            return album.record(root, catalog, path).map(Place::Existing);
-        }
-        for path in album.record_paths(catalog) {
-            let record = album.record(root, catalog, &path)?;
-            if task.is_answered_by(&record) {
-                return Ok(Place::Existing(record));
-            }
+        if let Some(record) =
+            album.find_record(root, catalog, linked, |path, contents| {
+                task.is_answered_by(path, contents)
+            })?
+        {
+            return Ok(Place::Existing(record));
         }
         let stage = album.stage(root, self.now)?;
         match stage.plan_new(catalog, title, &[], &[]) {

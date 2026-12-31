@@ -10,8 +10,8 @@ use super::{
         album::RootSource,
         check::{check_questions, CheckReport},
         file::{
-            file_answer, plan_filing, AnswerSource, FileAction, FileInput,
-            Form, Missing, RecordAction,
+            file_answer, AnswerSource, Attempt, FileAction, FileInput, Form,
+            Missing, RecordAction,
         },
         vault::Question,
     },
@@ -211,9 +211,10 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
     refuse_agent()?;
     let styler = Styler::detect();
     if matches.get_flag("dry-run") {
-        let vault = vault.for_reading()?;
+        vault.settle()?;
         let now = bob_env::current_datetime();
-        let filing = plan_filing(&vault, &mut questions, &input, now)?;
+        let Attempt { vault, filing, .. } =
+            Attempt::plan(&vault, &mut questions, &input, now)?;
         let question = vault.describe(&questions, &filing.asked, now.date());
         let human = form_text(&filing.form, &question, &styler);
         return Ok(Output::done(
@@ -230,10 +231,7 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
     let _lock = vault.lock()?;
     let now = bob_env::current_datetime();
     let filed = file_answer(&vault, &mut questions, &input, now, || {})?;
-    let vault = vault.with_queue()?;
-    let found =
-        vault.resolve_question_anywhere(&mut questions, &filed.locator)?;
-    let question = vault.describe(&questions, &found, now.date());
+    let question = filed.question;
     let human = filed_text(filed.action, &filed.form, &question, &styler);
     Ok(Output::done(
         json!({

@@ -143,6 +143,16 @@ where
     )
 }
 
+/// When to persist a lenient scan's validated per-file facts.
+#[derive(Clone, Copy)]
+pub(crate) enum CacheWrite {
+    Refresh,
+    ReadOnly,
+    /// Fill an absent or invalid envelope, then read through local edits
+    /// without serializing the whole namespace on each keystroke.
+    ColdOnly,
+}
+
 /// Lenient variant for scanners with partial-snapshot error policies.
 ///
 /// Per-file open, read, and parse failures are collected as [`CacheError`]
@@ -160,6 +170,29 @@ pub(crate) fn load_namespace_lenient<T>(
 where
     T: Serialize + DeserializeOwned + Clone,
 {
+    load_namespace_with_policy(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        CacheWrite::Refresh,
+        parse,
+    )
+}
+
+pub(crate) fn load_namespace_with_policy<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    policy: CacheWrite,
+    parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
     load_namespace_lenient_at(
         vault,
         paths,
@@ -168,7 +201,7 @@ where
         input_fingerprint,
         SystemTime::now,
         ob::try_admit_cache_write,
-        false,
+        policy,
         false,
         parse,
     )
@@ -198,7 +231,7 @@ where
         input_fingerprint,
         SystemTime::now,
         ob::try_admit_cache_write,
-        false,
+        CacheWrite::Refresh,
         true,
         parse,
     )
@@ -225,7 +258,7 @@ where
         input_fingerprint,
         SystemTime::now,
         || None,
-        true,
+        CacheWrite::ReadOnly,
         true,
         parse,
     )
@@ -255,7 +288,7 @@ where
         input_fingerprint,
         SystemTime::now,
         || None,
-        true,
+        CacheWrite::ReadOnly,
         false,
         parse,
     )
@@ -312,7 +345,7 @@ fn load_namespace_lenient_at<T, Admission>(
     input_fingerprint: &[u8],
     mut clock: impl FnMut() -> SystemTime,
     mut admit_cache_write: impl FnMut() -> Option<Admission>,
-    read_only: bool,
+    policy: CacheWrite,
     retain_unrequested: bool,
     mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
 ) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
@@ -362,6 +395,11 @@ where
         &input_sha256,
         &build,
     );
+    let read_only = match policy {
+        CacheWrite::Refresh => false,
+        CacheWrite::ReadOnly => true,
+        CacheWrite::ColdOnly => old_envelope.is_some(),
+    };
     let mut session = EnvelopeSession::new(old_envelope);
     let mut output = BTreeMap::new();
     let mut errors = Vec::new();
@@ -1941,7 +1979,11 @@ mod tests {
             b"settings",
             || clock,
             || Some(()),
-            read_only,
+            if read_only {
+                CacheWrite::ReadOnly
+            } else {
+                CacheWrite::Refresh
+            },
             false,
             |path, _, bytes| {
                 parser_calls.fetch_add(1, Ordering::SeqCst);
@@ -1977,7 +2019,7 @@ mod tests {
                 b"subset-v1",
                 || clock,
                 || Some(()),
-                false,
+                CacheWrite::Refresh,
                 true,
                 |path, _, bytes| {
                     let text = std::str::from_utf8(bytes).map_err(|error| {

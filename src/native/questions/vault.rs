@@ -14,8 +14,9 @@ use crate::native::{
         store::{AgentsError, AgentsVault},
     },
     collect_done::has_task_tag,
+    note_queue::{projection::Projection, Queue},
     note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
-    ob::MaintenanceLock,
+    ob::{self, MaintenanceLock},
     ref_tasks::task_mark,
     task_answer::content::{read_answer, AnswerDetail, TaskAnswer},
     task_instants::task_instants,
@@ -33,6 +34,7 @@ const COMMAND: &str = "bob questions";
 /// question as it will be once the queue is empty, so the ID an agent was
 /// told works at once. Only finding is done there: a write starts from
 /// [`Self::in_its_file`], and every line number counts the lines of the file.
+#[derive(Clone)]
 pub(super) struct QuestionVault {
     agents: AgentsVault,
     settings: NoteTaskSettings,
@@ -114,10 +116,49 @@ impl QuestionVault {
         })
     }
 
+    /// A form must not see half of a write even when no projection is needed.
+    pub(super) fn settle(&self) -> Result<(), AgentsError> {
+        self.agents.settle_for(COMMAND)
+    }
+
+    /// The disk lookup is authoritative only if the task is unique and no
+    /// pending change can reach its note. A miss may itself be a queued ID.
+    pub(super) fn filing_task(
+        &self,
+        questions: &mut QuestionLookup,
+        locator: &str,
+        live: Option<&NoteIndex>,
+        queue: Queue,
+    ) -> Result<(Self, ResolvedTask, Option<Queue>), AgentsError> {
+        if let Some(index) = live
+            && let Ok(found) = requests::resolve_task_indexed(
+                self.agents.notes(),
+                &self.settings,
+                locator,
+                index.clone(),
+            )
+            && queue.unrelated(
+                &requests::slash_path(&found.relative),
+                &found.contents,
+            )
+        {
+            let asked = self.require_question(questions, found)?;
+            return Ok((self.clone(), asked, Some(queue)));
+        }
+        let projection =
+            Projection::from_queue(self.root(), &ob::child_env(), queue);
+        let projected = Self {
+            agents: self.agents.clone().with_projection(projection),
+            settings: self.settings.clone(),
+        };
+        let asked = projected.resolve_in(questions, locator, live)?;
+        Ok((projected, asked, None))
+    }
+
     /// [`Self::with_queue`] for a command that only reads, which must not
     /// meet half of a write.
     pub(super) fn for_reading(&self) -> Result<Self, AgentsError> {
-        self.agents.settle_for(COMMAND)?;
+        self.settle()?;
         self.with_queue()
     }
 
@@ -176,16 +217,45 @@ impl QuestionVault {
         questions: &mut QuestionLookup,
         locator: &str,
     ) -> Result<ResolvedTask, AgentsError> {
+        self.resolve_in(questions, locator, None)
+    }
+
+    /// Search live notes first. Only a miss permits an archive lookup.
+    pub(super) fn resolve_in(
+        &self,
+        questions: &mut QuestionLookup,
+        locator: &str,
+        live: Option<&NoteIndex>,
+    ) -> Result<ResolvedTask, AgentsError> {
         let notes = self.agents.notes();
-        let resolve = |paths: &[PathBuf]| {
-            requests::resolve_task_among(notes, &self.settings, locator, paths)
+        let live = match live {
+            Some(index) => index.clone(),
+            None => NoteIndex::from_paths(
+                requests::live_notes(self.root())
+                    .map_err(request_error)?
+                    .into_iter()
+                    .map(|path| {
+                        path.strip_prefix(self.root())
+                            .unwrap_or(&path)
+                            .to_path_buf()
+                    }),
+            ),
         };
-        let mut paths =
-            requests::live_notes(self.root()).map_err(request_error)?;
-        let found = match resolve(&paths) {
+        let resolve = |index| {
+            requests::resolve_task_indexed(
+                notes,
+                &self.settings,
+                locator,
+                index,
+            )
+        };
+        let found = match resolve(live.clone()) {
             Err(error) if error.code == "task_not_found" => {
-                paths.extend(self.archived_notes()?);
-                resolve(&paths).map_err(|_| error)
+                let archive = self.archived_notes()?;
+                let all = live.adding(archive.iter().map(|path| {
+                    path.strip_prefix(self.root()).unwrap_or(path).to_path_buf()
+                }));
+                resolve(all).map_err(|_| error)
             }
             found => found,
         };
@@ -358,13 +428,12 @@ impl QuestionVault {
         let line = lines.get(task.line_index).copied().unwrap_or_default();
         let created = task_instants(line).created;
         let answer = read_answer(lines, scan, task.line_index);
-        let state = questions.state(notes, relative, &answer);
+        let (state, record) =
+            questions.state_and_record(notes, relative, &answer);
         let answer = match answer {
             TaskAnswer::One(answer) if !answer.is_blank() => {
                 Some(QuestionAnswer {
-                    record: questions
-                        .record_path(notes, relative, &answer)
-                        .map(|path| requests::slash_path(&path)),
+                    record: record.map(|path| requests::slash_path(&path)),
                     text: answer.text,
                     details: answer.details,
                     stamp: answer.stamp,

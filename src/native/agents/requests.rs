@@ -921,12 +921,20 @@ fn read_facts(
 ) -> (BTreeMap<String, NoteFacts>, Vec<String>) {
     let mut fingerprint = FACTS_INPUT.to_vec();
     fingerprint.extend_from_slice(format!("{settings:?}").as_bytes());
-    let loaded = vault_cache::load_namespace_lenient(
+    // Capture rechecks the on-disk facts under a staged overlay on
+    // every preview. Fill the cache once and leave refreshes to dispatch.
+    let policy = if notes.staged.is_some() {
+        vault_cache::CacheWrite::ColdOnly
+    } else {
+        vault_cache::CacheWrite::Refresh
+    };
+    let loaded = vault_cache::load_namespace_with_policy(
         notes.root(),
         paths,
         FACTS_NAMESPACE,
         FACTS_SCHEMA,
         &fingerprint,
+        policy,
         |path, _relative, bytes| {
             let contents = std::str::from_utf8(bytes).map_err(|error| {
                 CacheError::new(
@@ -1705,9 +1713,19 @@ pub(crate) fn resolve_task_among<'a>(
 ) -> Result<ResolvedTask, RequestError> {
     let notes = notes.into();
     let root = notes.root();
-    let parsed = ParsedLocator::parse(locator)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
+    resolve_task_indexed(notes, settings, locator, note_index)
+}
+
+/// Resolve a task with a caller's freshly walked live-note index.
+pub(crate) fn resolve_task_indexed(
+    notes: Notes<'_>,
+    settings: &NoteTaskSettings,
+    locator: &str,
+    note_index: NoteIndex,
+) -> Result<ResolvedTask, RequestError> {
+    let parsed = ParsedLocator::parse(locator)?;
     let found = note_index.resolve_detailed(None, parsed.note());
     let (relative, contents) = read_located_note(notes, found, &parsed)?;
     let (task, scan) = {

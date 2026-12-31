@@ -13,7 +13,7 @@ use crate::native::{
     agents::{requests::slash_path, store::AgentsError},
     albums::{registry::AlbumRegistry, AlbumIssueSeverity},
     day_timezone,
-    notebooks::snapshot::VaultSnapshot,
+    notebooks::snapshot::FilingInventory,
     records::{
         area::{AreaLookup, PlanVault},
         catalog::RecordCatalog,
@@ -95,8 +95,12 @@ pub(super) fn album_invalid(stem: &str, problem: &str) -> AgentsError {
 
 impl AnswerAlbum {
     /// Read `questions.album`, and refuse when it cannot hold an answer.
-    pub(super) fn open(root: &Path, stem: &str) -> Result<Self, AgentsError> {
-        let snapshot = VaultSnapshot::load(root);
+    pub(super) fn open(
+        root: &Path,
+        stem: &str,
+        inventory: FilingInventory,
+    ) -> Result<Self, AgentsError> {
+        let snapshot = inventory.load(root);
         if let Some(error) = snapshot.io_errors.first() {
             return Err(AgentsError::io(
                 "io_error",
@@ -289,42 +293,46 @@ pub(super) struct FiledRecord {
 }
 
 impl AnswerAlbum {
-    /// Vault-relative paths of every record in the album.
-    pub(super) fn record_paths(
-        &self,
-        catalog: &mut RecordCatalog,
-    ) -> Vec<PathBuf> {
-        catalog
-            .folder(&self.record_type().dir)
-            .notes()
-            .iter()
-            .map(|note| note.relative_path.clone())
-            .collect()
-    }
-
-    /// Read the record at `path`, a note directly in the album's folder.
-    pub(super) fn record(
+    /// A valid forward link wins. Otherwise search the album in its
+    /// existing order, reading each body once and parsing a backlink only
+    /// if it could mention this ID.
+    pub(super) fn find_record(
         &self,
         root: &Path,
         catalog: &mut RecordCatalog,
+        linked: Option<(PathBuf, String)>,
+        answers: impl Fn(&Path, &str) -> bool,
+    ) -> Result<Option<FiledRecord>, AgentsError> {
+        let notes = catalog.folder(&self.record_type().dir).notes();
+        if let Some((path, contents)) = linked {
+            let note = notes.iter().find(|note| note.relative_path == path);
+            return Ok(Some(FiledRecord::new(&path, contents, note)));
+        }
+        for note in notes {
+            let path = &note.relative_path;
+            let contents =
+                fs::read_to_string(root.join(path)).map_err(|error| {
+                    AgentsError::io(
+                        "io_error",
+                        format!("read {}: {error}", slash_path(path)),
+                    )
+                })?;
+            if answers(path, &contents) {
+                return Ok(Some(FiledRecord::new(path, contents, Some(note))));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl FiledRecord {
+    fn new(
         path: &Path,
-    ) -> Result<FiledRecord, AgentsError> {
-        let note = catalog
-            .folder(&self.record_type().dir)
-            .notes()
-            .iter()
-            .find(|note| note.relative_path == path)
-            .cloned();
-        let contents =
-            fs::read_to_string(root.join(path)).map_err(|error| {
-                AgentsError::io(
-                    "io_error",
-                    format!("read {}: {error}", slash_path(path)),
-                )
-            })?;
+        contents: String,
+        note: Option<&IndexedRecord>,
+    ) -> Self {
         let text = |key: &str| {
-            note.as_ref()
-                .and_then(|note| scalar(note, key))
+            note.and_then(|note| scalar(note, key))
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned)
@@ -334,16 +342,13 @@ impl AnswerAlbum {
             .and_then(|stem| stem.to_str())
             .unwrap_or_default()
             .to_owned();
-        Ok(FiledRecord {
+        Self {
             path: path.to_path_buf(),
-            title: note
-                .as_ref()
-                .and_then(|note| note.title.clone())
-                .unwrap_or(stem),
+            title: note.and_then(|note| note.title.clone()).unwrap_or(stem),
             root: text(ROOT),
             has_ask: text(ASK).is_some(),
             answer: text(ANSWER),
             contents,
-        })
+        }
     }
 }

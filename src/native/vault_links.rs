@@ -5,13 +5,13 @@ use std::{
     ffi::OsStr,
     fs, io,
     path::{Component, Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteIndex {
-    relative_paths: BTreeSet<PathBuf>,
-    basename_paths: BTreeMap<String, Option<PathBuf>>,
+    relative_paths: Arc<BTreeSet<PathBuf>>,
+    basename_paths: Arc<BTreeMap<String, Option<PathBuf>>>,
 }
 
 impl Default for NoteIndex {
@@ -38,10 +38,9 @@ impl NoteIndex {
     where
         I: IntoIterator<Item = PathBuf>,
     {
-        let paths: Vec<PathBuf> = paths.into_iter().collect();
-        let relative_set: BTreeSet<PathBuf> = paths.iter().cloned().collect();
+        let relative_set: BTreeSet<PathBuf> = paths.into_iter().collect();
         let mut basename_paths = BTreeMap::new();
-        for path in &paths {
+        for path in &relative_set {
             if is_isolated_track_path(path, &relative_set) {
                 continue;
             }
@@ -58,10 +57,9 @@ impl NoteIndex {
                 }
             }
         }
-        let relative_paths = paths.into_iter().collect::<BTreeSet<_>>();
         Self {
-            relative_paths,
-            basename_paths,
+            relative_paths: Arc::new(relative_set),
+            basename_paths: Arc::new(basename_paths),
         }
     }
 
@@ -105,10 +103,15 @@ impl NoteIndex {
     where
         I: IntoIterator<Item = PathBuf>,
     {
-        let mut next = Self {
-            relative_paths: self.relative_paths.clone(),
-            basename_paths: self.basename_paths.clone(),
-        };
+        self.clone().adding(extra)
+    }
+
+    /// Extend an owned index in place when its last reader has finished.
+    pub(crate) fn adding(
+        mut self,
+        extra: impl IntoIterator<Item = PathBuf>,
+    ) -> Self {
+        let next = &mut self;
         for path in extra {
             if next.relative_paths.contains(&path) {
                 continue;
@@ -117,7 +120,9 @@ impl NoteIndex {
             // never enter `basename_paths` (see `from_paths`).
             let is_track = is_isolated_track_path(&path, &next.relative_paths);
             if !is_track && let Some(name) = markdown_basename(&path) {
-                match next.basename_paths.entry(name.to_lowercase()) {
+                match Arc::make_mut(&mut next.basename_paths)
+                    .entry(name.to_lowercase())
+                {
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(Some(path.clone()));
                     }
@@ -128,9 +133,9 @@ impl NoteIndex {
                     }
                 }
             }
-            next.relative_paths.insert(path);
+            Arc::make_mut(&mut next.relative_paths).insert(path);
         }
-        next
+        self
     }
 
     pub(crate) fn resolve(

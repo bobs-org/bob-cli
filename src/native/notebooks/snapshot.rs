@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use crate::native::{
         project_name_aliases, ProjectStatus,
     },
     records::schema::RecordDiagnostic,
-    vault_cache::{self, CacheError},
+    vault_cache::{self, CacheError, CacheWrite},
     vault_links::NoteIndex,
 };
 
@@ -112,6 +113,7 @@ pub(crate) struct SnapshotFile {
 pub(crate) struct VaultSnapshot {
     /// Every discovered included path, readable or not, for link indexing.
     pub(crate) discovered: BTreeSet<PathBuf>,
+    index: OnceLock<NoteIndex>,
     pub(crate) files: BTreeMap<PathBuf, SnapshotFile>,
     pub(crate) record_ids: BTreeSet<String>,
     /// Parsed album claims and schema findings are independent of filesystem
@@ -124,6 +126,79 @@ pub(crate) struct VaultSnapshot {
     pub(crate) io_errors: Vec<String>,
 }
 
+/// One walk for a question's task lookup and the album snapshot. Task
+/// readers include upper-case extensions but skip hidden directories.
+/// On a traversal error the task reader runs its own strict walk so it
+/// reports exactly the same failures as other task commands.
+pub(crate) struct FilingInventory {
+    paths: Vec<PathBuf>,
+    errors: Vec<String>,
+    live: Option<NoteIndex>,
+    shared: bool,
+}
+
+impl FilingInventory {
+    pub(crate) fn discover(root: &Path) -> Self {
+        let mut paths = Vec::new();
+        let mut errors = Vec::new();
+        collect_markdown(
+            root,
+            root,
+            &mut paths,
+            &mut errors,
+            vault_cache::markdown_file,
+        );
+        paths.sort();
+        paths.dedup();
+        let live = errors.is_empty().then(|| {
+            NoteIndex::from_paths(
+                paths
+                    .iter()
+                    .filter(|path| {
+                        !path.parent().is_some_and(|parent| {
+                            parent.iter().any(|part| {
+                                part.to_str()
+                                    .is_some_and(|name| name.starts_with('.'))
+                            })
+                        })
+                    })
+                    .cloned(),
+            )
+        });
+        let count = paths.len();
+        paths.retain(|path| is_markdown_file(path));
+        let shared = count == paths.len()
+            && live
+                .as_ref()
+                .is_some_and(|index| index.relative_paths().count() == count);
+        Self {
+            paths,
+            errors,
+            live,
+            shared,
+        }
+    }
+
+    pub(crate) fn live(&self) -> Option<&NoteIndex> {
+        self.live.as_ref()
+    }
+
+    pub(crate) fn load(self, root: &Path) -> VaultSnapshot {
+        let snapshot = VaultSnapshot::load_paths(
+            root,
+            self.paths,
+            self.errors,
+            CacheWrite::ColdOnly,
+        );
+        if self.shared
+            && let Some(index) = self.live
+        {
+            let _ = snapshot.index.set(index);
+        }
+        snapshot
+    }
+}
+
 impl VaultSnapshot {
     /// One sorted vault walk plus cached per-note facts.
     ///
@@ -133,46 +208,51 @@ impl VaultSnapshot {
     /// from current inputs after loading, so an album-only edit
     /// reclassifies unchanged record notes.
     pub(crate) fn load(bob_dir: &Path) -> Self {
-        Self::load_with_cache_policy(bob_dir, false)
+        Self::load_with_cache_policy(bob_dir, CacheWrite::Refresh)
     }
 
     /// Load for a read-only surface such as shell completion. A valid cache
     /// can still accelerate the scan, but misses never write it.
     pub(crate) fn load_read_only(bob_dir: &Path) -> Self {
-        Self::load_with_cache_policy(bob_dir, true)
+        Self::load_with_cache_policy(bob_dir, CacheWrite::ReadOnly)
     }
 
-    fn load_with_cache_policy(bob_dir: &Path, read_only: bool) -> Self {
+    fn load_with_cache_policy(bob_dir: &Path, policy: CacheWrite) -> Self {
         let mut relative_paths: Vec<PathBuf> = Vec::new();
         let mut io_errors = Vec::new();
-        collect_markdown(bob_dir, bob_dir, &mut relative_paths, &mut io_errors);
+        collect_markdown(
+            bob_dir,
+            bob_dir,
+            &mut relative_paths,
+            &mut io_errors,
+            is_markdown_file,
+        );
         relative_paths.sort();
         relative_paths.dedup();
 
+        Self::load_paths(bob_dir, relative_paths, io_errors, policy)
+    }
+
+    fn load_paths(
+        bob_dir: &Path,
+        relative_paths: Vec<PathBuf>,
+        mut io_errors: Vec<String>,
+        policy: CacheWrite,
+    ) -> Self {
         let absolute_paths: Vec<PathBuf> = relative_paths
             .iter()
             .map(|relative| bob_dir.join(relative))
             .collect();
         let snapshot_input = snapshot_input_fingerprint();
-        let load_facts = if read_only {
-            vault_cache::load_namespace_lenient_read_only(
-                bob_dir,
-                &absolute_paths,
-                SNAPSHOT_NAMESPACE,
-                SNAPSHOT_SCHEMA,
-                &snapshot_input,
-                parse_snapshot_fact,
-            )
-        } else {
-            vault_cache::load_namespace_lenient(
-                bob_dir,
-                &absolute_paths,
-                SNAPSHOT_NAMESPACE,
-                SNAPSHOT_SCHEMA,
-                &snapshot_input,
-                parse_snapshot_fact,
-            )
-        };
+        let load_facts = vault_cache::load_namespace_with_policy(
+            bob_dir,
+            &absolute_paths,
+            SNAPSHOT_NAMESPACE,
+            SNAPSHOT_SCHEMA,
+            &snapshot_input,
+            policy,
+            parse_snapshot_fact,
+        );
         let (facts_by_path, cache_errors) =
             load_facts.unwrap_or_else(|error| {
                 // Only the hardcoded namespace validation can fail here.
@@ -202,6 +282,7 @@ impl VaultSnapshot {
         }
         let mut snapshot = Self {
             discovered: relative_paths.into_iter().collect(),
+            index: OnceLock::new(),
             files: BTreeMap::new(),
             record_ids: BTreeSet::new(),
             album_declarations: BTreeMap::new(),
@@ -219,6 +300,7 @@ impl VaultSnapshot {
         staged: impl IntoIterator<Item = (PathBuf, String)>,
     ) -> Self {
         let mut next = self.clone();
+        next.index = OnceLock::new();
         let mut contents_by_path = next
             .files
             .iter()
@@ -246,7 +328,11 @@ impl VaultSnapshot {
     }
 
     pub(crate) fn index(&self) -> NoteIndex {
-        NoteIndex::from_paths(self.discovered.iter().cloned())
+        self.index
+            .get_or_init(|| {
+                NoteIndex::from_paths(self.discovered.iter().cloned())
+            })
+            .clone()
     }
 
     /// Original bytes for a retained note (notebook, area, album, or project).
@@ -274,6 +360,7 @@ impl VaultSnapshot {
     ) -> Self {
         let mut snapshot = Self {
             discovered,
+            index: OnceLock::new(),
             files: BTreeMap::new(),
             record_ids: BTreeSet::new(),
             album_declarations: BTreeMap::new(),
@@ -343,21 +430,15 @@ impl VaultSnapshot {
         // reconstructed from its cached header or full retained body with
         // the new album claims. This also removes stale classifications on
         // overlays.
-        let mut files = BTreeMap::new();
-        for relative in &self.discovered {
-            let Some(fact) = facts.get(relative) else {
-                continue;
-            };
-            files.insert(
-                relative.clone(),
-                SnapshotFile::from_fact(
-                    relative,
-                    fact.clone(),
-                    &self.record_ids,
-                ),
-            );
-        }
-        self.files = files;
+        self.files = facts
+            .into_iter()
+            .filter(|(path, _)| self.discovered.contains(path))
+            .map(|(path, fact)| {
+                let file =
+                    SnapshotFile::from_fact(&path, fact, &self.record_ids);
+                (path, file)
+            })
+            .collect();
     }
 }
 
@@ -522,11 +603,12 @@ impl SnapshotFile {
     }
 }
 
-pub(super) fn collect_markdown(
+fn collect_markdown(
     root: &Path,
     directory: &Path,
     out: &mut Vec<PathBuf>,
     io_errors: &mut Vec<String>,
+    include: fn(&Path) -> bool,
 ) {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries.collect::<Result<Vec<_>, _>>(),
@@ -545,7 +627,7 @@ pub(super) fn collect_markdown(
         ));
         return;
     };
-    entries.sort_by_key(|entry| entry.path());
+    entries.sort_by_cached_key(|entry| entry.file_name());
     for entry in entries {
         let path = entry.path();
         let file_type = match entry.file_type() {
@@ -583,10 +665,10 @@ pub(super) fn collect_markdown(
             {
                 continue;
             }
-            collect_markdown(root, &path, out, io_errors);
+            collect_markdown(root, &path, out, io_errors, include);
             continue;
         }
-        if file_type.is_file() && is_markdown_file(&path) {
+        if file_type.is_file() && include(&path) {
             let relative = relative_or(root, &path);
             if crate::native::albums::tracks::is_album_tracks_path_in_vault(
                 root, &relative,
@@ -693,6 +775,71 @@ pub(crate) fn first_alias(contents: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filing_shares_discovery_but_respects_each_readers_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for path in [
+            "work.md",
+            "upper.MD",
+            "notes/.hidden/a.md",
+            "done/work.md",
+            "_templates/b.md",
+            "work/tracks/x.md",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "# A").unwrap();
+        }
+        let inventory = FilingInventory::discover(root);
+        let tasks = crate::native::agents::requests::live_notes(root).unwrap();
+        let expected = NoteIndex::from_paths(
+            tasks
+                .iter()
+                .map(|path| path.strip_prefix(root).unwrap().to_owned()),
+        );
+        assert_eq!(inventory.live(), Some(&expected));
+        let snapshot = inventory.load(root);
+        assert_eq!(
+            snapshot.index(),
+            VaultSnapshot::load_read_only(root).index()
+        );
+        let next =
+            snapshot.with_overlay([(PathBuf::from("added.md"), String::new())]);
+        assert!(next.index().contains(Path::new("added.md")));
+        assert!(!snapshot.index().contains(Path::new("added.md")));
+    }
+
+    #[test]
+    fn filing_fills_a_cold_cache_and_reads_edits_without_rewriting_it() {
+        let vault = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache.path().as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+        let root = vault.path();
+        let note = Path::new("work.md");
+        let load = || FilingInventory::discover(root).load(root);
+        fs::write(root.join(note), "# One").unwrap();
+        assert_eq!(load().files[note].lite.kind, LiteKind::Untyped);
+        let dir = fs::read_dir(cache.path().join("bob-cli/vault-cache"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let file = dir.join(format!("{SNAPSHOT_NAMESPACE}.json"));
+        let cold = fs::read(&file).unwrap();
+        fs::write(root.join(note), "---\ntype: \"[[area]]\"\n---\n# Two")
+            .unwrap();
+        assert_eq!(load().files[note].lite.kind, LiteKind::Area);
+        assert_eq!(fs::read(&file).unwrap(), cold);
+        fs::write(&file, "invalid").unwrap();
+        assert_eq!(load().files[note].lite.kind, LiteKind::Area);
+        assert!(fs::read(&file).unwrap().len() > 7);
+    }
 
     #[test]
     fn flipping_only_vault_root_updates_retained_body_across_warm_loads() {

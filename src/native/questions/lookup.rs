@@ -162,6 +162,18 @@ impl QuestionLookup {
         residence: &Path,
         answer: &Answer,
     ) -> Option<PathBuf> {
+        self.read_record(notes, residence, answer)
+            .map(|(path, _)| path)
+    }
+
+    /// Keep the bytes that proved the link was a record for the guarded
+    /// update. A second read could plan a write against a different note.
+    pub(super) fn read_record(
+        &self,
+        notes: &NoteIndex,
+        residence: &Path,
+        answer: &Answer,
+    ) -> Option<(PathBuf, String)> {
         let target = answer.record_target()?;
         let target = target.split('#').next().unwrap_or(target);
         let path = notes
@@ -177,7 +189,7 @@ impl QuestionLookup {
         };
         parse_frontmatter(&contents)
             .is_some_and(|frontmatter| frontmatter_is_record(&frontmatter))
-            .then_some(path)
+            .then_some((path, contents))
     }
 
     pub(crate) fn state(
@@ -186,19 +198,24 @@ impl QuestionLookup {
         residence: &Path,
         answer: &TaskAnswer,
     ) -> QuestionState {
+        self.state_and_record(notes, residence, answer).0
+    }
+
+    pub(super) fn state_and_record(
+        &self,
+        notes: &NoteIndex,
+        residence: &Path,
+        answer: &TaskAnswer,
+    ) -> (QuestionState, Option<PathBuf>) {
         match answer {
-            TaskAnswer::None => QuestionState::Unanswered,
-            TaskAnswer::Duplicate(_) => QuestionState::DuplicateAnswer,
-            TaskAnswer::One(answer) if answer.is_blank() => {
-                QuestionState::Unanswered
-            }
-            TaskAnswer::One(answer) => {
-                if self.record_path(notes, residence, answer).is_some() {
-                    QuestionState::Filed
-                } else {
-                    QuestionState::Answered
+            TaskAnswer::Duplicate(_) => (QuestionState::DuplicateAnswer, None),
+            TaskAnswer::One(answer) if !answer.is_blank() => {
+                match self.record_path(notes, residence, answer) {
+                    Some(path) => (QuestionState::Filed, Some(path)),
+                    None => (QuestionState::Answered, None),
                 }
             }
+            _ => (QuestionState::Unanswered, None),
         }
     }
 
