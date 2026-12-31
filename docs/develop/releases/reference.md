@@ -26,6 +26,10 @@ GitHub often creates scheduled runs hours late (observed 2–19 hours), so a slo
 release request, not a release time. A late run still plans from current master and
 runs the full gate for that SHA.
 
+A scheduled run that fails only because GitHub had no free runner is rerun on the same
+SHA, up to four times. The daily guard does not run again; see [Missed macOS
+runners](../ci.md#missed-macos-runners) for the checks that replace it.
+
 ## Triggers and dispatch inputs
 
 | Trigger | Behavior |
@@ -139,9 +143,9 @@ versions changed, using the GitHub Actions bot identity and
 CI-tested SHA S) is integrated by tools/release/integrate_bump.py: fast-forward when
 master did not move, otherwise merged back into the moved tip (first parent the tip,
 second parent B, `chore(release)` subject; up to 5 fetch/merge/push attempts, never
-force). A merge conflict, rewritten history, or exhausted attempts fails the run
-closed and nothing ships. The release step runs detached at B, so release-plz tags B,
-never the merge.
+force). A merge conflict, rewritten history, a raced change to `.github/workflows`, or
+exhausted attempts fails the run closed and nothing ships. The release step runs detached
+at B, so release-plz tags B, never the merge.
 
 bob-obsidian tags and GitHub Releases use vX.Y.Z. bob-obsidian-assets tags use
 bob-obsidian-assets-vA.B.C and do not create a GitHub Release, so an assets-only

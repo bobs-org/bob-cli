@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -48,6 +49,7 @@ class FakeGitHub:
         self.notes = {1: [MISS], 2: [MISS]}
         self.newest = 42
         self.tip = "a" * 40
+        self.workflow_trees = {"a" * 40: "same", "master": "same"}
         self.reruns: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str:
@@ -67,6 +69,11 @@ class FakeGitHub:
             reply = {"workflow_runs": [{"id": self.newest}]}
         elif path == "commits/master":
             reply = {"sha": self.tip}
+        elif path.startswith("contents/.github?ref="):
+            tree = self.workflow_trees[path.partition("=")[2]]
+            reply = [{"name": "ci-gate.json", "sha": "x"}]
+            if tree:
+                reply.append({"name": "workflows", "sha": tree})
         else:
             raise AssertionError(f"unexpected request: {path}")
         return json.dumps(reply)
@@ -114,7 +121,7 @@ class RerunTests(unittest.TestCase):
         self.assert_left_alone("did not report a missing runner for integration")
 
     def test_an_incomplete_job_list_is_not_trusted(self) -> None:
-        self.github.total = 3
+        self.github.total = len(self.github.jobs) + 1
         self.assert_left_alone("did not list every job")
 
     def test_a_replaced_waiting_run_has_nothing_to_rerun(self) -> None:
@@ -147,6 +154,7 @@ class RerunTests(unittest.TestCase):
             {"event": "workflow_dispatch"},
             {"head_branch": "ci/scratch"},
             {"path": ".github/workflows/ci.yml"},
+            {"path": rerun_missed.RELEASE},
         ):
             with self.subTest(**change):
                 self.github.run = {**FakeGitHub().run, **change}
@@ -162,6 +170,62 @@ class RerunTests(unittest.TestCase):
         self.assertIn("HTTP 403", err.getvalue())
 
 
+class ReleaseTests(RerunTests):
+    """Every rule above also holds for a scheduled release."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.run.update(path=rerun_missed.RELEASE, event="schedule")
+        self.github.jobs.append(job(3, "release", "skipped", ran=False))
+        self.arm("false")
+
+    def arm(self, value: str) -> None:
+        patch = mock.patch.dict(os.environ, {"RELEASES_PAUSED": value})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_newer_work_replaces_the_run(self) -> None:
+        self.github.newest = 43
+        self.assert_left_alone("a newer run replaces it")
+
+    def test_only_covered_runs_are_considered(self) -> None:
+        for change in (
+            {"event": "workflow_dispatch"},
+            {"event": "push"},
+            {"head_branch": "ci/release/scratch"},
+        ):
+            with self.subTest(**change):
+                self.github.run = {**self.github.run, "event": "schedule", **change}
+                self.assert_left_alone("is not covered")
+
+    def test_a_release_survives_a_master_that_moved(self) -> None:
+        self.github.tip = "b" * 40
+        rerun_missed.rerun(REPO, 42)
+        self.assertEqual(len(self.github.reruns), 1)
+
+    def test_a_failed_publish_is_never_rerun(self) -> None:
+        self.github.jobs[2] = job(3, "release", "failure")
+        self.assert_left_alone("needs a fix, not a rerun: release")
+
+    def test_releases_must_be_armed(self) -> None:
+        for value in ("true", "", "False"):
+            with self.subTest(value=value):
+                self.arm(value)
+                self.assert_left_alone("RELEASES_PAUSED is not false")
+        del os.environ["RELEASES_PAUSED"]
+        self.assert_left_alone("RELEASES_PAUSED is not false")
+
+    def test_a_release_that_cannot_be_tagged_is_left_alone(self) -> None:
+        self.github.workflow_trees["master"] = "changed"
+        self.assert_left_alone("GitHub would refuse the tag")
+
+    def test_missing_workflow_files_are_an_error(self) -> None:
+        self.github.workflow_trees = dict.fromkeys(self.github.workflow_trees, "")
+        with self.assertRaises(rerun_missed.GitHubError):
+            rerun_missed.rerun(REPO, 42)
+        self.assertEqual(self.github.reruns, [])
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_workflow_listens_to_exactly_the_covered_workflows(self) -> None:
         workflows = ROOT / ".github" / "workflows"
@@ -174,6 +238,7 @@ class WorkflowTests(unittest.TestCase):
         ]
         self.assertEqual(listed[1].split(", "), covered)
         self.assertIn(f"    branches: [{rerun_missed.BRANCH}]\n", text)
+        self.assertIn("RELEASES_PAUSED: ${{ vars.RELEASES_PAUSED }}\n", text)
 
 
 if __name__ == "__main__":

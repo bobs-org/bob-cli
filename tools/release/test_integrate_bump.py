@@ -260,6 +260,58 @@ class IntegrateBumpTests(unittest.TestCase):
         self.assertEqual(self.remote_tip(), tip_before)
         self.assertEqual(self.head_sha(), bump)
 
+    def race_workflow_change(self) -> str:
+        other = clone_repo(self.origin, self.workdir, "workflow-racer")
+        (other / ".github" / "workflows").mkdir(parents=True)
+        sha = commit_file(
+            other, ".github/workflows/ci.yml", "on: push\n", "ci: change a workflow"
+        )
+        git(other, "push", "origin", "HEAD:refs/heads/master")
+        return sha
+
+    def test_a_raced_workflow_change_stops_before_the_push(self) -> None:
+        bump = self.make_bump()
+        tip = self.race_workflow_change()
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run):
+                with self.assertRaises(IntegrateError) as ctx:
+                    integrate(
+                        repo=self.repo,
+                        planned_sha=self.planned,
+                        bump_commit=bump,
+                        remote="origin",
+                        branch="master",
+                        attempts=5,
+                        dry_run=dry_run,
+                    )
+                self.assertIn(".github/workflows/ci.yml", str(ctx.exception))
+                self.assertEqual(self.remote_tip(), tip)
+
+    def test_a_workflow_change_between_push_attempts_stops_too(self) -> None:
+        bump = self.make_bump()
+        self.race_commit("racer1")
+        tips: list[str] = []
+
+        def lose_the_race(*_: object) -> tuple[bool, str]:
+            tips.append(self.race_workflow_change())
+            return False, "rejected: stale tip"
+
+        with (
+            mock.patch.object(integrate_bump, "try_push", lose_the_race),
+            self.assertRaises(IntegrateError) as ctx,
+        ):
+            integrate(
+                repo=self.repo,
+                planned_sha=self.planned,
+                bump_commit=bump,
+                remote="origin",
+                branch="master",
+                attempts=5,
+                dry_run=False,
+            )
+        self.assertIn(".github/workflows/ci.yml", str(ctx.exception))
+        self.assertEqual([self.remote_tip()], tips)
+
     def test_rewritten_history_fails_closed(self) -> None:
         bump = self.make_bump()
         other = clone_repo(self.origin, self.workdir, "rewriter")

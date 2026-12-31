@@ -27,8 +27,10 @@ flowchart LR
 ~~~
 
 The workflow has two UTC schedule slots. The second is a retry if the first found a
-failure or a push race; after a release, the daily guard makes it a no-op. A manual
-dispatch can run the same workflow or request a dry run.
+failure or a push race; after a release, the daily guard makes it a no-op. When a slot
+fails only because GitHub had no free runner, the missed jobs [run again by
+themselves](../ci.md#missed-macos-runners) on the same commit. A manual dispatch can run
+the same workflow or request a dry run.
 
 ## Why this design
 
@@ -73,8 +75,9 @@ CI-tested SHA S), then integrates B into whatever master has become
   tip and its second parent is B, with a `chore(release)` subject that never matches
   `release_commits`, so the merge itself is never release-worthy. If master moves
   again mid-push, the train refetches, re-merges, and retries up to 5 times.
-- A merge conflict, rewritten history, or exhausted attempts fails the run closed:
-  nothing is tagged and nothing ships.
+- A merge conflict, rewritten history, a raced change to `.github/workflows`, or
+  exhausted attempts fails the run closed: nothing is pushed, tagged, or shipped. GitHub
+  would refuse to tag B once master's workflow files differ from B's.
 
 The release step runs with HEAD detached at B, so release-plz tags the exact CI-tested
 content plus release-plz's edits, never the merge (which contains untested raced

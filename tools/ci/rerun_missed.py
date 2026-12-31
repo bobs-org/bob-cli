@@ -4,6 +4,9 @@
 GitHub cancels a job that waits too long for a hosted runner. Nothing was tested, so
 asking again on the same SHA hides no failure. Every other bad ending needs a person,
 and this tool leaves it alone.
+
+Rerunning a scheduled release can publish it, and the daily guard is not asked again. So
+releases must still be armed, and the train must still be able to tag this one.
 """
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ MAX_RETRIES = 4
 BRANCH = "master"
 RUNNER_MISS = "not acquired by runner of type hosted"
 # The workflows this may rerun, and the only event each may have started from.
-EVENTS = {".github/workflows/macos.yml": "push"}
+RELEASE = ".github/workflows/release.yml"
+EVENTS = {".github/workflows/macos.yml": "push", RELEASE: "schedule"}
 FINE = {"success", "skipped"}
 
 
@@ -50,6 +54,24 @@ def confirmed(repo: str, job: dict) -> bool:
     """Whether GitHub itself says that no runner took *job*."""
     notes = api(f"repos/{repo}/check-runs/{job['id']}/annotations")
     return any(RUNNER_MISS in (note.get("message") or "").lower() for note in notes)
+
+
+def workflow_files(repo: str, ref: str) -> str:
+    """The ID of the tree that holds every workflow file at *ref*."""
+    for entry in api(f"repos/{repo}/contents/.github?ref={ref}"):
+        if entry["name"] == "workflows":
+            return entry["sha"]
+    raise GitHubError(f"no .github/workflows at {ref}")
+
+
+def release_is_blocked(repo: str, run: dict) -> str:
+    """Why the train could not publish *run* now, or an empty string."""
+    if os.environ.get("RELEASES_PAUSED") != "false":
+        return "RELEASES_PAUSED is not false"
+    # tools/release/integrate_bump.py refuses this too, but only after the Mac jobs.
+    if workflow_files(repo, run["head_sha"]) != workflow_files(repo, BRANCH):
+        return f"{BRANCH} changed a workflow file, so GitHub would refuse the tag"
+    return ""
 
 
 def reason_to_stop(repo: str, run: dict) -> str:
@@ -85,6 +107,9 @@ def reason_to_stop(repo: str, run: dict) -> str:
     )["workflow_runs"]
     if not newest or newest[0]["id"] != run["id"]:
         return "a newer run replaces it"
+    if workflow == RELEASE:
+        # The train merges its bump into a master that moved, so the tip may differ.
+        return release_is_blocked(repo, run)
     tip = api(f"repos/{repo}/commits/{BRANCH}")["sha"]
     if tip != run["head_sha"]:
         return f"{BRANCH} has moved on"

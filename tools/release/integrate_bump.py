@@ -15,6 +15,9 @@ merge-back rule instead:
   M as a fast-forward of the fetched tip. On a moved tip, refetch, re-merge,
   and retry up to N times, then fail closed.
 - On a merge conflict: abort, print the conflicting paths, fail closed.
+- When master's workflow files changed since S, fail closed before the push:
+  GitHub would then refuse to tag B, and leave the bump on master without
+  its release.
 - Leave the checkout detached at B, so `release-plz release` tags B (the
   exact CI-tested content plus release-plz edits) and never M (which contains
   untested raced commits).
@@ -32,6 +35,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+# GitHub lets a token without its `workflows` permission tag a commit only when
+# the commit's workflow files match the default branch. GITHUB_TOKEN cannot be
+# given that permission.
+WORKFLOWS = ".github/workflows"
 
 
 class IntegrateError(ValueError):
@@ -138,6 +147,12 @@ def try_push(
     return proc.returncode == 0, (proc.stderr or "").strip()
 
 
+def changed_workflows(repo: Path | str, bump: str, tip: str) -> list[str]:
+    """List workflow files that differ between `bump` and `tip`."""
+    proc = run_git(["diff", "--name-only", bump, tip, "--", WORKFLOWS], cwd=repo)
+    return (proc.stdout or "").splitlines()
+
+
 def conflicting_paths(repo: Path | str) -> list[str]:
     """List unmerged paths in `repo` (empty when none)."""
     proc = run_git(
@@ -233,8 +248,9 @@ def integrate(
 ) -> dict[str, str | int]:
     """Integrate `bump_commit` into `remote`/`branch`; return the report.
 
-    Raises `IntegrateError` (fail closed) when history was rewritten, the
-    merge conflicts, or the push cannot land within `attempts` tries.
+    Raises `IntegrateError` (fail closed) when history was rewritten, a raced
+    commit changed a workflow file, the merge conflicts, or the push cannot
+    land within `attempts` tries.
     """
     planned = rev_parse(repo, planned_sha)
     bump = rev_parse(repo, bump_commit)
@@ -294,6 +310,13 @@ def integrate(
                 }
             last_error = error or "fast-forward push rejected"
             continue
+        workflows = changed_workflows(repo, bump, tip)
+        if workflows:
+            raise IntegrateError(
+                f"{remote}/{branch} changed {', '.join(workflows)} after "
+                f"{planned} was planned, so GitHub would refuse to tag {bump}. "
+                "Nothing was pushed; the next run plans the new tip"
+            )
         merged, conflicts = merge_in_worktree(repo, tip, bump, merge_message)
         if merged is None:
             names = ", ".join(conflicts) if conflicts else "unknown paths"

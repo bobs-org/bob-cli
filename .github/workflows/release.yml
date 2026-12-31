@@ -169,7 +169,8 @@ jobs:
             # edits (B), and integrate B into whatever master has become.
             # Fast-forward when master did not move; otherwise merge B into
             # the tip (never force). Fails closed on conflict, rewritten
-            # history, or exhausted attempts, and then nothing is tagged.
+            # history, a raced workflow change (GitHub would refuse the tag),
+            # or exhausted attempts, and then nothing is pushed or tagged.
             # Leaves HEAD detached at B so release-plz release tags B, never
             # the merge (which contains untested raced commits).
             python3 tools/release/integrate_bump.py \

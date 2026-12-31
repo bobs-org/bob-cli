@@ -31,6 +31,18 @@ dispatch again. "Attempts exhausted" means master kept moving under every retry:
 for a quieter window and dispatch again. Neither failure tags anything. Never force
 the bump onto master, and never hand-edit the bump, the tag, or the changelog.
 
+## A workflow file changed during the run
+
+GitHub lets the train's token tag a commit only when the commit's workflow files match
+master's. If a commit that changes `.github/workflows` lands while the train is testing,
+that release cannot be tagged. The bump step stops with "GitHub would refuse to tag"
+before it pushes anything. Wait for the next slot, which plans the new master. Do not
+rerun the failed run: it would plan the same commit and stop again.
+
+"Resource not accessible by integration" while creating the tag means the workflow file
+landed later still, or that the run had no new bump to check. If the bump is already on
+master, [the next run releases it](#the-bump-was-pushed-but-release-plz-failed).
+
 ## Only rerun failed jobs for infrastructure failures
 
 Rerunning a failed CI job on the same SHA (`gh run rerun <run> --failed`) is allowed
@@ -41,7 +53,10 @@ test; fix the failure on master and let the train plan a new SHA.
 ## A macOS runner was never acquired
 
 When the macOS job never gets a runner ("not acquired by a hosted runner"), the
-planned SHA was never fully gated. Rerun the failed jobs with
+planned SHA was never fully gated. `rerun-missed.yml` reruns a scheduled release by
+itself, up to four times; see [Missed macOS runners](../ci.md#missed-macos-runners) for
+when it does not. The "Rerun missed jobs" run says what it decided. For a dispatched
+release, or after the fourth try, rerun the failed jobs with
 `gh run rerun <run> --failed`, which keeps the planned SHA; do not change any code
 for a capacity miss.
 
@@ -49,9 +64,11 @@ for a capacity miss.
 
 Inspect the release job and tag state. release-plz release runs even when the update
 step produced no new bump, so a later run can finish a release left pending by a
-failure. In rehearsal, retry only after confirming the GitHub Release data source will
-allow the run. The rehearsal guard counts GitHub Releases, not tags; a tag without its
-Release is not counted as a completed release.
+failure. That run releases its own planned SHA under the pending version, and the
+changelog does not list commits that landed after the bump. In rehearsal, retry only
+after confirming the GitHub Release data source will allow the run. The rehearsal guard
+counts GitHub Releases, not tags; a tag without its Release is not counted as a completed
+release.
 
 In live mode, check crates.io before retrying. A version may have published even when
 the later tag or Release step failed.

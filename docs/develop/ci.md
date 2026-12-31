@@ -26,16 +26,23 @@ A busy master can therefore skip macOS for a commit, but always tests its latest
 
 GitHub sometimes cancels a macOS job because no runner was free. The run then ends red
 without testing anything. `rerun-missed.yml` starts after each macOS run on master and
-reruns only the missed jobs, on the same commit, up to four times.
-`tools/ci/rerun_missed.py` decides, and leaves the run alone when:
+each scheduled release. It reruns only the missed jobs, on the same commit, up to four
+times. `tools/ci/rerun_missed.py` decides, and leaves the run alone when:
 
 - a job failed, timed out, or was cancelled after it started;
 - GitHub's annotation does not confirm the missing runner;
-- a newer run exists, or master has moved on.
+- a newer run of the same workflow exists;
+- for a macOS run, master has moved on;
+- for a release, `RELEASES_PAUSED` is not `false`, or master's workflow files have changed
+  since, because [GitHub would then refuse the
+  tag](releases/recover-a-failed-release.md#a-workflow-file-changed-during-the-run).
 
-Pass `--dry-run` and a run ID to see its decision for any finished run. It does not cover
-the release train; see [Recover a failed
-release](releases/recover-a-failed-release.md#a-macos-runner-was-never-acquired).
+A rerun release can publish with nobody watching. It still needs every Linux and macOS
+job to pass on the planned commit. A release that someone dispatched by hand is never
+rerun.
+
+Pass `--dry-run` and a run ID to see its decision for any finished run. For a release,
+also set `RELEASES_PAUSED=false`.
 
 ## Jobs
 

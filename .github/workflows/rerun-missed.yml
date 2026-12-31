@@ -1,8 +1,12 @@
-# Rerun macOS jobs on master that GitHub cancelled because no runner was free.
+# Rerun jobs that GitHub cancelled because no runner was free: the macOS runs of master
+# and scheduled releases.
 #
 # tools/ci/rerun_missed.py decides. It reruns only when every bad job never got a
 # runner, GitHub's annotation says so, and nothing newer replaces the run. A job that
 # failed on a runner is never rerun. It gives up after four reruns.
+#
+# Rerunning a release can publish it. The rerun tests the same SHA, still needs every
+# Linux and Mac job to pass, and happens only while RELEASES_PAUSED is false.
 #
 # This is a workflow of its own because a run cannot rerun itself, and because the
 # release train calls macos.yml with fewer permissions than a rerun needs.
@@ -12,7 +16,7 @@ name: Rerun missed jobs
 
 on:
   workflow_run:
-    workflows: [macOS]
+    workflows: [macOS, Release]
     types: [completed]
     branches: [master]
 
@@ -38,5 +42,6 @@ jobs:
       - name: Rerun the jobs that never got a runner
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASES_PAUSED: ${{ vars.RELEASES_PAUSED }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: python3 -B tools/ci/rerun_missed.py "$RUN_ID"
