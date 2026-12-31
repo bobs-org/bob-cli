@@ -6,7 +6,11 @@
 
 use crate::support::*;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Output};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 const NOW: &str = "2026-12-22 10:00:00";
 pub(super) const DAY: &str = "2026/20261222.md";
@@ -70,20 +74,14 @@ impl Vault {
         self.temp.path().join("state/bob-cli/agents/today.json")
     }
 
-    pub(super) fn run_as(
-        &self,
-        agent: Option<&str>,
-        flags: &[&str],
-        draft: &str,
-    ) -> Output {
+    /// `bob NAME` on this vault, at the time of these tests.
+    pub(super) fn bob(&self, name: &str) -> Command {
         let config = self.temp.path().join("bob.yml");
         write_file(&config, &self.config);
         let mut command = bob_command();
         command
-            .args(["capture", "-b"])
+            .args([name, "-b"])
             .arg(self.path(""))
-            .args(flags)
-            .args(["--", draft])
             .env("BOB_CONFIG_FILE", config)
             .env("BOB_DAY_FILE", self.path(DAY))
             .env("BOB_NOW", NOW)
@@ -91,6 +89,17 @@ impl Vault {
             .env("NO_COLOR", "1")
             .env("XDG_STATE_HOME", self.temp.path().join("state"))
             .env_remove("BOB_TEST_AGENT_NAME");
+        command
+    }
+
+    pub(super) fn run_as(
+        &self,
+        agent: Option<&str>,
+        flags: &[&str],
+        draft: &str,
+    ) -> Output {
+        let mut command = self.bob("capture");
+        command.args(flags).args(["--", draft]);
         if let Some(agent) = agent {
             command.env("BOB_TEST_AGENT_NAME", agent);
         }

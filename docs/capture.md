@@ -14765,15 +14765,54 @@ capture means, Bob exits with status 1 and explains why.
 | --- | --- |
 | `split_no_item` | The cursor is on a shared line, or the draft has no capture yet |
 | `split_linked` | One capture names the other, as with `&-`, `*-`, `~-`, `&^id`, or a task or note that the draft itself creates |
-| `split_order` | Sending this item first could change today's Pomodoros (a task tagged `#agent` counts, because its link goes into today's note), reorder a task edit and a use of that task, or pull tasks before another item files them. A run of `x=` sessions stays together |
+| `split_order` | Sending this item first could [change what happens to today](#capture-split-order), reorder a task edit and a use of that task, or pull tasks before another item files them. A run of `x=` sessions stays together |
 | `split_not_exact` | A draft would change meaning on its own, or the capture wraps around another one, as in `x =` with Work Log bullets |
-
-Unfinished captures split too. Until Bob can read one, it assumes the capture
-may change today's Pomodoros.
 
 Bob checks what each draft means at parse time. Sending captures separately can
 change their order in a note. If a later capture finishes a task, a backlink
 and ID can remain that a single submission would have omitted.
+
+#### Captures that reach today's note {#capture-split-order}
+
+Captures that only add to today can leave in any order. Here either task can go
+first, and each puts its own link in today's note:
+
+```text
+foo @sase:foo
+
+bar @sase:bar
+```
+
+New tasks, tasks tagged `#agent`, `%n` notes, new project notes and `%z` snoozes
+of a new task all just add. Bob refuses with `split_order` when the capture you
+send, or one above it that reaches today, may do more than that:
+
+- It runs a session, as `x`, `=`, `+2` and `x=5` do.
+- It links, toggles, completes, moves or blocks a task that exists already.
+  Even a plain `@sase:fix` can drop that task's prerequisites or move its link.
+- It names its Pomodoro, as in `Build @sase:build#fix`.
+- It adds a note to a task and also retypes it (`#fix`) or gives it a
+  prerequisite (`&`). A plain note is fine.
+
+A capture below can matter too. Add `x!1` to the draft above and `bar` can no
+longer go before `foo`: the close completes link 1, and that would be `bar`
+instead of `foo`. The same goes for anything below that starts, closes, records,
+splits or merges a session, or names a Pomodoro. Taking `foo` still works.
+
+Unfinished captures split too. One with words of its own, like
+`Fix the bike @+`, counts as an addition and doesn't hold up the others. A bare
+`@`, an unfinished operator like `x *` and a malformed close like `x9q` may
+still change today, so Bob keeps their order.
+
+Bob picks the place of each capture when you send it. Sending in another order
+can change:
+
+- The order of links under a Pomodoro, and of new Pomodoros.
+- Where a `%n` note or a task without a type lands. With no session running, a
+  `%n` note goes to the last completed Pomodoro, or to the first open one when
+  none is completed. An untyped task goes to the first open one. Another capture
+  may have just added a new first one.
+- An open Pomodoro's automatic name, which follows the tasks linked under it.
 
 ### Split JSON {#capture-split-json}
 

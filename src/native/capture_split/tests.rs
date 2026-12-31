@@ -467,6 +467,177 @@ fn an_agent_task_cannot_cross_a_pomodoro_change() {
     );
 }
 
+/// Sending the chosen item first would swap two changes to today.
+#[track_caller]
+fn assert_swaps_today(draft: &str) {
+    let refusal = match run_split(draft) {
+        Err(refusal) => refusal,
+        Ok(split) => panic!("{draft:?} split: {split:?}"),
+    };
+    assert_eq!(refusal.code, Code::Order, "{draft:?}: {refusal:?}");
+    assert!(
+        refusal
+            .message
+            .ends_with(" first: both may change today's Pomodoros."),
+        "{draft:?}: {refusal:?}"
+    );
+}
+
+/// The second item of each order of a pair, with the caret at its end.
+fn both_orders(one: &str, two: &str) -> [String; 2] {
+    [
+        format!("{one}\n\n{two}{CARET}"),
+        format!("{two}\n\n{one}{CARET}"),
+    ]
+}
+
+#[test]
+fn a_capture_that_only_adds_to_today_leaves_in_any_order() {
+    assert_parts(
+        "foo @sase:foo\n\nbar @sase:bar ‸",
+        "bar @sase:bar ‸",
+        "foo @sase:foo‸",
+    );
+    assert_parts(
+        "Fix the bike @+\n\nbar @sase:bar‸",
+        "bar @sase:bar‸",
+        "Fix the bike @+‸",
+    );
+    for add in [
+        "Build @work:build",
+        "Build @work:build #fix",
+        "Build @work:build &work:prep",
+        "Notes %n",
+        "Trip @work:trip@",
+        "Trip @work^trip@\n- Buy tickets :buy",
+        "Later @work^later %z1500",
+        "@work^ship Ship #agent",
+        "Fix the bike @+",
+        "Fix it @work:",
+    ] {
+        for draft in both_orders(add, "bar @sase:bar") {
+            if let Err(refusal) = run_split(&draft) {
+                panic!("{draft:?} refused: {refusal:?}");
+            }
+        }
+        for draft in both_orders(add, "x2") {
+            assert_swaps_today(&draft);
+        }
+    }
+}
+
+#[test]
+fn a_change_to_today_never_trades_places_with_an_add() {
+    for change in [
+        // Sessions.
+        "x",
+        "x2",
+        "=",
+        "=fix",
+        "+2",
+        "++2",
+        "=/fix",
+        "=*fix#work",
+        "x=5",
+        "foo @work:foo=",
+        "foo @work:foo=x",
+        "^work:other=x2",
+        // Tasks that exist already, and named destinations.
+        "@work+fix",
+        "@work+fix!",
+        "@work+fix #fix",
+        "@work+fix &work:prep",
+        "!work:fix",
+        "@work:fix",
+        "^work:fix",
+        "@work:fix %z1500",
+        "@work:fix!",
+        "Build @work:build#fix",
+        "Note @work+fix #fix",
+        "Note @work+fix &work:prep",
+        "Note @work+fix @work+prep #fix",
+        "Trip @work^trip@#fix\n- Buy tickets :buy",
+        "Trip @work^trip@\n- :buy",
+        "Trip @work^trip@\n- ^buy",
+        "Trip @work^trip@\n- ^^",
+        "Trip @work^trip@\n- :",
+        "@work+foo > @home",
+        "Title @work:new < @work+old",
+        "@work",
+        "Build *work:old",
+        "Build ~work:old|dup",
+        // Unfinished or wrong.
+        "@",
+        "x9q",
+        "x *",
+        "=fix~",
+        "foo @work:foo=x1,",
+        "Wait @work+fix*",
+        "Note @work+fix #fix %",
+        "Note @work+fix @work+prep &work:other %",
+        "Build *",
+        "Build ~work:old|",
+    ] {
+        for draft in both_orders(change, "bar @sase:bar") {
+            assert_swaps_today(&draft);
+        }
+    }
+}
+
+#[test]
+fn an_add_stays_put_while_a_later_item_can_tell_the_order() {
+    let draft = "foo @sase:foo\n\nbar @sase:bar";
+    let taking = |title: &str, below: &str| {
+        format!("{draft}\n\n{below}").replacen(
+            title,
+            &format!("{title}{CARET}"),
+            1,
+        )
+    };
+    for reader in ["x!1", "=~2", "=", "other @work:other=x!1"] {
+        for below in [reader.to_string(), format!("Buy milk\n\n{reader}")] {
+            assert_refused(
+                &taking("bar @sase:bar", &below),
+                Code::Order,
+                "Capture “foo” first: both may change today's Pomodoros.",
+            );
+            assert_parts(
+                &taking("foo @sase:foo", &below),
+                "foo @sase:foo‸",
+                &format!("bar @sase:bar‸\n\n{below}"),
+            );
+        }
+        // Nothing that reaches today is overtaken here.
+        assert_parts(
+            &format!("Buy milk\n\nbar @sase:bar‸\n\n{reader}"),
+            "bar @sase:bar‸",
+            &format!("Buy milk\n\n{reader}‸"),
+        );
+    }
+    assert_parts(
+        &taking("bar @sase:bar", "other @work:other"),
+        "bar @sase:bar‸",
+        "foo @sase:foo\n\nother @work:other‸",
+    );
+}
+
+#[test]
+fn a_plain_note_shares_its_task_but_not_today() {
+    for draft in both_orders("@work:fix", "More @work+fix") {
+        let refusal = run_split(&draft).unwrap_err();
+        assert_eq!(refusal.code, Code::Order, "{draft:?}");
+        assert!(
+            refusal.message.ends_with("first: both use work:fix."),
+            "{draft:?}: {refusal:?}"
+        );
+    }
+    for draft in both_orders("More @work+fix", "x2") {
+        if let Err(refusal) = run_split(&draft) {
+            panic!("{draft:?} refused: {refusal:?}");
+        }
+    }
+}
+
 #[test]
 fn a_close_that_holds_another_operator_is_refused() {
     assert_refused(

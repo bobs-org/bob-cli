@@ -5,7 +5,8 @@ use crate::native::{
     agent_tags,
     capture_language::{
         draft_refs::DraftRef, sase_block::mask_sase_blocks_in_raw,
-        EditorItemParse, EditorMode, RelationDirection, Severity, SpanKind,
+        EditorItemParse, EditorMode, Need, RelationDirection, Severity,
+        SpanKind,
     },
     capture_links::wikilink_spans,
     capture_parse::{CaptureParseItem, SourceItem},
@@ -48,6 +49,27 @@ struct DraftUse {
     target: Option<usize>,
 }
 
+/// What running an item may do to today's note.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Today {
+    /// Never reaches it.
+    #[default]
+    Apart,
+    /// Adds its own task, link, or note where Bob puts them by default.
+    Adds,
+    /// May run a session, move or remove a link, or retype a linked task.
+    Changes,
+}
+
+/// An effect on today, and whether it can pick an entry or a link by its
+/// order or name. Whatever picks one also changes today.
+type Effect = (Today, bool);
+
+const APART: Effect = (Today::Apart, false);
+const ADDS: Effect = (Today::Adds, false);
+const CHANGES: Effect = (Today::Changes, false);
+const SELECTS: Effect = (Today::Changes, true);
+
 #[derive(Default)]
 pub(super) struct Reach {
     draft_uses: Vec<DraftUse>,
@@ -59,10 +81,9 @@ pub(super) struct Reach {
     names: Vec<Name>,
     /// Whether it changes an existing task it names, not just points at it.
     edits_named: bool,
-    /// Whether it may read or change today's Pomodoros.
-    pomodoros: bool,
-    /// Whether it tags a task `#agent`, which links it into today's Pomodoros.
-    tags_agent: bool,
+    today: Today,
+    /// Whether it can pick one of today's entries or links by order or name.
+    selects: bool,
     /// The note it files into.
     files_into: String,
     pulls: bool,
@@ -78,14 +99,15 @@ impl Reach {
     ) -> Self {
         let Some(SourceItem { parse, text }) = item else {
             return Self {
-                pomodoros: true,
+                today: Today::Changes,
                 edits_named: true,
                 ..Self::default()
             };
         };
+        let (today, selects) = effect_on_today(parse, text);
         let mut reach = Self {
-            pomodoros: may_touch_pomodoros(parse),
-            tags_agent: tags_agent(parse, text),
+            today,
+            selects,
             edits_named: may_edit_named_tasks(parse),
             pulls: parse.mode == EditorMode::NotePull,
             past_run: parse.pomodoro_past.as_ref().map(|past| past.stack.size),
@@ -306,7 +328,10 @@ fn token(used: &DraftUse) -> String {
 }
 
 /// Why the chosen item cannot run before the ones above it, if it cannot.
-/// Those below it still run after it, so they never matter.
+///
+/// Two items that only add to today can trade places. The items below still
+/// run after both, so they matter only when one of them can tell the order,
+/// as `x!1` does.
 pub(super) fn order(
     reaches: &[Reach],
     titles: &[String],
@@ -332,9 +357,13 @@ pub(super) fn order(
                 .to_string(),
         );
     }
+    let order_matters = mine.today == Today::Changes
+        || reaches[chosen + 1..].iter().any(|below| below.selects);
     for (above, title) in reaches[..chosen].iter().zip(titles) {
-        let why = if (above.pomodoros && (mine.pomodoros || mine.tags_agent))
-            || (above.tags_agent && mine.pomodoros)
+        let both_reach_today =
+            above.today != Today::Apart && mine.today != Today::Apart;
+        let why = if both_reach_today
+            && (order_matters || above.today == Today::Changes)
         {
             "both may change today's Pomodoros".to_string()
         } else if (above.pulls || mine.pulls)
@@ -378,30 +407,72 @@ fn tags_agent(parse: &EditorItemParse, text: &str) -> bool {
         })
 }
 
-/// Whether running this item may read or change today's ledger. An item that
-/// is unfinished or wrong may still become one that does.
-fn may_touch_pomodoros(parse: &EditorItemParse) -> bool {
-    let by_mode = match parse.mode {
-        EditorMode::PomodoroTask
-        | EditorMode::PomodoroNote
-        | EditorMode::PomodoroProjectNote
-        | EditorMode::PomodoroAdjust
-        | EditorMode::PomodoroShift
-        | EditorMode::PomodoroSplit
+/// What running this item may do to today's note.
+fn effect_on_today(parse: &EditorItemParse, text: &str) -> Effect {
+    let mut effect = parse
+        .spans
+        .iter()
+        .map(|span| span_effect(span.kind))
+        .fold(mode_effect(parse.mode), Effect::max);
+    if tags_agent(parse, text) {
+        effect = effect.max(ADDS);
+    }
+    if parse.mode == EditorMode::Incomplete || !parse.needs.is_empty() {
+        // An unfinished item cannot be captured yet, so it has no turn to
+        // lose. Without words of its own it may still become an operator.
+        let may_change = parse.body.trim().is_empty()
+            || parse.needs.iter().any(|need| {
+                matches!(need, Need::BlockedTask | Need::RelationLabel)
+            });
+        effect = effect.max(if may_change { CHANGES } else { ADDS });
+    }
+    if edits_task_under_note(parse)
+        || parse.merge_in.is_some()
+        || !parse.blocked_tasks.is_empty()
+        // A label can cancel, finish, or merge the task it names.
+        || parse.relations.iter().any(|it| it.label.is_some())
+        || parse.diagnostics.iter().any(|it| it.severity == Severity::Error)
+    {
+        effect = effect.max(CHANGES);
+    }
+    effect
+}
+
+/// Whether a note on an existing task also retypes that task, which can move
+/// its link, or gives it a prerequisite, which can take the link away. The
+/// target spans still tell once an unfinished marker hides the mode.
+fn edits_task_under_note(parse: &EditorItemParse) -> bool {
+    (parse.mode == EditorMode::SubBullet
+        || parse.has_span(|kind| kind == SpanKind::SubBulletBlockId))
+        && (!parse.dependencies.is_empty()
+            || parse.has_span(|kind| kind == SpanKind::TaskType))
+}
+
+fn mode_effect(mode: EditorMode) -> Effect {
+    match mode {
+        EditorMode::PomodoroSplit
         | EditorMode::PomodoroMerge
-        | EditorMode::PomodoroLink
         | EditorMode::PomodoroClose
         | EditorMode::PomodoroPast
-        | EditorMode::PomodoroStart
+        | EditorMode::PomodoroStart => SELECTS,
+        EditorMode::PomodoroAdjust
+        | EditorMode::PomodoroShift
+        // Linking an existing task can free it from its prerequisites, or
+        // take its link away when its project blocks it.
+        | EditorMode::PomodoroLink
         | EditorMode::TaskToggle
         // Moving, finishing, or blocking a task moves its ledger links.
         | EditorMode::TaskMove
         | EditorMode::TaskMerge
         | EditorMode::TaskComplete
         | EditorMode::TaskDependency
-        | EditorMode::NotePull
-        | EditorMode::Incomplete => true,
-        EditorMode::Task
+        | EditorMode::NotePull => CHANGES,
+        EditorMode::PomodoroTask
+        | EditorMode::PomodoroNote
+        | EditorMode::PomodoroProjectNote => ADDS,
+        // `effect_on_today` looks at what an unfinished item has so far.
+        EditorMode::Incomplete
+        | EditorMode::Task
         | EditorMode::Bullet
         | EditorMode::SubBullet
         | EditorMode::TaskTag
@@ -413,24 +484,15 @@ fn may_touch_pomodoros(parse: &EditorItemParse) -> bool {
         | EditorMode::NotebookSubNote
         | EditorMode::NotebookCreate
         | EditorMode::Ref
-        | EditorMode::TaskGoto => false,
-    };
-    by_mode
-        || parse.merge_in.is_some()
-        || !parse.needs.is_empty()
-        || !parse.blocked_tasks.is_empty()
-        // A label can cancel, finish, or merge the task it names.
-        || parse.relations.iter().any(|it| it.label.is_some())
-        || parse.diagnostics.iter().any(|it| it.severity == Severity::Error)
-        || parse.has_span(span_touches_pomodoros)
+        | EditorMode::TaskGoto => APART,
+    }
 }
 
-fn span_touches_pomodoros(kind: SpanKind) -> bool {
+fn span_effect(kind: SpanKind) -> Effect {
     use SpanKind::*;
     match kind {
-        PomodoroRoute
-        | PomodoroBlockId
-        | PomodoroName
+        // A name picks the Pomodoro, unlike a `TaskType` on a new task.
+        PomodoroName
         | PomodoroStart
         | PomodoroStartDrop
         | PomodoroClose
@@ -443,20 +505,16 @@ fn span_touches_pomodoros(kind: SpanKind) -> bool {
         | PomodoroPast
         | PomodoroPastRepair
         | PomodoroPastSegment
-        | PomodoroAdjust
-        | PomodoroShift
         | PomodoroSplit
-        | PomodoroMerge
-        | ActiveTaskRoute
-        | ActiveTaskBlockId
+        | PomodoroMerge => SELECTS,
+        PomodoroAdjust
+        | PomodoroShift
         | TaskToggleExplicitToggle
         | TransferSource
         | TransferArrow
         | TransferDestination
         | MergeInArrow
         | MergeInSource
-        | ProjectNoteOfferMarker
-        | ProjectTaskLinkMarker
         | ProjectTaskMoveMarker
         | ProjectTaskMoveLinkMarker
         | ProjectTaskMoveBlockId
@@ -466,13 +524,22 @@ fn span_touches_pomodoros(kind: SpanKind) -> bool {
         | TaskCompleteBlockId
         | BlockedTaskSigil
         | BlockedTaskNote
-        | BlockedTaskBlockId
-        | Snooze => true,
+        | BlockedTaskBlockId => CHANGES,
+        // These name a task that goes into today. The mode tells whether it
+        // is a new one.
+        PomodoroRoute
+        | PomodoroBlockId
+        | ActiveTaskRoute
+        | ActiveTaskBlockId
+        | ProjectNoteOfferMarker
+        | ProjectTaskLinkMarker
+        | Snooze => ADDS,
         Route
         | RouteScope
         | Section
         | TaskBlockIdRoute
         | TaskBlockId
+        // `edits_task_under_note` handles a retype of an existing task.
         | TaskType
         | SubBulletRoute
         | SubBulletBlockId
@@ -525,7 +592,7 @@ fn span_touches_pomodoros(kind: SpanKind) -> bool {
         | DrawerMarker
         | ReqMarker
         | RecordRef
-        | RecordSection => false,
+        | RecordSection => APART,
     }
 }
 

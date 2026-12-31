@@ -12,8 +12,9 @@ summary:
   or order-dependent splits.
 metadata:
   scope: project
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-30
+  superseded_by: decisions:adds-to-today-leave-in-any-order
 ---
 
 **Applies to.** `bob capture-split`, `bob-cli`, and Bob Mac Capture.
@@ -108,3 +109,7 @@ bob-cli `18778a709` (`bob capture-split`, `docs/capture.md#bob-capture-split`,
 and recovery), `aff4a3d8` (spotlight, steady hand-off, waiting row, and
 Edit menu; `docs/reference/mac-capture/protocol.md#splitting-a-draft`,
 `docs/reference/mac-capture/capture-panel.md#capture-one-item-from-a-bulk-draft`).
+
+Superseded in part by [[decisions:adds-to-today-leave-in-any-order]]: only the
+clause that any reordering of today's Pomodoros refuses. Captures that only add to
+today's note may leave in any order.
