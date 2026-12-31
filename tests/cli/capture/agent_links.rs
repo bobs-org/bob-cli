@@ -627,3 +627,64 @@ fn the_terminal_shows_the_link_and_the_plan_count() {
     let written = vault.human(&[], "@work+ship %o:agent");
     assert!(written.contains("  🍅 linked under FIX  "), "{written}");
 }
+
+#[test]
+fn capture_split_refuses_an_agent_task_ahead_of_a_pomodoro_start() {
+    let vault = Vault::new("split-order", "");
+    let day = concat!(
+        "## Pomodoros\n",
+        "- [*] (09:30 - 10:30) — WORK\n",
+        "- [ ] () — FIX\n",
+    );
+    vault.put(DAY, day);
+    let draft = "=fix\n\n@work^ship Ship it %o:agent";
+    let caret = draft.find("Ship").expect("second item");
+
+    let config = vault.temp.path().join("bob.yml");
+    write_file(&config, &vault.config);
+    let split = bob_command()
+        .args([
+            "capture-split",
+            "-c",
+            &caret.to_string(),
+            "-f",
+            "json",
+            "-b",
+        ])
+        .arg(vault.path(""))
+        .args(["--", draft])
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_DAY_FILE", vault.path(DAY))
+        .env("BOB_NOW", NOW)
+        .env("HOSTNAME", "apollo")
+        .env("NO_COLOR", "1")
+        .env("XDG_STATE_HOME", vault.temp.path().join("state"))
+        .env_remove("BOB_TEST_AGENT_NAME")
+        .output()
+        .expect("run bob capture-split");
+    assert_eq!(split.status.code(), Some(1), "{}", format_output(&split));
+    let refusal: Value =
+        serde_json::from_slice(&split.stdout).expect("split refusal JSON");
+    assert_eq!(refusal["ok"], false, "{refusal}");
+    assert_eq!(refusal["code"], "split_order", "{refusal}");
+    assert_eq!(
+        refusal["message"],
+        "Capture “=fix” first: both may change today's Pomodoros."
+    );
+
+    // Capturing the whole draft starts the FIX session first and puts the
+    // automatic agent link under the next untimed FIX, never inside the
+    // running session.
+    let json = vault.capture(draft);
+    assert_eq!(links(&json), [("work:ship", "linked", Some("FIX"))]);
+    assert_eq!(
+        vault.read(DAY),
+        concat!(
+            "## Pomodoros\n",
+            "- [ ] (**0930-1030** [t:: 60m]) — FIX\n",
+            "- [ ] () — FIX\n",
+            "\t- [[work#^ship]]\n",
+            "- [*] () — WORK\n",
+        )
+    );
+}

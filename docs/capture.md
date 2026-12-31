@@ -14765,7 +14765,7 @@ capture means, Bob exits with status 1 and explains why.
 | --- | --- |
 | `split_no_item` | The cursor is on a shared line, or the draft has no capture yet |
 | `split_linked` | One capture names the other, as with `&-`, `*-`, `~-`, `&^id`, or a task or note that the draft itself creates |
-| `split_order` | Sending this item first could change today's Pomodoros, reorder a task edit and a use of that task, or pull tasks before another item files them. A run of `x=` sessions stays together |
+| `split_order` | Sending this item first could change today's Pomodoros (a task tagged `#agent` counts, because its link goes into today's note), reorder a task edit and a use of that task, or pull tasks before another item files them. A run of `x=` sessions stays together |
 | `split_not_exact` | A draft would change meaning on its own, or the capture wraps around another one, as in `x =` with Work Log bullets |
 
 Unfinished captures split too. Until Bob can read one, it assumes the capture

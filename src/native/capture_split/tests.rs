@@ -402,6 +402,72 @@ fn an_item_never_overtakes_a_change_it_shares() {
 }
 
 #[test]
+fn an_agent_task_cannot_cross_a_pomodoro_change() {
+    let items = [
+        ("@work^ship Sh‸ip it %o:agent", "Ship it"),
+        ("@work^ship Sh‸ip it %o:AGENT", "Ship it"),
+        ("@work^ship Sh‸ip it #agent", "Ship it #agent"),
+        ("@work^ship Sh‸ip it\n- ask #agent", "Ship it"),
+        ("@work+sh‸ip %o:agent", "@work+ship %o:agent"),
+    ];
+    for (marked, title) in items {
+        let plain = marked.replace(CARET, "");
+        assert_refused(
+            &format!("=fix\n\n{marked}"),
+            Code::Order,
+            "Capture “=fix” first: both may change today's Pomodoros.",
+        );
+        assert_refused(
+            &format!("{plain}\n\n=f‸ix"),
+            Code::Order,
+            &format!(
+                "Capture “{title}” first: both may change today's Pomodoros."
+            ),
+        );
+        // The upper item of either pair runs first anyway.
+        assert_parts(
+            &format!("=f‸ix\n\n{plain}"),
+            "=f‸ix",
+            &format!("{plain}‸"),
+        );
+        assert_parts(&format!("{marked}\n\n=fix"), marked, "=fix‸");
+    }
+
+    // Non-agent tags and SASE blocks on an existing task do not touch
+    // Pomodoros, so they still split across a Pomodoro change.
+    assert_parts("=fix\n\n@work+sh‸ip %o:off", "@work+sh‸ip %o:off", "=fix‸");
+    assert_parts(
+        "=fix\n\n@work+sh‸ip %sase: #plan",
+        "@work+sh‸ip %sase: #plan",
+        "=fix‸",
+    );
+
+    // Two agent items can still split: only their link order can differ.
+    assert_parts(
+        "@work^one One %o:agent\n\n@work^two T‸wo #agent",
+        "@work^two T‸wo #agent",
+        "@work^one One %o:agent‸",
+    );
+    assert_parts(
+        "@work+one %o:agent\n\n@work+t‸wo %o:agent",
+        "@work+t‸wo %o:agent",
+        "@work+one %o:agent‸",
+    );
+
+    // An agent item beside plain text splits either way.
+    assert_parts(
+        "Buy milk\n\n@work^ship Sh‸ip it %o:agent",
+        "@work^ship Sh‸ip it %o:agent",
+        "Buy milk‸",
+    );
+    assert_parts(
+        "@work^ship Ship it %o:agent\n\nBuy m‸ilk",
+        "Buy m‸ilk",
+        "@work^ship Ship it %o:agent‸",
+    );
+}
+
+#[test]
 fn a_close_that_holds_another_operator_is_refused() {
     assert_refused(
         "‸x =\n- 1 wired it",

@@ -1308,7 +1308,8 @@ On a host with a large live cache, set `XDG_CACHE_HOME` to an empty folder first
 ## Splitting off one capture {#capture-split-cost}
 
 `bob capture-split` shares the policy code of `capture-parse`, so that refactor could slow
-every keystroke. The panel only asks for a split when you press Ctrl-G Return.
+every keystroke. The panel only asks for a split when you press Ctrl-G, never while you
+type.
 
 On 2026-12-30 the first implementation (grammar 65) was measured against `9567cb60e`
 on Apollo, using release binaries and a static copy of the real vault. Each binary and

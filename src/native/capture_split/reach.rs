@@ -2,6 +2,7 @@
 //! two items that need each other or swaps two that change the same thing.
 
 use crate::native::{
+    agent_tags,
     capture_language::{
         draft_refs::DraftRef, sase_block::mask_sase_blocks_in_raw,
         EditorItemParse, EditorMode, RelationDirection, Severity, SpanKind,
@@ -9,6 +10,7 @@ use crate::native::{
     capture_links::wikilink_spans,
     capture_parse::{CaptureParseItem, SourceItem},
     capture_project_note::project_note_basename,
+    task_todos,
 };
 
 /// Where a capture without a route goes.
@@ -59,6 +61,8 @@ pub(super) struct Reach {
     edits_named: bool,
     /// Whether it may read or change today's Pomodoros.
     pomodoros: bool,
+    /// Whether it tags a task `#agent`, which links it into today's Pomodoros.
+    tags_agent: bool,
     /// The note it files into.
     files_into: String,
     pulls: bool,
@@ -81,6 +85,7 @@ impl Reach {
         };
         let mut reach = Self {
             pomodoros: may_touch_pomodoros(parse),
+            tags_agent: tags_agent(parse, text),
             edits_named: may_edit_named_tasks(parse),
             pulls: parse.mode == EditorMode::NotePull,
             past_run: parse.pomodoro_past.as_ref().map(|past| past.stack.size),
@@ -328,7 +333,9 @@ pub(super) fn order(
         );
     }
     for (above, title) in reaches[..chosen].iter().zip(titles) {
-        let why = if above.pomodoros && mine.pomodoros {
+        let why = if (above.pomodoros && (mine.pomodoros || mine.tags_agent))
+            || (above.tags_agent && mine.pomodoros)
+        {
             "both may change today's Pomodoros".to_string()
         } else if (above.pulls || mine.pulls)
             && above.files_into == mine.files_into
@@ -353,6 +360,22 @@ fn shared_edit<'a>(above: &'a Reach, mine: &Reach) -> Option<&'a Name> {
         .names
         .iter()
         .find(|name| name.id.is_some() && mine.names.contains(name))
+}
+
+/// Whether this item tags a task `#agent`, as typed text or `%o:agent`.
+/// Mirrors `capture::agent_needs::tags_agent` on the editor parse.
+fn tags_agent(parse: &EditorItemParse, text: &str) -> bool {
+    task_todos::is_tagged(&parse.body)
+        || parse
+            .sub_bullets
+            .iter()
+            .any(|row| task_todos::is_tagged(&row.body))
+        || parse.spans.iter().any(|span| {
+            span.kind == SpanKind::TaskTag
+                && text.get(span.start..span.end).is_some_and(|name| {
+                    name.eq_ignore_ascii_case(&agent_tags::AGENT_TAG[1..])
+                })
+        })
 }
 
 /// Whether running this item may read or change today's ledger. An item that
@@ -426,8 +449,6 @@ fn span_touches_pomodoros(kind: SpanKind) -> bool {
         | PomodoroMerge
         | ActiveTaskRoute
         | ActiveTaskBlockId
-        | TaskToggleRoute
-        | TaskToggleBlockId
         | TaskToggleExplicitToggle
         | TransferSource
         | TransferArrow
@@ -455,6 +476,10 @@ fn span_touches_pomodoros(kind: SpanKind) -> bool {
         | TaskType
         | SubBulletRoute
         | SubBulletBlockId
+        // Shared with `TaskTag` and `TaskSaseBlock`; real toggles match
+        // `EditorMode::TaskToggle` or `TaskToggleExplicitToggle` above.
+        | TaskToggleRoute
+        | TaskToggleBlockId
         | Drawer
         | ProjectNoteMarker
         | ProjectNoteSeparator
