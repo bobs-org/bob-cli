@@ -620,6 +620,9 @@ fn capture_finish(
     // Before the TODO question: answering that one cannot help a draft that
     // is refused here.
     let question_close = gate_question_closes(&request, &batch)?;
+    if question_close.is_none() && batch.template.is_none() {
+        batch.questions.offer_decline(&request.raw_text);
+    }
     let agent_todo = gate_agent_todos(&request, &mut batch)?;
     let agent_starts = agent_waits::find_agent_starts(&request, &mut batch);
     let cancels_project = batch.items.iter().any(|item| {
@@ -753,6 +756,7 @@ fn capture_finish(
     result.question_close = question_close;
     result.agent_starts = agent_starts;
     result.question_filed = batch.questions.filed;
+    result.question_declined = batch.questions.declined;
     result.agent_todo = agent_todo;
     result.agent_handoff = agent_links::AgentHandoffJson::new(
         &batch.agent_needs,

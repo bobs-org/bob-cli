@@ -206,7 +206,10 @@ mod type_marker;
 /// Grammar 67 accepts a typed `0` as an `x=` block count (`x=question0`,
 /// `x=0question`, `x=0`): the session is recorded and takes no time. It was
 /// `invalid_pomodoro_past` before.
-pub(crate) const GRAMMAR_REVISION: u32 = 67;
+/// Grammar 68 adds the bullet `record:: no` to an answered question, which
+/// finishes it without a record. `record::no` was one of the answer's details
+/// before, and `record:: no` was refused as an unknown field.
+pub(crate) const GRAMMAR_REVISION: u32 = 68;
 
 #[cfg(test)]
 mod tests;

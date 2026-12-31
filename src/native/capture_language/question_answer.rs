@@ -9,6 +9,8 @@
 //! - Pairing is per device.
 //! ```
 //!
+//! `- record:: no` finishes the question without a record instead.
+//!
 //! Only a question takes bullets, and only the vault knows which tasks are
 //! questions. Callers look the tasks of [`answer_targets`] up and pass the
 //! questions among them as a [`QuestionPolicy`]. Every other item keeps the
@@ -25,6 +27,9 @@ use super::{
 };
 
 pub(crate) const INVALID_QUESTION_ANSWER: &str = "invalid_question_answer";
+
+/// The only value of `record::`: the question needs no record.
+pub(crate) const NO_RECORD_VALUE: &str = "no";
 
 /// The `!note:block-id` tasks of one draft that are questions, keyed as the
 /// draft spells them.
@@ -70,6 +75,8 @@ pub(crate) struct QuestionAnswer {
     /// The note to file under. The task's root needs no bullet.
     pub(crate) root: Option<RecordFieldInput>,
     pub(crate) title: Option<RecordFieldInput>,
+    /// [`NO_RECORD_VALUE`] when the question needs no record.
+    pub(crate) record: Option<RecordFieldInput>,
     /// Plain bullets, in order.
     pub(crate) details: Vec<String>,
 }
@@ -90,14 +97,52 @@ pub(super) struct AnswerClaim {
 
 impl QuestionAnswer {
     /// The given fields, in source order.
-    pub(super) fn fields(&self) -> Vec<&RecordFieldInput> {
+    pub(crate) fn fields(&self) -> Vec<&RecordFieldInput> {
         let mut fields: Vec<&RecordFieldInput> =
-            [&self.answer, &self.root, &self.title]
+            [&self.answer, &self.root, &self.title, &self.record]
                 .into_iter()
                 .flatten()
                 .collect();
         fields.sort_by_key(|field| field.key_range);
         fields
+    }
+
+    /// Whether the question is finished without a record.
+    pub(crate) fn declines(&self) -> bool {
+        given(&self.record) == Some(NO_RECORD_VALUE)
+    }
+
+    /// The first filled field that only a record would use.
+    pub(crate) fn for_a_record(&self) -> Option<&RecordFieldInput> {
+        [&self.root, &self.title]
+            .into_iter()
+            .find(|field| given(field).is_some())?
+            .as_ref()
+    }
+
+    /// What is wrong with `record::`, or with a field beside it.
+    fn record_problem(&self) -> Option<AnswerProblem> {
+        let record = self.record.as_ref()?;
+        let value = given(&self.record)?;
+        if value != NO_RECORD_VALUE {
+            return Some(AnswerProblem {
+                message: "`record::` takes only `no`, which closes the \
+                          question without a record; remove this line to file \
+                          the answer"
+                    .to_owned(),
+                range: record.value_range,
+            });
+        }
+        let unused = self.for_a_record()?;
+        Some(AnswerProblem {
+            message: format!(
+                "a question that needs no record has no use for `{}::`; \
+                 remove this line, or remove `- record:: no` to file the \
+                 answer",
+                unused.key
+            ),
+            range: unused.key_range,
+        })
     }
 }
 
@@ -232,6 +277,7 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
             "answer" => &mut answer.answer,
             "root" => &mut answer.root,
             "title" => &mut answer.title,
+            "record" => &mut answer.record,
             // Answers had a topic before they had a root.
             "topic" => {
                 refuse(
@@ -252,7 +298,7 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
                 refuse(
                     format!(
                         "an answer has no `{}::` field; use `answer::`, \
-                         `root::`, or `title::`",
+                         `root::`, `title::`, or `record:: no`",
                         field.key
                     ),
                     field.key_range,
@@ -269,6 +315,7 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
         }
         *slot = Some(field);
     }
+    problems.extend(answer.record_problem());
     // The clipboard is not read for an answer, so a `%c` would be filed as
     // those two letters.
     for directive in super::directive::collect_item(item) {
@@ -295,7 +342,7 @@ fn is_glued(body: &str) -> bool {
         .is_some_and(|next| !next.is_whitespace())
 }
 
-/// Refuse a second answered question: one write files one record.
+/// Refuse a second answered question: one write settles one.
 pub(super) fn second_answer_error(first_line: usize) -> String {
     format!(
         "a draft answers one question, and the item on line {first_line} \

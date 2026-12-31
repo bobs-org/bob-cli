@@ -18,8 +18,11 @@ type: \"[[area]]\"
 \t- ![[dev#^port]]
 ";
 
-/// How many filings the whole dry run of `draft` plans.
-fn filings_planned(draft: &str) -> usize {
+/// Run `check` with a vault and the dry run of `draft` in it.
+fn with_request<T>(
+    draft: &str,
+    check: impl FnOnce(&Path, CaptureRequest) -> T,
+) -> T {
     let temp = tempfile::tempdir().expect("temp vault");
     let vault = temp.path().join("vault");
     std::fs::create_dir_all(vault.join("question")).expect("vault");
@@ -43,9 +46,32 @@ fn filings_planned(draft: &str) -> usize {
         ("BOB_NOW", Some(std::ffi::OsStr::new("2026-12-22 19:30:00"))),
     ]);
     let request = preview_context::preview_request(&vault, draft);
-    FILINGS_PLANNED.with(|planned| planned.set(0));
-    super::super::capture(request).expect("dry run");
-    FILINGS_PLANNED.with(std::cell::Cell::get)
+    check(&vault, request)
+}
+
+/// How many filings the whole dry run of `draft` plans.
+fn filings_planned(draft: &str) -> usize {
+    with_request(draft, |_, request| {
+        FILINGS_PLANNED.with(|planned| planned.set(0));
+        super::super::capture(request).expect("dry run");
+        FILINGS_PLANNED.with(std::cell::Cell::get)
+    })
+}
+
+/// Obsidian can write the record of a question while a draft declines it.
+#[test]
+fn a_record_that_appears_before_the_write_stops_a_decline() {
+    with_request("!dev:port\n- record:: no", |vault, mut request| {
+        request.dry_run = false;
+        let record = vault.join("question/which_port.md");
+        super::super::test_edit_before_commit(vec![Box::new(move || {
+            std::fs::write(record, "Answers [[dev#^port]].\n").expect("record");
+        })]);
+        let error = super::super::capture(request).expect_err("a new record");
+        assert!(error.message.contains("question"), "{}", error.message);
+        let note = std::fs::read_to_string(vault.join("dev.md"));
+        assert_eq!(note.expect("dev.md"), DEV);
+    });
 }
 
 #[test]
@@ -59,6 +85,8 @@ fn a_bare_close_plans_one_filing_and_only_for_an_unfiled_question() {
         ("!dev:port", 1),
         ("!dev:port\n\n!dev:pair\n\n!dev:plain", 1),
         ("!dev:port\n- root:: dev", 1),
+        // Closed without a record.
+        ("!dev:port\n- record:: no", 0),
         // Finished with its parent, so only the last gate finds it.
         ("!dev:parent", 1),
     ] {

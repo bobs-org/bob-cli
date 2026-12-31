@@ -890,6 +890,45 @@ busy, which shows in the p95 of the short rows.
 
 These are Athena results. The Mac budgets still need a run on the Mac.
 
+### Declining from a draft (bob-cli-1az.1.3)
+
+[`- record:: no`](../questions.md#draft-decline) plans no filing, so its preview is faster
+than that of the bare close it replaces. `decline_edit` comes from the form that is already
+planned. Only an album that cannot hold an answer needs a second look at the question.
+
+Release A/B on Athena, `6af63c33e` against this change on it, on a scratch clone of the
+vault with a test note of three tasks. Each row is 12 runs per binary in randomized order
+with private warm caches and nearest ranks. The load average was about 34.
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `capture -d`, answered question | 638.2 / 964.4 | 654.1 / 766.5 | -20.5% |
+| `capture -d`, unanswered question | 656.1 / 763.7 | 656.4 / 865.4 | +13.3% |
+| `capture -d`, `- answer:: x` | 670.4 / 781.0 | 671.1 / 766.1 | -1.9% |
+| `capture -d`, `- record:: no` | refused | 524.2 / 668.4 | |
+| `capture -d`, ordinary task | 461.1 / 538.0 | 468.4 / 484.7 | -9.9% |
+| `capture-parse` with an answer bullet | 34.8 / 48.1 | 34.5 / 42.5 | -11.6% |
+| `capture-complete`, the field menu | 32.8 / 40.1 | 31.8 / 35.1 | -12.5% |
+
+**The capture controls pass the 20% p95 gate.** These pool two `bench_capture` passes of 15
+runs in reversed binary order. Output sizes matched on every row.
+
+| Command | Before p50 / p95 (ms) | After p50 / p95 (ms) | p95 change |
+| --- | ---: | ---: | ---: |
+| `complete-caret` | 33.9 / 38.6 | 33.3 / 40.1 | +3.9% |
+| `complete-hash` | 14.3 / 17.8 | 14.0 / 22.5 | +25.9% |
+| `dry-run-link` | 80.8 / 88.3 | 80.0 / 85.8 | -2.7% |
+| `dry-run-plain` | 14.2 / 17.7 | 14.9 / 20.5 | +15.8% |
+| `dry-run-routed` | 33.3 / 38.9 | 33.2 / 36.8 | -5.5% |
+| `parse-link` | 9.5 / 12.0 | 9.4 / 11.3 | -6.5% |
+| `parse-plain` | 9.3 / 12.0 | 9.1 / 10.6 | -11.5% |
+| `parse-typed` | 12.3 / 16.2 | 11.8 / 14.2 | -12.4% |
+
+`complete-hash` was over the gate there although its median fell, so it and
+`dry-run-plain` ran again as 200 randomized pairs. Its p95 went from 29.1 to 29.7 ms
+(+2.0%), and that of `dry-run-plain` from 18.8 to 17.4 ms (-7.7%). Apart from the grammar
+number, their output was the same byte for byte. The Mac was not measured.
+
 ### Answer in a draft (bob-cli-13r.1.7)
 
 [Bullets under `!note:block-id`](../questions.md#drafts) are the only drafts that cost

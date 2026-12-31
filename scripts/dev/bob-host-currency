@@ -51,6 +51,11 @@ Probes:
                        the no-record mark, and bob questions file -l -d
                        returns note_edit with the record link, in a throwaway
                        vault under the host's temp directory
+  question-draft-decline
+                       bob capture -d -f json offers decline_edit for an
+                       answered question, and reports question_declined for
+                       the draft with - record:: no, in a throwaway vault
+                       under the host's temp directory
   question-root        bob questions file -d -f json returns form.root, the
                        root of the question's own note, and is ready without
                        any option in a throwaway vault under the host's temp
@@ -455,6 +460,70 @@ esac
 exit 1
 PROBE
             ;;
+        question-draft-decline)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault" || exit 1
+printf '%s\n' 'types:' '  QUESTION: auto' 'questions:' '  type: QUESTION' \
+    '  album: probe' >"$tmp/config.yml" || exit 1
+printf '%s\n' '# Root' >"$vault/root.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[root]]"' '---' '' \
+    '# Dev' >"$vault/dev.md" || exit 1
+printf '%s\n' '---' 'type: "[[project]]"' 'parent: "[[dev]]"' '---' '' \
+    '# Tool' >"$vault/tool.md" || exit 1
+cat <<'NOTE' >"$vault/tool_sub.md" || exit 1
+---
+type: "[[project]]"
+parent: "[[tool]]"
+---
+# Tool sub
+
+- [ ] #task Does it work? [type:: QUESTION] ^ask
+	- 🅰️ **ANSWER:** *2026-01-01 08:00* — Yes.
+NOTE
+cat <<'ALBUM' >"$vault/probe.md" || exit 1
+---
+type: "[[album]]"
+parent: "[[root]]"
+summary: Probe question filing.
+tracks: false
+record:
+  noun: probe
+  fields:
+    root:
+      values: root
+      required: true
+      description: Area or root project.
+    ask:
+      required: true
+      description: The question.
+    answer:
+      description: The answer.
+---
+# Probe
+ALBUM
+capture() {
+    BOB_CONFIG_FILE="$tmp/config.yml" BOB_DIR="$vault" \
+        XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+        BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+        BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+        bob capture -b "$vault" -d -f json -- "$1" 2>/dev/null
+}
+filed=$(capture '!tool_sub:ask') || exit 1
+declined=$(capture '!tool_sub:ask
+- record:: no') || exit 1
+case $filed in
+    *'"decline_edit":{'*'- record:: no'*) ;;
+    *) exit 1 ;;
+esac
+case $declined in
+    *'"question_declined":{"action":"declined"'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         question-root)
             cat <<'PROBE'
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
@@ -589,6 +658,7 @@ probe_detail() {
         root-albums) printf 'bob albums list reports root_album, walk_by_effective area, and slices[]' ;;
         root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
         question-decline) printf 'bob questions decline -d and file -l -d return note_edit' ;;
+        question-draft-decline) printf 'bob capture -d offers decline_edit and reads - record:: no' ;;
         question-root) printf "bob questions file -d returns form.root from the question's note" ;;
         task-templates) printf 'bob templates add adds a dated task once' ;;
         vault-root-file) printf 'bob areas list reports configured life.md with top_level 1' ;;
@@ -597,7 +667,7 @@ probe_detail() {
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-decline question-root task-templates vault-root-file)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-decline question-draft-decline question-root task-templates vault-root-file)\n' "$probe" >&2
         exit 2
     fi
 done

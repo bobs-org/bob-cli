@@ -308,7 +308,7 @@ pub(super) fn repair_command(
 }
 
 /// The shell command that closes `question` without a record.
-fn decline_command(question: &Question) -> String {
+pub(super) fn decline_command(question: &Question) -> String {
     format!(
         "bob questions decline {}",
         shell_quote(&question.short_locator())

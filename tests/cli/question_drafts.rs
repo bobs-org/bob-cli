@@ -20,7 +20,7 @@ const PORT: &str = "\
 - Only on the tailnet.";
 
 /// Every note by its place in the vault, so that two vaults can be compared.
-fn notes(bob: &Bob) -> BTreeMap<PathBuf, String> {
+pub(crate) fn notes(bob: &Bob) -> BTreeMap<PathBuf, String> {
     let root = bob.path("");
     bob.notes()
         .into_iter()
@@ -39,7 +39,7 @@ fn in_two_steps(bob: Bob, args: &[&str], draft: &str) -> Bob {
 }
 
 /// A dry run's JSON, which must write nothing.
-fn dry_run(bob: &Bob, draft: &str) -> Value {
+pub(crate) fn dry_run(bob: &Bob, draft: &str) -> Value {
     let before = bob.notes();
     let output = bob.run_as(None, &capture(&["-d"], draft));
     assert_success(&output);
@@ -48,7 +48,7 @@ fn dry_run(bob: &Bob, draft: &str) -> Value {
 }
 
 /// The JSON of a command that reads a draft while it is typed.
-fn typing(bob: &Bob, command: &[&str], draft: &str) -> Value {
+pub(crate) fn typing(bob: &Bob, command: &[&str], draft: &str) -> Value {
     let args = [command, &["-f", "json", "--", draft]].concat();
     let output = bob.run_as(None, &args);
     assert_success(&output);
@@ -56,14 +56,18 @@ fn typing(bob: &Bob, command: &[&str], draft: &str) -> Value {
 }
 
 /// What an editor asks with the caret at the end of `draft`.
-fn complete(bob: &Bob, draft: &str) -> Value {
+pub(crate) fn complete(bob: &Bob, draft: &str) -> Value {
     let cursor = draft.len().to_string();
     typing(bob, &["capture-complete", "-c", &cursor], draft)
 }
 
 /// The draft after Bob's edit, with `|` at the caret.
 fn edited(draft: &str, report: &Value) -> String {
-    let edit = &report["question_close"]["draft_edit"];
+    edited_by(draft, &report["question_close"]["draft_edit"])
+}
+
+/// The draft after one of Bob's edits, with `|` at the caret.
+pub(crate) fn edited_by(draft: &str, edit: &Value) -> String {
     let at = |value: &Value| value.as_u64().expect("offset") as usize;
     let range = &edit["replacement_range"];
     let mut text = draft.to_owned();
@@ -453,7 +457,7 @@ fn the_editor_colors_the_fields() {
 }
 
 /// The menu at the end of `draft`: its context, and each row's replacement.
-fn menu(bob: &Bob, draft: &str) -> (Value, Vec<String>) {
+pub(crate) fn menu(bob: &Bob, draft: &str) -> (Value, Vec<String>) {
     let report = complete(bob, draft);
     let rows = report["candidates"]
         .as_array()
@@ -471,14 +475,14 @@ fn field_names_and_roots_complete() {
         (
             "!dev:port\n- ",
             json!("record_field"),
-            vec!["answer:: ", "root:: ", "title:: "],
+            vec!["answer:: ", "root:: ", "title:: ", "record:: "],
         ),
         ("!dev:port\n- ro", json!("record_field"), vec!["root:: "]),
         ("!dev:port\n- to", Value::Null, vec![]),
         (
             "!dev:port\n- answer:: a\n- ",
             json!("record_field"),
-            vec!["root:: ", "title:: "],
+            vec!["root:: ", "title:: ", "record:: "],
         ),
         (
             "!dev:port\n- root:: ",

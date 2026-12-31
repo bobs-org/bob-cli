@@ -104,7 +104,7 @@ pub(super) fn gate_question_closes(
     };
     // A template's items are not in the draft, so no edit can reach them.
     if batch.template.is_none() {
-        report.offer_draft_edit(
+        report.offer_draft_edits(
             &batch.questions.closing_items(&request.raw_text),
         );
     }

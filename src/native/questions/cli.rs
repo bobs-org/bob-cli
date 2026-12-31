@@ -32,6 +32,7 @@ use crate::native::{
 mod declining;
 mod filing;
 
+pub(super) use declining::refuse_agent_decline;
 pub(crate) use declining::{decline_command, run_decline};
 pub(super) use filing::refuse_agent;
 pub(crate) use filing::{check_command, file_command, run_check, run_file};

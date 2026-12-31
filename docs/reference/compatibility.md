@@ -68,9 +68,15 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 67` revision. Clients can use it to distinguish
+additive top-level `grammar: 68` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 67 is additive: `x=` accepts a block count of `0`
+envelope. Grammar 68 is a breaking change: beneath a `!note:block-id`
+question, `- record:: no` closes it without a record. `record::no`, without the space, was a plain
+detail of the answer before, and so was any other `record::text`, which is
+`invalid_question_answer` now. `record:: no` with the space was refused as an unknown
+field. `capture-complete` offers `record` and `no` in the field and value menus, and
+capture adds `question_declined` and the `decline_edit` of `question_close` and
+`question_filed`. Grammar 67 is additive: `x=` accepts a block count of `0`
 (`x=question0`) for a past session that
 [takes no time](../capture.md#sessions-that-take-no-time), and reports it as
 `blocks: 0` with `minutes: 0`. It used to be refused as `invalid_pomodoro_past`.

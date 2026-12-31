@@ -1,5 +1,5 @@
-//! Menus for the bullets that answer a question: `answer::`, `root::`, and
-//! `title::` beneath `!note:block-id`.
+//! Menus for the bullets that answer a question: `answer::`, `root::`,
+//! `title::`, and `record:: no` beneath `!note:block-id`.
 //!
 //! They reuse the record menus' contexts and rows, so a client shows them
 //! without new code. The rules are `docs/questions.md` §Answering in a draft.
@@ -19,7 +19,7 @@ use crate::native::{
     capture::route_label,
     capture_language::{
         self,
-        question_answer::{answer_at, QuestionAnswer},
+        question_answer::{answer_at, QuestionAnswer, NO_RECORD_VALUE},
         CompletionContext, RECORD_ASSIST_VERSION,
     },
     capture_links,
@@ -29,6 +29,12 @@ use crate::native::{
         RecordCatalog, RecordType,
     },
 };
+
+/// The field that closes the question without a record. It is no field of
+/// the album.
+const RECORD_FIELD: &str = "record";
+const RECORD_KIND: &str = "choices";
+const NO_RECORD_HELP: &str = "Close the question without a record.";
 
 /// The menu at the caret, or `None` when the caret is not in an answer.
 ///
@@ -46,6 +52,7 @@ pub(super) fn try_complete(
     }
     let mut question = QuestionInDraft::find(request.bob_dir, &target)?;
     let menu = root_menu(request, &answer, &question)
+        .or_else(|| no_record_menu(request, &answer, &question))
         .or_else(|| field_menu(request, &answer, &mut question));
     Some(menu.unwrap_or_else(|| CaptureCompleteResult::empty(cursor)))
 }
@@ -111,6 +118,64 @@ fn root_menu(
     })
 }
 
+/// The one value of `record::`, until it is written out.
+fn no_record_menu(
+    request: &CompleteRequest<'_>,
+    answer: &QuestionAnswer,
+    question: &QuestionInDraft,
+) -> Option<CaptureCompleteResult> {
+    let record = answer.record.as_ref()?;
+    let (start, end) = capture_language::edit_range_before_tail(
+        request.raw_text,
+        record.value_range,
+        request.cursor,
+    )?;
+    let after_key = record.key_range.1 + "::".len();
+    if request.cursor < after_key || request.cursor > end {
+        return None;
+    }
+    let query = request.raw_text.get(start..request.cursor).unwrap_or("");
+    let taken = record.value == NO_RECORD_VALUE
+        || answer.for_a_record().is_some()
+        || question.answer().is_some_and(|(_, filed)| filed);
+    if taken || !NO_RECORD_VALUE.starts_with(&query.to_lowercase()) {
+        return None;
+    }
+    let replacement = value_insert_text(
+        request.raw_text,
+        &(start..end),
+        NO_RECORD_VALUE,
+        None,
+        "",
+    );
+    let row = RecordValueCandidate {
+        cursor_after: start + replacement.len(),
+        replacement,
+        value: NO_RECORD_VALUE.to_owned(),
+        display: NO_RECORD_VALUE.to_owned(),
+        kind: RECORD_KIND,
+        count: None,
+        detail: None,
+        description: Some(NO_RECORD_HELP.to_owned()),
+        depth: None,
+        hue: None,
+        rule_effects: Vec::new(),
+        continuation: None,
+    };
+    Some(CaptureCompleteResult {
+        context: Some(CompletionContext::RecordValue),
+        replacement: Replacement { start, end },
+        candidates: Candidates::RecordValue(vec![row]),
+        query: Some(query.to_owned()),
+        record: question.album().map(|album| RecordCompletionMeta {
+            field: Some(RECORD_FIELD.to_owned()),
+            field_description: Some(NO_RECORD_HELP.to_owned()),
+            ..meta(&album, None)
+        }),
+        ..CaptureCompleteResult::empty(request.cursor)
+    })
+}
+
 /// The fields the answer does not have yet, while a bullet is only a name.
 fn field_menu(
     request: &CompleteRequest<'_>,
@@ -130,6 +195,9 @@ fn field_menu(
     let unanswered = current.is_none();
     // Filing again leaves a record where it is.
     let task_root = (!filed).then(|| question.task_root()).flatten();
+    // Only a record has a root and a title, and a record that exists stays.
+    let declined = answer.declines();
+    let keeps_record = filed || answer.for_a_record().is_some();
     let mut fields = vec![
         Field {
             key: "answer",
@@ -137,7 +205,8 @@ fn field_menu(
             kind: "text",
             description: "What you found out, on one line.",
             typed: answer.answer.is_some(),
-            required: unanswered,
+            // A question without a record needs no answer.
+            required: unanswered && !declined,
             current,
         },
         Field {
@@ -145,7 +214,7 @@ fn field_menu(
             label: "Root",
             kind: "root",
             description: "The area or project the answer is filed under.",
-            typed: answer.root.is_some(),
+            typed: declined || answer.root.is_some(),
             required: !filed && task_root.is_none(),
             current: task_root,
         },
@@ -154,7 +223,16 @@ fn field_menu(
             label: "Title",
             kind: "text",
             description: "Another name, when this one's file exists.",
-            typed: answer.title.is_some(),
+            typed: declined || answer.title.is_some(),
+            required: false,
+            current: None,
+        },
+        Field {
+            key: RECORD_FIELD,
+            label: "Record",
+            kind: RECORD_KIND,
+            description: "`no` closes the question without a record.",
+            typed: keeps_record || answer.record.is_some(),
             required: false,
             current: None,
         },
@@ -212,7 +290,7 @@ struct Field {
     label: &'static str,
     kind: &'static str,
     description: &'static str,
-    /// The draft already has it.
+    /// The draft already has it, or has no use for it.
     typed: bool,
     required: bool,
     /// What the task says now.

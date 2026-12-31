@@ -146,7 +146,7 @@ impl NewAnswer {
     }
 
     /// What the form shows; `None` when there is nothing to show.
-    pub(super) fn form(&self, minute: &str) -> Option<FormAnswer> {
+    pub(in super::super) fn form(&self, minute: &str) -> Option<FormAnswer> {
         if self.text.is_empty() && self.kept.is_empty() && self.added.is_empty()
         {
             return None;

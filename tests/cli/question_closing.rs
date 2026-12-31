@@ -351,14 +351,15 @@ fn a_refusal_describes_the_question_as_it_is_now() {
     assert_eq!(close["form"]["missing"], json!(["root"]));
     assert_eq!(
         report["error"],
-        "a question becomes Done only after its answer is filed; file it \
-         first, or cancel the question\n  \
+        "a question becomes Done only after its answer is filed or its \
+         record is declined; do that first, or cancel the question\n  \
          How do I pair? (dev.md) has an answer that is not filed: \
          bob questions file 'dev:pair' -r ROOT\n  \
          or add to the draft, under `!dev:pair`:\n    \
          - root:: ROOT\n  \
          root: the note is in no area or project — pick an area or a root \
-         project"
+         project\n  \
+         or close it without a record: add `- record:: no` under `!dev:pair`"
     );
 }
 
@@ -382,8 +383,11 @@ fn a_refusal_prints_a_command_that_works() {
         let bob = bob(&format!("command-{name}"));
         change(&bob);
         let report = refused(&bob, args, exit).to_string();
+        let command = format!("bob questions file {wanted}");
         assert!(
-            report.contains(&format!("bob questions file {wanted}\"")),
+            ["\"", "\\n"]
+                .iter()
+                .any(|end| report.contains(&format!("{command}{end}"))),
             "{name}: {report}"
         );
         let words: Vec<&str> = wanted

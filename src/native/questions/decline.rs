@@ -9,8 +9,8 @@ use chrono::NaiveDateTime;
 
 use super::{
     file::{
-        filed_record, held_answer, note_with_answer, FileInput, Located,
-        NewAnswer, MAX_ATTEMPTS,
+        filed_record, held_answer, note_with_answer, FileInput, FormAnswer,
+        Located, NewAnswer, MAX_ATTEMPTS,
     },
     lookup::QuestionLookup,
     note_edit::NoteEdit,
@@ -33,6 +33,8 @@ pub(super) struct DeclinePlan {
     pub(super) asked: ResolvedTask,
     /// `None` when the question already says exactly this.
     pub(super) note_edit: Option<NoteEdit>,
+    /// The answer that stays on the task, or `None` when it has none.
+    pub(super) answer: Option<FormAnswer>,
     /// The question's note before and after.
     before: ResolvedTask,
     after: String,
@@ -56,6 +58,17 @@ impl DeclinePlan {
     ) -> Result<Self, AgentsError> {
         let Located { vault, asked, .. } =
             Located::find(vault, questions, &input.locator)?;
+        Self::of(vault, asked, questions, input, now)
+    }
+
+    /// The same plan for the question that `vault` finds as `asked`.
+    pub(super) fn of(
+        vault: QuestionVault,
+        asked: ResolvedTask,
+        questions: &QuestionLookup,
+        input: &FileInput,
+        now: NaiveDateTime,
+    ) -> Result<Self, AgentsError> {
         let found = vault.in_its_file(&asked)?;
         let held = held_answer(&found, "needs no record")?;
         // A queued block ID counts: a record can link to it already.
@@ -79,6 +92,7 @@ impl DeclinePlan {
         }
         let answer = NewAnswer::merge(held.as_ref(), None, input)?
             .keeping_lead_of(held.as_ref());
+        let minute = task_log_stamp(now);
         let after = note_with_answer(
             &vault,
             &found,
@@ -86,10 +100,11 @@ impl DeclinePlan {
             &answer,
             AnswerEnd::NoRecord,
             None,
-            &task_log_stamp(now),
+            &minute,
         )?;
         Ok(Self {
             note_edit: NoteEdit::of(&found, &after),
+            answer: answer.form(&minute),
             vault,
             asked,
             before: found,
@@ -97,7 +112,8 @@ impl DeclinePlan {
         })
     }
 
-    fn staged(&self) -> StagedTextFile {
+    /// The write behind [`Self::note_edit`].
+    pub(super) fn staged(&self) -> StagedTextFile {
         StagedTextFile {
             target: self.vault.root().join(&self.before.relative),
             target_existed: true,

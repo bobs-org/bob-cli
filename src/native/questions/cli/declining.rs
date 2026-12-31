@@ -123,11 +123,7 @@ fn execute_decline(matches: &ArgMatches) -> Result<Output, AgentsError> {
     };
     let vault = open_vault(matches)?;
     let mut questions = load_questions(&vault)?.ok_or_else(questions_off)?;
-    refuse_agent_who(
-        "agents cannot close a question without a record, because that is \
-         Bryan's choice; write your answer with `bob questions answer` and \
-         leave the question open",
-    )?;
+    refuse_agent_decline()?;
     let dry_run = matches.get_flag("dry-run");
     let (question, note_edit) = if dry_run {
         vault.settle()?;
@@ -162,6 +158,16 @@ fn execute_decline(matches: &ArgMatches) -> Result<Output, AgentsError> {
         }),
         human,
     ))
+}
+
+/// Whether an answer is kept is Bryan's choice, so an agent cannot make it.
+pub(in crate::native::questions) fn refuse_agent_decline(
+) -> Result<(), AgentsError> {
+    refuse_agent_who(
+        "agents cannot close a question without a record, because that is \
+         Bryan's choice; write your answer with `bob questions answer` and \
+         leave the question open",
+    )
 }
 
 fn declined_text(

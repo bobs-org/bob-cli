@@ -519,15 +519,18 @@ every other case, a command that would finish a question that is not settled ref
 
 ```text
 $ bob capture '!sase_bob:port'
-bob capture: a question becomes Done only after its answer is filed; file it first, or cancel the question
+bob capture: a question becomes Done only after its answer is filed or its record is declined; do that first, or cancel the question
   Which port does it use? (sase_bob.md) has no answer: bob questions file 'sase_bob:port' -a ANSWER
   or add to the draft, under `!sase_bob:port`:
     - answer:: ANSWER
+  or close it without a record: add `- record:: no` under `!sase_bob:port`
 ```
 
 The printed command asks for just what is missing, in capitals: `-a ANSWER`, `-r ROOT`
 when the task's own root cannot be used, and `-T TITLE` when another note has the
-filename. Without any of them, it runs as it stands.
+filename. Without any of them, it runs as it stands. The last line is there only when one
+question can be [declined](#declining). When no bullet in the draft can do it, as with a
+counted close, it prints `bob questions decline LOCATOR` instead.
 
 File the answer and run the same command again, or [answer it in the draft](#drafts).
 
@@ -542,7 +545,8 @@ File the answer and run the same command again, or [answer it in the draft](#dra
   [close-after labels](task-relations.md#25-close-after-labels) are enabled.
 - An agent is refused, because [agents cannot file](#filing).
 - **No option of these commands skips the rule.** To close a question without a record,
-  [decline it](#declining) first. When a question no longer matters, cancel it, merge it,
+  [decline it](#declining) first, or in the draft with [`- record:: no`](#draft-decline).
+  When a question no longer matters, cancel it, merge it,
   or mark it as a duplicate. None of those needs an answer, and an answer that is already
   there stays.
 - **One refusal covers the whole run.** It names every question the command would
@@ -559,7 +563,7 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 
 ### Answering in a draft {#drafts}
 
-One capture can file the answer and finish the question. When something is missing, or to
+One capture can file the answer, or decline its record, and finish the question. When something is missing, or to
 change the answer, write bullets under `!note:block-id`:
 
 ```text
@@ -574,6 +578,7 @@ change the answer, write bullets under `!note:block-id`:
 | `- answer:: TEXT` | `--answer`. Leave it out to file the answer that is on the task; a written one replaces it |
 | `- root:: dev` | `--root`. Leave it out to file under the task's own [root](#root) |
 | `- title:: TEXT` | `--title`, for when another note has the filename |
+| `- record:: no` | None. It closes the question [without a record](#draft-decline) |
 | `- TEXT` | `--note`, one detail |
 
 - **One write does both.** The record, the album, the answer, and the checkbox change
@@ -584,17 +589,41 @@ change the answer, write bullets under `!note:block-id`:
 - The bullets are plain text. An unknown `key::`, a field written twice, an indented
   bullet, and `%c` are refused with `invalid_question_answer`. So is `topic::`, which
   answers no longer have. A blank field counts as not given.
-- An agent cannot answer this way, because [agents cannot file](#filing).
+- An agent cannot answer this way, because [agents cannot file](#filing) or decline.
 
 When the answer was filed, with bullets or [without](#closing), the result has a
-`question_filed` object: `action` (`filed`, `updated`, or `unchanged`) and the
-[form](#form). A dry run has it too. `form.answer.source` is `input` only when the draft
+`question_filed` object: `action` (`filed`, `updated`, or `unchanged`), the
+[form](#form), and [`decline_edit`](#draft-edit). A dry run has it too. `form.answer.source` is `input` only when the draft
 wrote the answer. Otherwise a client can show the text before it files.
 
-[Completion](capture.md#completing-tasks-with) offers the field names, and after `root::`
-the open roots with their record counts. They are ordinary `record_field` and
+[Completion](capture.md#completing-tasks-with) offers the field names, after `root::`
+the open roots with their record counts, and after `record::` the word `no`. `record` is
+not offered for a filed answer or beside a filled root or title. They are ordinary `record_field` and
 `record_value` menus. The field menu marks `root` as required only when the task's own root
 cannot be used; otherwise `current` names the note it would use.
+
+#### Closing without a record {#draft-decline}
+
+```text
+!sase_bob:pair
+- record:: no
+```
+
+This [declines the record](#declining) and closes the question in one write. The answer on
+the task stays, and nothing is filed. No answer is needed.
+
+- `- answer:: TEXT` and plain bullets still go on the task, as with
+  `bob questions decline -a` and `-n`.
+- **`no` is the only value.** Any other one is refused with `invalid_question_answer`. So is
+  a filled `root::` or `title::` beside it, because only a record would use them.
+- `record::no`, without the space, means the same.
+- **It never files instead.** When declining is refused, for a question that has a record or
+  for an agent, capture refuses with `question_answer_required` and changes no file.
+  `form_error` has [the reason](#filing-refusals), such as `answer_filed`.
+
+The result, and that of a dry run, has a `question_declined` object: `action` (`declined`,
+or `unchanged` when the task says so already) and `answer`, the
+[form's `answer`](#form) as it stays on the task, or null when there is none.
 
 #### The edit for the draft {#draft-edit}
 
@@ -621,6 +650,16 @@ of the draft finishes it. It is never a [rewrite](capture.md#bob-capture-rewrite
 applies those by itself, but this one changes what the draft says, so a client applies
 it only when asked. A plain run refuses and prints the same bullets.
 
+**`decline_edit` closes the question without a record instead.** It has the same three
+keys and adds `- record:: no`, with the caret after it. It is in `question_close`, and in
+`question_filed` for an answer that is about to be filed. Blank fields go, and every other
+line stays. It is null unless all of this holds:
+
+- The question has no record, and it can be [declined](#declining).
+- Exactly one `!note:block-id` item of the draft names it, and no other item has answer
+  bullets.
+- The draft has no filled `root::` or `title::` for it. Bob never drops what somebody wrote.
+
 ### What a dry run shows {#question-close}
 
 A dry run succeeds. When the real run would refuse, its JSON has a `question_close`
@@ -632,6 +671,7 @@ object; otherwise the key is absent.
 | `form` | [The form](#form) that `bob questions file LOCATOR -d` returns, when there is exactly one question. Otherwise null |
 | `form_error` | Null, or the `code` and `message` that say why one question has no form: a [filing refusal](#filing-refusals), `config_invalid`, or `question_not_saved` |
 | `draft_edit` | Null, or the [change to the draft](#draft-edit) that adds what is missing |
+| `decline_edit` | Null, or the [change to the draft](#draft-edit) that closes the question without a record |
 
 A refusal carries the same object: `bob capture` puts `question_close` next to `code`,
 and `bob task relate` puts it in `error.details`. `bob agents accept` has no dry run and
@@ -643,7 +683,7 @@ These can finish a question, so they follow the rule:
 
 | Command | How it finishes a task | Refusal exits |
 | --- | --- | --- |
-| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` or an [answer](#drafts). It files a complete answer instead of refusing | 1 |
+| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` or an [answer](#drafts). It files a complete answer instead of refusing, and `- record:: no` declines it | 1 |
 | `bob capture` | A Pomodoro close or a past session that completes its links: `x!`, `x!1`, `5x!1`, `x==!1` | 1 |
 | `bob capture` | A relation whose label completes the task | 1 |
 | `bob capture` | A successor offer marked Done with `-x` | 1 |

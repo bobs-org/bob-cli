@@ -643,6 +643,11 @@ pub(super) struct CaptureResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) question_filed:
         Option<crate::native::questions::draft::FiledInDraft>,
+    /// The answer this capture marks as needing no record, with the question
+    /// it finishes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) question_declined:
+        Option<crate::native::questions::draft::DeclinedInDraft>,
     /// Newly armed `#agent` tasks that still have TODOs. Previews only:
     /// absent when there are none, and after a write.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -811,6 +816,7 @@ impl CaptureResult {
             question_close: None,
             agent_starts: Vec::new(),
             question_filed: None,
+            question_declined: None,
             agent_todo: None,
             agent_handoff: AgentHandoffJson::new(
                 &Default::default(),
@@ -3479,6 +3485,9 @@ fn print_close_results(result: &CaptureResult) {
 fn print_question_close(result: &CaptureResult) {
     if let Some(filed) = result.question_filed.as_ref() {
         println!("  {} {}", Styler::detect().dim("answer"), filed.text());
+    }
+    if let Some(declined) = result.question_declined.as_ref() {
+        println!("  {} {}", Styler::detect().dim("answer"), declined.text());
     }
     let Some(report) = result.question_close.as_ref() else {
         return;

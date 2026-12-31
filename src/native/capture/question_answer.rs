@@ -1,13 +1,13 @@
-//! `!note:block-id` on a question: file its answer in the same write that
-//! finishes it. The rules are `docs/questions.md` §Closing a question.
+//! `!note:block-id` on a question: file its answer, or decline its record,
+//! in the same write that finishes it. The rules are `docs/questions.md` §Closing a question.
 
 use super::*;
 use crate::native::{
     capture_language::question_answer::{AnswerTarget, QuestionAnswer},
     questions::{
         draft::{
-            unfiled_question, ClosingItem, DraftFiling, FiledInDraft,
-            UnfiledAnswer,
+            unfiled_question, ClosingItem, DeclinedInDraft, DraftDecline,
+            DraftFiling, FiledInDraft, UnfiledAnswer,
         },
         lookup::QuestionLookup,
     },
@@ -31,6 +31,8 @@ pub(super) struct DraftQuestions {
     planned: Option<usize>,
     /// The answer that waits for the write.
     pub(super) filed: Option<FiledInDraft>,
+    /// The answer that waits for the write and needs no record.
+    pub(super) declined: Option<DeclinedInDraft>,
     /// The answer that something is missing for, or that was refused.
     unfiled: Option<DraftFiling>,
 }
@@ -86,9 +88,32 @@ impl DraftQuestions {
         // The parser allows one answer in a draft.
         let typed =
             questions.items.iter().enumerate().find_map(|(at, item)| {
-                let answer = item.answer.as_ref()?;
-                Some((at, DraftFiling::typed(root, &item.target, answer, now)))
+                Some((at, &item.target, item.answer.as_ref()?))
             });
+        if let Some((at, target, answer)) = typed
+            && answer.declines()
+        {
+            let decline = DraftDecline::plan(root, target, answer, now);
+            questions.planned = Some(at);
+            match decline {
+                Ok(decline) => {
+                    if let Some(file) = decline.staged {
+                        planner.stage_snapshot_postimage(
+                            &file.target,
+                            Some(file.original_target),
+                            file.updated_target,
+                        )?;
+                    }
+                    planner.guard_filing(decline.deps);
+                    questions.declined = Some(decline.declined);
+                }
+                Err(refused) => questions.unfiled = Some(refused),
+            }
+            return Ok(questions);
+        }
+        let typed = typed.map(|(at, target, answer)| {
+            (at, DraftFiling::typed(root, target, answer, now))
+        });
         let planned = match (typed, bare) {
             (Some(typed), _) => Some(typed),
             (None, BareClose::File) => questions
@@ -194,6 +219,21 @@ impl DraftQuestions {
             block_id: &item.target.block_id,
             typed: item.answer.is_some(),
         })
+    }
+
+    /// Offer to close the filed question without a record instead.
+    pub(super) fn offer_decline(&mut self, draft: &str) {
+        let Some(mut filed) = self.filed.take() else {
+            return;
+        };
+        if let Some(item) = self.planned.and_then(|at| self.items.get(at)) {
+            filed.offer_decline(
+                &self.closing_items(draft),
+                &item.note,
+                &item.target.block_id,
+            );
+        }
+        self.filed = Some(filed);
     }
 
     /// The items a [`crate::native::questions::draft::DraftEdit`] can add

@@ -131,7 +131,7 @@ and close it again, Bob updates the same record.
 - **It closed without asking.** This happens on a phone, or when you click a checkbox in
   Tasks or Dataview results. Run `bob questions check`. It lists every finished question
   without a record, with the command that files it.
-- **"A question becomes Done only after its answer is filed."** You closed it from a
+- **"A question becomes Done only after its answer is filed or its record is declined."** You closed it from a
   command, or together with other tasks. Close the question on its own, or run the command
   that Bob printed.
 - **Bob asks for a root.** The question sits in an inbox, or in a note with no area or

@@ -15,9 +15,9 @@ use serde::Serialize;
 
 use super::{
     album::ALBUM_INVALID,
-    check::{likely_needs, repair_command},
+    check::{decline_command, likely_needs, repair_command},
     cli::{questions_off, refuse_agent},
-    draft::{ClosingItem, DraftEdit, DraftFiling, UnfiledAnswer},
+    draft::{can_decline, ClosingItem, DraftEdit, DraftFiling, UnfiledAnswer},
     file::{plan_filing, FileInput, Form, Missing},
     lookup::{QuestionLookup, QuestionState},
     vault::{Question, QuestionNote, QuestionVault},
@@ -140,6 +140,12 @@ pub(crate) struct UnfiledCloses {
     form_error: Option<FormError>,
     /// The change to a capture draft that adds what is missing.
     draft_edit: Option<DraftEdit>,
+    /// The change to a capture draft that closes the question without a
+    /// record instead.
+    decline_edit: Option<DraftEdit>,
+    /// The single question may close without a record.
+    #[serde(skip)]
+    can_decline: bool,
     /// A draft answers the question, so `form_error` is about its bullets.
     #[serde(skip)]
     typed: bool,
@@ -330,13 +336,36 @@ pub(crate) fn unfiled_draft_closes(
     {
         unfiled[0].fix_with(&vault, &form.missing);
     }
+    let can_decline = matches!(unfiled.as_slice(), [only]
+        if may_decline(root, &only.question, &form, &form_error, now));
     Ok(Some(UnfiledCloses {
         typed: planned.is_some_and(|planned| planned.typed),
         questions: unfiled,
         form,
         form_error,
         draft_edit: None,
+        decline_edit: None,
+        can_decline,
     }))
+}
+
+/// Whether `question` may close without a record. Its form knows. Without
+/// one, only an album that cannot hold an answer leaves that open.
+fn may_decline(
+    root: &Path,
+    question: &Question,
+    form: &Option<Form>,
+    form_error: &Option<FormError>,
+    now: NaiveDateTime,
+) -> bool {
+    match (form, form_error) {
+        (Some(form), _) => form.can_decline(),
+        (None, Some(error)) => {
+            [ALBUM_INVALID, "task_in_album"].contains(&error.code)
+                && can_decline(root, question.locator.clone(), now)
+        }
+        (None, None) => false,
+    }
 }
 
 /// The report about an answer that a draft could not file. The close rule has
@@ -364,6 +393,7 @@ pub(crate) fn unfiled_draft_answer(
     let held = read_answer(&lines, &found.scan, found.task.line_index);
     let (form, form_error) = split_form(&typed.form);
     Ok(UnfiledCloses {
+        can_decline: may_decline(root, &question, &form, &form_error, now),
         questions: vec![UnfiledQuestion {
             fix: Some(repair_command(&vault, &question, &held, &needs)),
             question,
@@ -372,6 +402,7 @@ pub(crate) fn unfiled_draft_answer(
         form,
         form_error,
         draft_edit: None,
+        decline_edit: None,
         typed: true,
     })
 }
@@ -386,11 +417,19 @@ fn split_form(
 }
 
 impl UnfiledCloses {
-    /// Add the edit that puts the missing bullets in the draft, when one of
-    /// its `items` finishes the question.
-    pub(crate) fn offer_draft_edit(&mut self, items: &[ClosingItem<'_>]) {
-        let ([only], Some(form)) = (self.questions.as_slice(), &self.form)
-        else {
+    /// Add the edits that put the missing bullets in the draft, or decline
+    /// the record, when one of its `items` finishes the question.
+    pub(crate) fn offer_draft_edits(&mut self, items: &[ClosingItem<'_>]) {
+        let [only] = self.questions.as_slice() else {
+            return;
+        };
+        if self.can_decline
+            && let Some(block_id) = &only.question.block_id
+        {
+            self.decline_edit =
+                DraftEdit::declining(items, &only.question.note, block_id);
+        }
+        let Some(form) = &self.form else {
             return;
         };
         let item = items.iter().find(|item| {
@@ -404,12 +443,14 @@ impl UnfiledCloses {
     /// do about it.
     pub(crate) fn message(&self) -> String {
         let mut text = match self.questions.as_slice() {
-            [_] => "a question becomes Done only after its answer is filed; \
-                    file it first, or cancel the question"
+            [_] => "a question becomes Done only after its answer is filed \
+                    or its record is declined; do that first, or cancel the \
+                    question"
                 .to_owned(),
             many => format!(
                 "{} questions become Done only after their answers are \
-                 filed; file each one first, or cancel it",
+                 filed or their records are declined; do that for each one \
+                 first, or cancel it",
                 many.len()
             ),
         };
@@ -431,6 +472,16 @@ impl UnfiledCloses {
         if let Some(edit) = &self.draft_edit {
             text.push_str(&format!("\n  {}", edit.help));
         }
+        match (&self.decline_edit, self.questions.as_slice()) {
+            (Some(edit), _) => text.push_str(&format!("\n  {}", edit.help)),
+            (None, [only]) if self.can_decline => {
+                text.push_str(&format!(
+                    "\n  or close it without a record: {}",
+                    decline_command(&only.question)
+                ));
+            }
+            _ => {}
+        }
         text
     }
 }
@@ -450,9 +501,8 @@ impl UnfiledQuestion {
             QuestionState::DuplicateAnswer => {
                 "has more than one answer; keep one"
             }
-            QuestionState::Answered | QuestionState::Filed => {
-                "has an answer that is not filed"
-            }
+            QuestionState::Answered => "has an answer that is not filed",
+            QuestionState::Filed => "has a record",
             QuestionState::Declined => "says that it needs no record",
         };
         format!("{place} {problem}: {fix}")

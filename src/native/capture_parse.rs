@@ -490,7 +490,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 67` for the capture-language revision while \
+Success JSON reports `grammar: 68` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -505,7 +505,8 @@ set/clear edits on an explicit open `@route+id` target, alone or beside notes; \
 grammar 66 also accepts a standalone indented `%sase:` or `%sase!` recipe line \
 beneath a task's first line as equal to the inline tail (and attaches a \
 `Make recipe line` rewrite to a refused child `- %sase: …` bullet). Grammar 67 \
-accepts `0` as an `x=` block count (`x=question0`). Their raw payloads get \
+accepts `0` as an `x=` block count (`x=question0`). Grammar 68 accepts \
+`- record:: no` beneath a `!note:block-id` question. SASE payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
 mapping for marker offsets, structural indentation, and line endings; the `%sase:`, `%sase!`, \
 and unfinished `%sase` markers also get `directive` spans over the marker \
@@ -6599,7 +6600,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 67);
+        assert_eq!(value["grammar"], 68);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6673,7 +6674,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 67);
+        assert_eq!(value["grammar"], 68);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7532,7 +7533,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 67);
+        assert_eq!(value["grammar"], 68);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");
