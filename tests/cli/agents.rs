@@ -374,6 +374,87 @@ fn evidence_objects_render_links_and_relink_is_guarded_and_idempotent() {
 }
 
 #[test]
+fn contributions_render_below_evidence_and_show_reads_them_back() {
+    let vault = vault("contributions");
+    let file = vault.path().join("contributions.json");
+    let input = |value: serde_json::Value| {
+        fs::write(&file, value.to_string()).expect("contributions json");
+        agents(
+            vault.path(),
+            &[
+                "update",
+                "-a",
+                "bob-cli-k3",
+                "-r",
+                "run-7f3a",
+                "--contributions-json",
+                &format!("@{}", file.display()),
+                "-f",
+                "json",
+            ],
+        )
+    };
+    let link = |url: &str| serde_json::json!({"status": "linked", "url": url});
+    let update = input(serde_json::json!([{
+        "name": "cdx",
+        "model": "gpt",
+        "outcome": "done",
+        "duration": "6m",
+        "summary": "Order by creation date",
+        "refs": [
+            {"text": "report", "link": link("https://github.com/org/repo/a.md")},
+            {"text": "other", "link": link("https://evil.example/a.md")},
+        ],
+    }]));
+    assert_success(&update);
+    let report = json(&update);
+    assert_eq!(
+        report["warnings"],
+        serde_json::json!([
+            "contribution 0, ref 1: link omitted (url host is not allowed)"
+        ])
+    );
+    assert_eq!(report["events_added"], 0);
+    let shown = json(&agents(
+        vault.path(),
+        &["show", "-a", "bob-cli-k3", "-f", "json"],
+    ));
+    assert_eq!(shown["schema_version"], 1);
+    let note = &shown["agent_note"];
+    assert_eq!(*note, report["agent_note"]);
+    assert_eq!(note["agent_count"], 2);
+    assert_eq!(note["evidence"], 0);
+    assert_eq!(note["contributions"][0]["name"], "cdx");
+    assert_eq!(
+        note["contributions"][0]["refs"][0]["link"]["url"],
+        "https://github.com/org/repo/a.md"
+    );
+    let text = agents(vault.path(), &["show", "-a", "bob-cli-k3"]);
+    assert!(
+        stdout(&text).contains(
+            "Contributions (1)\n  \
+             **cdx** · gpt · 6m · Order by creation date\n    \
+             - report · [open ↗](https://github.com/org/repo/a.md)\n    \
+             - other\n"
+        ),
+        "{}",
+        stdout(&text)
+    );
+
+    let stored = read(vault.path());
+    let refused = input(serde_json::json!([{"name": "cdx"}]));
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(json(&refused)["error"]["code"], "contributions_invalid");
+    assert_eq!(read(vault.path()), stored);
+
+    assert_success(&input(serde_json::json!([])));
+    let cleared = read(vault.path());
+    assert!(!cleared.contains("Contributions"), "{cleared}");
+    // As every cleared fact, the key stays without a value.
+    assert!(cleared.contains("\nagent_count:\n"), "{cleared}");
+}
+
+#[test]
 fn evidence_link_hosts_are_configurable() {
     let vault = vault("evidence-hosts");
     let evidence = vault.path().join("evidence.json");
@@ -676,6 +757,7 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
     for flag in [
         "agent",
         "bob-dir",
+        "contributions-json",
         "ended-at",
         "event",
         "evidence-json",

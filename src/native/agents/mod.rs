@@ -4,7 +4,8 @@
 //! `agents`) names one SASE agent run that Bryan bound to a Bob task. Bob
 //! writes every byte except the user-owned `## Notes` section: the v1
 //! frontmatter facts plus one managed region between versioned markers that
-//! holds the return callout, the evidence list, and a stamped timeline.
+//! holds the return callout, the evidence list, what other agents of the run
+//! contributed, and a stamped timeline.
 //! Agent-authored strings are rendered inert at the write boundary.
 //!
 //! The species is classified by folder (like mail notes), not by a
@@ -22,6 +23,8 @@ pub(crate) mod bind;
 pub(crate) mod bind_cli;
 pub(crate) mod capacity;
 pub(crate) mod cli;
+pub(crate) mod contributions;
+mod contributions_json;
 pub(crate) mod drop_cli;
 pub(crate) mod links;
 pub(crate) mod log_run;
@@ -49,6 +52,8 @@ mod anchor_tests;
 mod bind_tests;
 #[cfg(test)]
 mod claim_tests;
+#[cfg(test)]
+mod contributions_tests;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]

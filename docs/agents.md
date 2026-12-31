@@ -142,6 +142,7 @@ missing or unreadable dispatch key is unknown, never damage.
 | `logged_at` | RFC 3339 instant the run was [logged](#logged). It asks the owner to finish the run |
 | `logged_state` | The state the run had then, such as `review` or `failed` |
 | `log_settled_at` | RFC 3339 instant the owner confirmed that nothing of the run is left |
+| `agent_count` | How many agents worked on the task, this one included ([contributions](#contributions)) |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -264,10 +265,11 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
    inert and unchanged; only validated HTTPS URLs on the configured host
    allowlist become links.
    Nothing is shown before the agent reports evidence.
-4. The change-request block, when [redo](#redo) has written one:
+4. The [Contributions callout](#contributions), when other agents worked on the task.
+5. The change-request block, when [redo](#redo) has written one:
    `**Requested changes**` with `- **id:**`, `- **requested_at:**`, and
    `- **feedback:**`.
-5. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
+6. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
    entry per event, oldest first. Entries are only ever appended.
 
 The `## Notes` section and every byte outside the region and Bob's keys belong
@@ -299,9 +301,39 @@ because the task's block may be a newer draft by then.
 This is Bryan's text and not the agent's, so it is not made [inert](#inert-text). As
 fenced text it still yields no task, link, tag, or marker.
 
+### Contributions {#contributions}
+
+One agent returns a task, but a whole swarm can work on it. The folded Contributions
+callout below the evidence shows what each of the others did:
+
+```markdown
+> [!abstract]- Contributions (2)
+> **cdx** · gpt · 6m · Order by creation date
+> - research:202612/demo/demo__cdx.md · [open ↗](https://github.com/...)
+> - +3 more
+>
+> **gem** · gemini · 9m · **failed** · no summary · 2 tries
+```
+
+An agent has its name, model, duration, and summary on one line. **failed** or
+**stopped** stands before the summary, and the number of tries after it when there was
+more than one. What Bob was not told reads `unknown model`, `unknown time`, or
+`no summary`. Below that line come its refs, with the same link suffixes as evidence,
+and how many were left out.
+
+`agent_count` in the frontmatter is the size of the whole swarm, so it can be higher
+than the number of contributions while agents still work. Contributions are not
+evidence: `evidence` counts only what the return has.
+
+[`bob agents update -j`](#contributions-json) writes both facts. Any other write keeps
+the callout byte for byte, also one that resumes the run. Every line of it starts with
+`>`, so a Bob that does not know the callout takes none of it for evidence or an event.
+When such a Bob rewrites the note, it drops the callout and keeps `agent_count`. The
+next `-j` write puts the callout back.
+
 ## Inert agent text {#inert-text}
 
-Agent-authored strings (summary, verify, evidence items, events, reasons,
+Agent-authored strings (summary, verify, evidence items, contributions, events, reasons,
 progress, report artifacts, redo feedback, and identity strings) pass through
 the same inert boundary as Gmail sender text before they are written. A stray `#task` or other tag, a `[k:: v]` field, a
 `[[link]]`, a Templater `<% %>` opener, an HTML comment, `%%`, or a trailing
@@ -334,7 +366,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
 `bob agents update` takes any of `-s STATE`, `-o OUTCOME`, `-S SUMMARY`,
-`-v VERIFY`, `-E EVIDENCE`, and `-e EVENT`, plus the run facts `-H HOST`,
+`-v VERIFY`, `-E EVIDENCE`, `-j CONTRIBUTIONS`, and `-e EVENT`, plus the run facts `-H HOST`,
 `-M MODEL`, `-p PROJECT`, `-l RFC3339` (`--launched-at`), and `-d RFC3339`
 (`--ended-at`). It rewrites only changed Bob keys and the managed region,
 under the vault lock, with an atomic write, and never commits:
@@ -353,6 +385,7 @@ under the vault lock, with an atomic write, and never commits:
   Link fields include `status`, `url`, `target`, and `project`; Bob chooses
   the suffix label from the status. Invalid links are omitted, their text is
   kept, and JSON output reports them in `warnings[]`.
+- `-j` takes [contributions JSON](#contributions-json) the same way.
 - **Generations.** A note with a `request` (a [claim](#claim)) is ordered by
   it: an update whose `-q REQUEST` names another request is an older
   generation, and the run key no longer matters, so a newer worker run is
@@ -404,6 +437,45 @@ Without `-O dispatch` those options are usage errors (exit 2). Choosing
 `review` or `review_thin` stays the caller's call. `-o/--outcome`,
 `-S/--summary`, `-v/--verify`, and `-E/--evidence-json` stay available on
 dispatch notes.
+
+### Contributions JSON {#contributions-json}
+
+`-j` (`--contributions-json`) takes a list with one entry for each of the other agents.
+It replaces the whole [callout](#contributions), and an empty list clears it:
+
+```json
+{
+  "agent_count": 7,
+  "contributions": [
+    {
+      "name": "cdx",
+      "model": "gpt",
+      "outcome": "done",
+      "duration": "6m",
+      "tries": 1,
+      "summary": "Order by creation date",
+      "refs": [
+        {
+          "text": "research:202612/demo/demo__cdx.md",
+          "link": {"status": "linked", "url": "https://github.com/..."}
+        },
+        "abc1234"
+      ],
+      "more_refs": 3
+    }
+  ]
+}
+```
+
+- `name` and `outcome` (`done`, `failed`, or `stopped`) are required. `duration` is
+  text that is ready to show.
+- A ref is a string or `{text, link}`, as an evidence item is. A link that is not
+  allowed is omitted with a warning, and its text is kept.
+- A bare list works too. Then `agent_count` is the number of entries plus one, or
+  cleared for an empty list. The same goes for an object without `agent_count`.
+- `{"agent_count": 7}` alone sets the count and leaves the callout. 0 clears the count.
+- The option works with and without `-O dispatch`, adds no timeline entry, and changes
+  nothing for an older generation.
 
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
@@ -1707,13 +1779,15 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `report_artifact`, `gate_id`, `task_changes_sent`, `task_changes_at`,
 `task_changes_read_at`, `task_changes_state`, `task_changes_missed`,
 `task_changes_reason`, `task_block_changed`, `for_bead`, `for_bead_state`,
-`recipe`, `logged_at`, `logged_state`, `log_settled_at`), null when unset.
+`recipe`, `logged_at`, `logged_state`, `log_settled_at`, `agent_count`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `owner`, `owned`, `evidence_reported`,
 `evidence_items[]`, `evidence_links[]` (`{index, status, url, label, project}`
 for items with a renderer suffix), `no_evidence` (the reason string, or null),
-`saved_recipe` (the [saved block](#saved-block) as `{text, revision, machine}`, or null), and
+`saved_recipe` (the [saved block](#saved-block) as `{text, revision, machine}`, or null),
+`contributions[]` (the [callout](#contributions) in the shape of
+[its input](#contributions-json), each `link` as `{status, url, label, project}` or null), and
 `timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. In both views,
 `host` stays the actual hostname, `owner` is the machine that owns the run
 (the machine in `dispatch_host` while configured, else the default machine,
@@ -1775,6 +1849,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace`, or `drop --log` or `update --resume` while one is pending |
 | `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
 | `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
+| `contributions_invalid` | 2 | `-j` is unreadable or not one of the [accepted shapes](#contributions-json) |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, `-U`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `--resume` lacks an active `-s` or `-q`, targets a manual note without a request, or combines with `--next` or `--log-settled`, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or the digest for `requests -a` or `requests -i` no longer matches the task block |

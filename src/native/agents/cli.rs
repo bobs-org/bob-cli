@@ -21,6 +21,8 @@ use clap::{
 use serde_json::{json, Map, Value};
 
 use super::{
+    contributions::ContributionsInput,
+    contributions_json,
     model::{
         parse_for_bead, parse_gate_id, AgentFacts, AgentOrigin, AgentOutcome,
         AgentSize, AgentState, AgentVisibility, ForBeadState, HostOutcome,
@@ -102,10 +104,11 @@ pub(crate) fn show_command() -> ClapCommand {
         .about("Show one agent note's facts, evidence, and timeline")
         .long_about(
             "Show one agent note: its v1 frontmatter facts, the evidence \
-             the agent returned, and the stamped timeline. AGENT is the \
-             note stem, looked up across every <agents.folder>/<YYYY>/ \
-             folder; an ambiguous stem is refused. The command is \
-             read-only. See docs/agents.md.",
+             the agent returned, what other agents of its swarm \
+             contributed, and the stamped timeline. AGENT is the note \
+             stem, looked up across every <agents.folder>/<YYYY>/ folder; \
+             an ambiguous stem is refused. The command is read-only. See \
+             docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -155,7 +158,10 @@ pub(crate) fn update_command() -> ClapCommand {
              --task-block-changed record what became of the changes made \
              to the task during the run, and --for-bead and \
              --for-bead-state which other bead the run works on and what \
-             became of it; they add no timeline entry. --log-settled \
+             became of it; they add no timeline entry. \
+             --contributions-json records what the other agents of a swarm \
+             did and how many agents there were; it changes neither the \
+             evidence nor the timeline. --log-settled \
              confirms that nothing is left of a run filed in its task's \
              Agent Log. See docs/agents.md.",
         )
@@ -179,6 +185,10 @@ pub(crate) fn update_command() -> ClapCommand {
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
+             Contributions JSON (-j @FILE, FILE, or - for stdin):\n  \
+             [{{\"name\": \"cdx\", \"outcome\": \"done\", \"model\": \"gpt\", \"duration\": \"6m\",\n    \
+             \"tries\": 1, \"summary\": \"…\", \"refs\": [{{\"text\": \"…\", \"link\": {{…}}}}], \"more_refs\": 0}}]\n  \
+             or  {{\"agent_count\": 7, \"contributions\": [...]}}\n\n\
              {ENVIRONMENT_HELP}\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
@@ -194,6 +204,17 @@ pub(crate) fn update_command() -> ClapCommand {
         .disable_help_flag(true)
         .arg(agent_arg())
         .arg(bob_dir_arg())
+        .arg(
+            Arg::new("contributions-json")
+                .long("contributions-json")
+                .short('j')
+                .value_name("FILE")
+                .value_parser(OsStringValueParser::new())
+                .help(
+                    "What the swarm's other agents did, as JSON from @FILE, \
+                     FILE, or - (stdin); an empty list clears it",
+                ),
+        )
         .arg(
             Arg::new("ended-at")
                 .long("ended-at")
@@ -882,6 +903,7 @@ pub(super) fn list_row_json(
         "gate_id": facts.gate_id,
         "for_bead": facts.for_bead,
         "for_bead_state": facts.for_bead_state,
+        "agent_count": facts.agent_count,
     });
     with_owner(
         with_log(with_task_changes(view, facts), facts),
@@ -1091,6 +1113,9 @@ pub(super) fn note_json(
         "revision": recipe.revision(),
         "machine": recipe.machine,
     })));
+    view["agent_count"] = json!(facts.agent_count);
+    view["contributions"] =
+        contributions_json::view(note.contributions.as_ref());
     view
 }
 
@@ -1248,6 +1273,7 @@ fn show_text(
         ("visibility", facts.visibility.clone()),
         ("next", facts.next.clone()),
         ("progress", facts.progress.clone()),
+        ("agents", facts.agent_count.map(|count| count.to_string())),
         ("report_artifact", facts.report_artifact.clone()),
         ("gate_id", facts.gate_id.clone()),
         ("task_changes", task_changes_text(facts)),
@@ -1307,6 +1333,24 @@ fn show_text(
                 "{}{reason}\n",
                 styler.bold("Evidence · none")
             ));
+        }
+    }
+    if let Some(contributions) = &note.contributions {
+        // The callout as it stands in the note, without its head.
+        let lines = contributions.lines("");
+        out.push_str(&format!(
+            "{}\n",
+            styler.bold(&format!(
+                "Contributions ({})",
+                contributions.entries().len()
+            ))
+        ));
+        for line in &lines[1..] {
+            let body = line.text.trim_start_matches('>').trim();
+            if !body.is_empty() {
+                let indent = if body.starts_with("- ") { "    " } else { "  " };
+                out.push_str(&format!("{indent}{body}\n"));
+            }
         }
     }
     if !note.timeline.is_empty() {
@@ -1417,10 +1461,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
                 "state_before": outcome.state_before.as_str(),
                 "state": outcome.note.facts.state.as_str(),
                 "events_added": outcome.events_added,
-                "warnings": request
-                    .evidence
-                    .as_ref()
-                    .map_or_else(Vec::new, |evidence| evidence.warnings.clone()),
+                "warnings": link_warnings(&request),
                 "agent_note": note_json(&located, &outcome.note, &vault.routing),
             })
         );
@@ -1611,6 +1652,16 @@ fn read_relink_entries(
     Ok((entries, warnings))
 }
 
+/// The links of an update that were left out, and why.
+fn link_warnings(request: &UpdateRequest) -> Vec<String> {
+    let evidence = request.evidence.iter().flat_map(|input| &input.warnings);
+    let contributions = request
+        .contributions
+        .iter()
+        .flat_map(|input| &input.warnings);
+    evidence.chain(contributions).cloned().collect()
+}
+
 #[cfg(test)]
 fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
     update_request_with_hosts(matches, &["github.com".to_owned()])
@@ -1639,6 +1690,11 @@ fn update_request_with_hosts(
         .map(|word| AgentOutcome::parse(word).expect("clap-validated outcome"));
     let evidence = match matches.get_one::<OsString>("evidence-json") {
         Some(source) => Some(read_evidence(source, evidence_link_hosts)?),
+        None => None,
+    };
+    let contributions = match matches.get_one::<OsString>("contributions-json")
+    {
+        Some(source) => Some(read_contributions(source, evidence_link_hosts)?),
         None => None,
     };
     let text = |key: &str| matches.get_one::<String>(key).cloned();
@@ -1717,6 +1773,7 @@ fn update_request_with_hosts(
         summary: text("summary"),
         verify: text("verify"),
         evidence,
+        contributions,
         event: text("event"),
         size: text("size")
             .map(|word| AgentSize::parse(&word).expect("clap-validated size")),
@@ -1801,23 +1858,43 @@ fn read_evidence(
     source: &OsStr,
     evidence_link_hosts: &[String],
 ) -> Result<EvidenceInput, AgentsError> {
-    let text = if source == OsStr::new("-") {
+    let text = read_json_source(source, |path, error| {
+        AgentsError::refused(
+            "evidence_invalid",
+            format!("could not read evidence JSON {path}: {error}"),
+        )
+    })?;
+    parse_evidence_json_with_hosts(&text, evidence_link_hosts)
+}
+
+fn read_contributions(
+    source: &OsStr,
+    evidence_link_hosts: &[String],
+) -> Result<ContributionsInput, AgentsError> {
+    let text = read_json_source(source, |path, error| {
+        AgentsError::refused(
+            "contributions_invalid",
+            format!("could not read contributions JSON {path}: {error}"),
+        )
+    })?;
+    contributions_json::parse(&text, evidence_link_hosts)
+}
+
+/// The text of `@FILE`, `FILE`, or `-` (stdin).
+fn read_json_source(
+    source: &OsStr,
+    unreadable: impl Fn(&str, io::Error) -> AgentsError,
+) -> Result<String, AgentsError> {
+    if source == OsStr::new("-") {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text).map_err(|error| {
             AgentsError::io("io_error", format!("read stdin: {error}"))
         })?;
-        text
-    } else {
-        let raw = source.to_string_lossy();
-        let path = raw.strip_prefix('@').unwrap_or(&raw);
-        fs::read_to_string(path).map_err(|error| {
-            AgentsError::refused(
-                "evidence_invalid",
-                format!("could not read evidence JSON {path}: {error}"),
-            )
-        })?
-    };
-    parse_evidence_json_with_hosts(&text, evidence_link_hosts)
+        return Ok(text);
+    }
+    let raw = source.to_string_lossy();
+    let path = raw.strip_prefix('@').unwrap_or(&raw);
+    fs::read_to_string(path).map_err(|error| unreadable(path, error))
 }
 
 /// Parse `--evidence-json`: an array of strings, or an object with an
@@ -1849,45 +1926,8 @@ pub(crate) fn parse_evidence_json_with_hosts(
         let Value::Array(items) = value else {
             return Err(invalid("items must be an array"));
         };
-        let mut parsed = EvidenceInput::default();
-        for (index, item) in items.iter().enumerate() {
-            match item {
-                Value::String(text) => {
-                    parsed.items.push(text.clone());
-                    parsed.links.push(None);
-                }
-                Value::Object(object) => {
-                    let Some(Value::String(text)) = object.get("text") else {
-                        return Err(invalid(
-                            "object items must have string text",
-                        ));
-                    };
-                    let link = match object.get("link") {
-                        None | Some(Value::Null) => None,
-                        Some(value) => match validate_evidence_link(
-                            value,
-                            evidence_link_hosts,
-                        ) {
-                            Ok(link) => link,
-                            Err(reason) => {
-                                parsed.warnings.push(format!(
-                                    "evidence item {index}: link omitted ({reason})"
-                                ));
-                                None
-                            }
-                        },
-                    };
-                    parsed.items.push(text.clone());
-                    parsed.links.push(link);
-                }
-                _ => {
-                    return Err(invalid(
-                        "items must be strings or objects with string text",
-                    ))
-                }
-            }
-        }
-        Ok(parsed)
+        parse_evidence_items(items, evidence_link_hosts, "evidence item")
+            .map_err(invalid)
     };
     match &value {
         Value::Array(_) => items_from(&value),
@@ -1907,6 +1947,42 @@ pub(crate) fn parse_evidence_json_with_hosts(
         }
         _ => Err(invalid("must be an array or an object")),
     }
+}
+
+/// Read evidence items: strings, or objects with a text and perhaps a link.
+/// A link that is not allowed is left out with a warning that names the item
+/// by `label` and index.
+pub(super) fn parse_evidence_items(
+    items: &[Value],
+    link_hosts: &[String],
+    label: &str,
+) -> Result<EvidenceInput, &'static str> {
+    let mut parsed = EvidenceInput::default();
+    for (index, item) in items.iter().enumerate() {
+        let (text, link) = match item {
+            Value::String(text) => (text, None),
+            Value::Object(object) => {
+                let Some(Value::String(text)) = object.get("text") else {
+                    return Err("object items must have string text");
+                };
+                (text, object.get("link").filter(|link| !link.is_null()))
+            }
+            _ => {
+                return Err("items must be strings or objects with string text")
+            }
+        };
+        let link = link.and_then(|link| {
+            validate_evidence_link(link, link_hosts).unwrap_or_else(|reason| {
+                parsed
+                    .warnings
+                    .push(format!("{label} {index}: link omitted ({reason})"));
+                None
+            })
+        });
+        parsed.items.push(text.clone());
+        parsed.links.push(link);
+    }
+    Ok(parsed)
 }
 
 fn validate_evidence_link(

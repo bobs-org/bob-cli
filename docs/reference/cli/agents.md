@@ -664,7 +664,7 @@ See docs/agents.md.
 Show one agent note's facts, evidence, and timeline
 
 ```text title="bob agents show --help"
-Show one agent note: its v1 frontmatter facts, the evidence the agent returned, and the stamped timeline. AGENT is the note stem, looked up across every <agents.folder>/<YYYY>/ folder; an ambiguous stem is refused. The command is read-only. See docs/agents.md.
+Show one agent note: its v1 frontmatter facts, the evidence the agent returned, what other agents of its swarm contributed, and the stamped timeline. AGENT is the note stem, looked up across every <agents.folder>/<YYYY>/ folder; an ambiguous stem is refused. The command is read-only. See docs/agents.md.
 
 Usage: bob agents show [OPTIONS] --agent <STEM>
 
@@ -759,7 +759,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running, except when --origin dispatch passes --resume AGENT to move a failed run back to an active state for the same request (clearing ended_at, reason, and the old result and recording who resumed it). --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run, and --for-bead and --for-bead-state which other bead the run works on and what became of it; they add no timeline entry. --log-settled confirms that nothing is left of a run filed in its task's Agent Log. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running, except when --origin dispatch passes --resume AGENT to move a failed run back to an active state for the same request (clearing ended_at, reason, and the old result and recording who resumed it). --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run, and --for-bead and --for-bead-state which other bead the run works on and what became of it; they add no timeline entry. --contributions-json records what the other agents of a swarm did and how many agents there were; it changes neither the evidence nor the timeline. --log-settled confirms that nothing is left of a run filed in its task's Agent Log. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -769,6 +769,9 @@ Options:
 
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -j, --contributions-json <FILE>
+          What the swarm's other agents did, as JSON from @FILE, FILE, or - (stdin); an empty list clears it
 
   -d, --ended-at <RFC3339>
           When the host saw the run end; corrects ended_at
@@ -926,6 +929,11 @@ Examples:
 
 Evidence JSON (-E @FILE, FILE, or - for stdin):
   ["<sha>", "<url>"]  or  {"evidence": [...]}  or  {"no_evidence": "<reason>"}
+
+Contributions JSON (-j @FILE, FILE, or - for stdin):
+  [{"name": "cdx", "outcome": "done", "model": "gpt", "duration": "6m",
+    "tries": 1, "summary": "…", "refs": [{"text": "…", "link": {…}}], "more_refs": 0}]
+  or  {"agent_count": 7, "contributions": [...]}
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted

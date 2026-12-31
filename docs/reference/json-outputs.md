@@ -235,7 +235,7 @@ answers include top-level `agent_wait_labels[]`).
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]` (same schema on errors). |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]` (same schema on errors). |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
-| `bob agents list`, `show` | `agents[]` or one `agent_note` with `owner`, `owned` (`host` stays the hostname), evidence, timeline, `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`; `show` has [`saved_recipe`](../agents.md#saved-block). |
+| `bob agents list`, `show` | `agents[]` or one `agent_note` with `owner`, `owned` (`host` stays the hostname), evidence, timeline, `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`, `agent_count`; `show` has [`saved_recipe`](../agents.md#saved-block) and [`contributions[]`](../agents.md#contributions-json). |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Bind reports task link and lane; update reports state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents capacity` | `now` and ordered `machines[]` ([capacity JSON](../agents.md#capacity-json)). |

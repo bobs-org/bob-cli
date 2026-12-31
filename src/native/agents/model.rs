@@ -66,6 +66,7 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "logged_at",
     "logged_state",
     "log_settled_at",
+    "agent_count",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -99,6 +100,7 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "logged_at",
     "logged_state",
     "log_settled_at",
+    "agent_count",
 ];
 
 /// Longest sparse `gate_id` or `for_bead`, in characters.
@@ -705,6 +707,8 @@ pub(crate) struct AgentFacts {
     pub(crate) logged_state: Option<String>,
     /// RFC 3339 instant the owner confirmed that nothing of it is left.
     pub(crate) log_settled_at: Option<String>,
+    /// How many agents worked on the task, this one included.
+    pub(crate) agent_count: Option<u32>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -776,6 +780,7 @@ impl AgentFacts {
             "logged_at" => text(&self.logged_at),
             "logged_state" => text(&self.logged_state),
             "log_settled_at" => text(&self.log_settled_at),
+            "agent_count" => count(self.agent_count),
             _ => return None,
         })
     }

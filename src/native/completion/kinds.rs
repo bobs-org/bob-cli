@@ -1092,6 +1092,12 @@ const TABLE: &[Entry] = &[
         arg: "verify",
         kind: Kind::FreeText,
     },
+    // A contributions JSON file, `@FILE`, or `-` for stdin.
+    Entry {
+        path: &["agents", "update"],
+        arg: "contributions-json",
+        kind: Kind::Files(None),
+    },
     // A return-evidence JSON file, `@FILE`, or `-` for stdin.
     Entry {
         path: &["agents", "update"],

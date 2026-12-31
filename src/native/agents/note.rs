@@ -8,8 +8,8 @@
 //! <v1 frontmatter: FRONTMATTER_KEYS, Bob-owned; unknown keys kept>
 //! ---
 //! <!-- bob:agent:begin v1 -->
-//! <return callout, saved SASE block, evidence list, stamped timeline:
-//! Bob-owned>
+//! <return callout, saved SASE block, evidence list, contributions, stamped
+//! timeline: Bob-owned>
 //! <!-- bob:agent:end -->
 //!
 //! ## Notes
@@ -38,6 +38,7 @@ use crate::native::{
     yaml_spans::{self, Line},
 };
 
+use super::contributions::{Contributions, ContributionsInput};
 use super::model::{
     parse_for_bead, parse_gate_id, AgentFacts, AgentMode, AgentOrigin,
     AgentOutcome, AgentSize, AgentState, AgentVisibility, FactValue,
@@ -60,7 +61,7 @@ const EVIDENCE_HEADER: &str = "**Evidence";
 const NO_EVIDENCE_HEADER: &str = "**Evidence** — none";
 const CHANGE_HEADER: &str = "**Requested changes**";
 const TIMELINE_HEADER: &str = "**Timeline**";
-const ENTRY_SEPARATOR: &str = " · ";
+pub(super) const ENTRY_SEPARATOR: &str = " · ";
 
 /// How the event starts that a bind or a claim puts first on a timeline.
 pub(crate) const PICKUP_EVENT: &str = "picked up";
@@ -263,6 +264,7 @@ pub(crate) struct AgentNote {
     /// that was saved.
     pub(crate) recipe: Option<SavedRecipe>,
     pub(crate) evidence: Evidence,
+    pub(crate) contributions: Option<Contributions>,
     pub(crate) change_request: Option<ChangeRequest>,
     pub(crate) timeline: Vec<TimelineEntry>,
 }
@@ -396,9 +398,11 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             logged_at: None,
             logged_state: None,
             log_settled_at: None,
+            agent_count: None,
         },
         recipe: None,
         evidence: Evidence::Unreported,
+        contributions: None,
         change_request: None,
         timeline: vec![TimelineEntry::new(clock, &first)],
     }
@@ -494,6 +498,7 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
     let Region {
         recipe,
         evidence,
+        contributions,
         change_request,
         timeline,
     } = match region {
@@ -509,6 +514,7 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
             facts,
             recipe,
             evidence,
+            contributions,
             change_request,
             timeline,
         },
@@ -635,6 +641,7 @@ fn facts_from(
         logged_at: text("logged_at"),
         logged_state: text("logged_state"),
         log_settled_at: text("log_settled_at"),
+        agent_count: count("agent_count"),
     })
 }
 
@@ -693,6 +700,7 @@ enum Section {
 struct Region {
     recipe: Option<SavedRecipe>,
     evidence: Evidence,
+    contributions: Option<Contributions>,
     change_request: Option<ChangeRequest>,
     timeline: Vec<TimelineEntry>,
 }
@@ -702,6 +710,7 @@ fn parse_region(lines: &[Line]) -> Region {
     let mut recipe = None;
     let mut evidence = Evidence::Unreported;
     let mut items = Vec::new();
+    let mut contributions = None;
     let mut timeline = Vec::new();
     let mut change_id = None;
     let mut change_at = None;
@@ -716,6 +725,13 @@ fn parse_region(lines: &[Line]) -> Region {
                 recipe = Some(saved);
                 index += taken;
             }
+        } else if let Some((callout, taken)) = contributions
+            .is_none()
+            .then(|| Contributions::read(&lines[index - 1..]))
+            .flatten()
+        {
+            contributions = Some(callout);
+            index += taken - 1;
         } else if let Some(rest) = text.strip_prefix(NO_EVIDENCE_HEADER) {
             let reason = rest.strip_prefix(": ").unwrap_or("").trim();
             evidence = Evidence::Waived(reason.to_owned());
@@ -776,6 +792,7 @@ fn parse_region(lines: &[Line]) -> Region {
     Region {
         recipe,
         evidence,
+        contributions,
         change_request,
         timeline,
     }
@@ -783,7 +800,7 @@ fn parse_region(lines: &[Line]) -> Region {
 
 /// Strip one exact Bob-owned suffix. Agent text has already escaped its own
 /// `[` and backticks, so only this unescaped shared grammar is recognized.
-fn parse_evidence_item(body: &str) -> EvidenceItem {
+pub(super) fn parse_evidence_item(body: &str) -> EvidenceItem {
     let missing_suffix = format!("{ENTRY_SEPARATOR}`not found`");
     if let Some(text) = body.strip_suffix(&missing_suffix) {
         return EvidenceItem {
@@ -879,6 +896,7 @@ pub(crate) struct UpdateRequest {
     pub(crate) summary: Option<String>,
     pub(crate) verify: Option<String>,
     pub(crate) evidence: Option<EvidenceInput>,
+    pub(crate) contributions: Option<ContributionsInput>,
     pub(crate) event: Option<String>,
     pub(crate) facts: RunFacts,
     pub(crate) size: Option<AgentSize>,
@@ -1155,6 +1173,13 @@ pub(crate) fn apply_update(
             note.evidence = evidence_from(input);
             note.facts.evidence = note.evidence.count();
         }
+        if let Some(input) = &request.contributions {
+            if let Some(entries) = &input.entries {
+                note.contributions = Contributions::of(entries);
+            }
+            note.facts.agent_count =
+                (input.agent_count > 0).then_some(input.agent_count);
+        }
         if let Some(size) = request.size {
             note.facts.size = Some(size.as_str().to_owned());
         }
@@ -1324,7 +1349,7 @@ fn validate_resume(
 }
 
 /// Clear the previous failure's end time, reason, and result before applying
-/// the resumed run's facts.
+/// the resumed run's facts. What other agents contributed still holds.
 fn clear_failed_result(note: &mut AgentNote) {
     note.facts.ended_at = None;
     note.facts.reason = None;
@@ -1689,7 +1714,7 @@ fn frontmatter_line(key: &str, value: &FactValue) -> String {
 }
 
 /// The managed region, markers included. Every line gets `ending`, except
-/// those of the saved SASE block that came with another.
+/// those of the saved SASE block and the contributions that came with another.
 fn region_lines(note: &AgentNote, ending: &str) -> Vec<Line> {
     let to_lines = |texts: Vec<String>| {
         texts.into_iter().map(|text| Line {
@@ -1707,6 +1732,11 @@ fn region_lines(note: &AgentNote, ending: &str) -> Vec<Line> {
             String::new(),
         ]));
         lines.extend(recipe.lines(ending));
+    }
+    lines.extend(to_lines(evidence_lines(&note.evidence)));
+    if let Some(contributions) = &note.contributions {
+        lines.extend(to_lines(vec![String::new()]));
+        lines.extend(contributions.lines(ending));
     }
     lines.extend(to_lines(report_lines(note)));
     lines
@@ -1738,10 +1768,9 @@ fn callout_lines(facts: &AgentFacts) -> Vec<String> {
     lines
 }
 
-/// Everything below the callout and the saved block, and the end marker.
-fn report_lines(note: &AgentNote) -> Vec<String> {
+fn evidence_lines(evidence: &Evidence) -> Vec<String> {
     let mut lines = Vec::new();
-    match &note.evidence {
+    match evidence {
         Evidence::Unreported => {}
         Evidence::Items(items) => {
             lines.push(String::new());
@@ -1764,6 +1793,12 @@ fn report_lines(note: &AgentNote) -> Vec<String> {
             }
         }
     }
+    lines
+}
+
+/// Everything below the contributions, and the end marker.
+fn report_lines(note: &AgentNote) -> Vec<String> {
+    let mut lines = Vec::new();
     if let Some(change) = &note.change_request {
         lines.push(String::new());
         lines.push(CHANGE_HEADER.to_owned());
