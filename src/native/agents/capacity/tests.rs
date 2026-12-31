@@ -1,6 +1,8 @@
 //! Unit tests for `bob agents capacity`: Contract A/B projection, URL
 //! validation, cache & lock sharing, backward clock, and text rendering.
 
+mod pick;
+
 use std::{
     fs,
     sync::{
@@ -26,7 +28,6 @@ use super::{
         load_doc, write_doc, CachedMachine, CapacityCacheDoc, FetchLock,
         CACHE_VERSION,
     },
-    collect_capacity_in,
     fetch::{
         capacity_endpoint, fetch_all, split_curl_output, FetchOutcome,
         ENV_CURL_OVERRIDE,
@@ -38,6 +39,18 @@ use super::{
     },
     render::render_text,
 };
+
+fn collect_capacity_in(
+    dir: &std::path::Path,
+    machines: &[AgentMachine],
+    refresh: bool,
+    clock: impl Fn() -> DateTime<Utc>,
+    fetcher: impl Fn(&[AgentMachine]) -> Vec<FetchOutcome>,
+) -> super::model::CapacityReport<'static> {
+    let snapshot =
+        super::collect_capacity_in(dir, machines, refresh, clock, fetcher);
+    super::project_report(&snapshot, machines, None)
+}
 
 fn machine(
     name: &str,
@@ -52,6 +65,7 @@ fn machine(
         color,
         key: None,
         gateway_url: url.map(str::to_owned),
+        capacity_pacing: true,
     }
 }
 
@@ -876,7 +890,7 @@ esac
 #[test]
 fn text_output_renders_clearly_with_and_without_color() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let machines = vec![
+    let mut machines = vec![
         machine(
             "athena",
             "home server",
@@ -915,7 +929,7 @@ fn text_output_renders_clearly_with_and_without_color() {
         },
     );
 
-    let plain = render_text(&report, &Styler::plain());
+    let plain = render_text(&report, &[], &Styler::plain());
     assert!(
         !plain.contains('\u{1b}'),
         "plain text must contain no ANSI:\n{plain}"
@@ -939,7 +953,7 @@ fn text_output_renders_clearly_with_and_without_color() {
         "{plain}"
     );
 
-    let colored = render_text(&report, &Styler::colored());
+    let colored = render_text(&report, &[], &Styler::colored());
     assert!(
         colored.contains("\u{1b}[38;5;33m"),
         "athena blue hue missing:\n{colored}"
@@ -951,6 +965,12 @@ fn text_output_renders_clearly_with_and_without_color() {
     assert!(
         colored.contains("\u{1b}[38;5;28m"),
         "mac green hue missing:\n{colored}"
+    );
+    machines[2].capacity_pacing = false;
+    let paced = render_text(&report, &machines, &Styler::colored());
+    assert!(
+        paced.ends_with("\u{1b}[2m · not automatic\u{1b}[0m\n"),
+        "{paced}"
     );
 }
 

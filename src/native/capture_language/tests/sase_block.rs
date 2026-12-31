@@ -106,6 +106,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             color: Hue::Blue,
             key: Some('t'),
             gateway_url: None,
+            capacity_pacing: true,
         },
         AgentMachine {
             name: "apollo".into(),
@@ -114,6 +115,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             color: Hue::Orange,
             key: Some('p'),
             gateway_url: None,
+            capacity_pacing: true,
         },
     ];
     let machine_pin = MachinesPin::Configured(machines);
@@ -256,6 +258,7 @@ fn an_old_machine_name_addresses_its_row() {
         color,
         key: None,
         gateway_url: None,
+        capacity_pacing: true,
     };
     let pin = MachinesPin::Configured(vec![
         machine("athena", &[], Hue::Blue),

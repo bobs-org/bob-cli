@@ -12,13 +12,13 @@ use crate::native::{
         },
         store::AgentsError,
     },
-    config,
+    config::{self, agents::CapacityPacing},
     style::Styler,
 };
 
 use super::{
     collect_capacity, fetch::ENV_CURL_OVERRIDE, model::CAPACITY_SCHEMA_VERSION,
-    render::render_text,
+    pick::pick_machine, project_report, render::render_text,
 };
 
 pub(crate) const COMMAND_CAPACITY: &str = "bob agents capacity";
@@ -79,8 +79,8 @@ pub(crate) fn run_capacity(args: Vec<OsString>) -> i32 {
     let format = output_format(&matches);
     let refresh = matches.get_flag("refresh");
 
-    let machines = match load_configured_machines() {
-        Ok(machines) => machines,
+    let settings = match load_settings() {
+        Ok(settings) => settings,
         Err(error) => {
             return report_error_with_schema(
                 COMMAND_CAPACITY,
@@ -92,28 +92,37 @@ pub(crate) fn run_capacity(args: Vec<OsString>) -> i32 {
         }
     };
 
-    let report = collect_capacity(&machines, refresh);
+    let machines = settings.machines.configured().unwrap_or_default();
+    let snapshot = collect_capacity(machines, refresh);
+    let auto = pick_machine(
+        &settings,
+        &snapshot.doc,
+        snapshot.now,
+        &Default::default(),
+    )
+    .ok();
+    let report = project_report(&snapshot, machines, auto);
     if format == OutputFormat::Json {
         let json = serde_json::to_string(&report)
             .expect("capacity report serializes to JSON");
         println!("{json}");
     } else {
-        print!("{}", render_text(&report, &Styler::detect()));
+        let pacing = if settings.capacity_pacing == CapacityPacing::On {
+            machines
+        } else {
+            &[]
+        };
+        print!("{}", render_text(&report, pacing, &Styler::detect()));
     }
     0
 }
 
-fn load_configured_machines() -> Result<Vec<config::AgentMachine>, AgentsError>
-{
+fn load_settings() -> Result<config::AgentsConfig, AgentsError> {
     let settings = config::load_agents_config(&config::config_path()).map_err(
         |error| AgentsError::refused("config_invalid", error.to_string()),
     )?;
     if let Some(message) = settings.machines.invalid_message() {
         return Err(AgentsError::refused("config_invalid", message.to_owned()));
     }
-    Ok(settings
-        .machines
-        .configured()
-        .map(<[config::AgentMachine]>::to_vec)
-        .unwrap_or_default())
+    Ok(settings)
 }

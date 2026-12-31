@@ -1508,8 +1508,9 @@ The last good reading per machine lives in
 - Rows whose name or `gateway_url` no longer matches `agents.machines` are
   dropped. A damaged cache file is ignored and replaced on the next fetch.
 - `as_of` is Bob's clock at the fetch minus the gateway's `age_seconds`, and
-  `stale_at` is three minutes later. One failed fetch changes nothing while the
-  last good reading is younger than three minutes. Once `now >= stale_at` (or if
+  `stale_at` is three minutes later. After a failed fetch the table still shows
+  the last good reading until it expires, but [automatic picks](#capacity-pacing)
+  skip it. Once `now >= stale_at` (or if
   the host clock moved backward past `as_of`), the row switches to its `stale`
   form so an untrusted number never looks like room or like zero.
 
@@ -1583,6 +1584,43 @@ hostname SASE uses for itself.
 `status` is `live`, `stale` (a prior reading reached `stale_at` or a gateway's
 own file is already three minutes old), or `unavailable` (no reading yet). From
 `stale_at` on, clients draw the `stale` object and compute the age from `as_of`.
+
+## Capacity pacing {#capacity-pacing}
+
+Set `agents.capacity_pacing: true` to let Bob pick a machine for `%sase:auto`.
+In the [machine list](#writer-pin), set `capacity_pacing: false` on any row
+you want to keep for manual use. You can still name that machine directly.
+The word `auto` is reserved in both `name` and `hosts`, in any case.
+
+For example, with automatic work disabled on `hypnos`, `bob agents capacity`
+marks its row `not automatic` and ends with `auto → apollo · 40% free`.
+
+| Machine | Free | Percentage free | Queued | Result |
+| --- | ---: | ---: | ---: | --- |
+| athena | 7 of 32 | 22% | 7 | second |
+| apollo | 8 of 20 | 40% | 3 | picked |
+| hypnos | 4 of 4 | 100% | 0 | excluded |
+
+Bob considers only allowed machines with a live reading under three minutes
+old, a successful last check, a positive limit and no block. Each earlier
+task in the same draft that adds an agent counts as one unit on its machine.
+Bob subtracts those units from both free capacity and room.
+
+1. Among machines with room for a whole agent, the largest `free / limit`
+   wins. Bob compares the unrounded shares. Even 0.75 free out of 2 loses to
+   1 free out of 4 because only the latter can start a default agent.
+2. If all are full, the shortest line for the machine's size wins. Bob takes
+   the lowest `(used + promised + queued) / limit`. Only this step counts queues.
+3. If no reading qualifies, Bob uses `agents.writer` when allowed, otherwise
+   the first allowed machine in config order. Ties follow the same rule.
+
+The [JSON report](#capacity-json) adds a top-level `auto` object with
+`machine`, `reason` (`room`, `queue` or `unchecked`, respectively) and
+`summary` (for example, `auto · 40% free`). With every machine excluded there
+is no pick or `auto` object. With pacing off, the table and JSON stay unchanged.
+
+The [capacity pacing study](https://github.com/bugyi-life/dev--research/blob/main/202612/capacity_pacing_auto_machine/capacity_pacing_auto_machine__final.md)
+explains why Bob checks room first and when a queue matters.
 
 ## Anchor {#anchor}
 
@@ -1750,7 +1788,7 @@ have no such key otherwise.
 | `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open. When [waiting tasks](#accept) finish or are held, `close_after` contains `closed[]`, `held[]`, and the human `message`. |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
-| `bob agents capacity` | `now`, `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
+| `bob agents capacity` | `now`, optional [`auto`](#capacity-pacing), `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes or invalid machine routing |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |

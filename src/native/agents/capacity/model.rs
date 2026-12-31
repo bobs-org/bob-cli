@@ -7,6 +7,7 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 
+use super::pick::MachinePick;
 use crate::native::{config::AgentMachine, pomodoro_homes::Hue};
 
 /// Schema version for both Contract A (gateway) and Contract B (bob JSON).
@@ -295,22 +296,13 @@ pub(crate) struct MachineCapacityRow {
 
 /// Top-level Contract B document (`bob agents capacity -f json`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct CapacityReport {
+pub(crate) struct CapacityReport<'a> {
     pub(crate) ok: bool,
     pub(crate) schema_version: u32,
     pub(crate) now: String,
     pub(crate) machines: Vec<MachineCapacityRow>,
-}
-
-impl CapacityReport {
-    pub(crate) fn empty(now: DateTime<Utc>) -> Self {
-        Self {
-            ok: true,
-            schema_version: CAPACITY_SCHEMA_VERSION,
-            now: fmt_utc_sec(truncate_to_second(now)),
-            machines: Vec::new(),
-        }
-    }
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) auto: Option<MachinePick<'a>>,
 }
 
 /// Project one configured machine into its Contract B row.

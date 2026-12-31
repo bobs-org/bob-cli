@@ -44,6 +44,7 @@ impl Rig {
             .arg("agents")
             .arg("capacity")
             .args(args)
+            .env("BOB_DIR", self.temp.path().join("unused-vault"))
             .env("BOB_CONFIG_FILE", self.temp.path().join("config.yml"))
             .env("BOB_AGENTS_CURL", self.temp.path().join("fake-curl.sh"))
             .env("BOB_NOW", now)
@@ -158,6 +159,101 @@ agents:
     let body = json(&out);
     assert_eq!(body["ok"], false);
     assert_eq!(body["error"]["code"], "config_invalid");
+}
+
+#[test]
+fn pacing_uses_one_snapshot_and_only_changes_output_when_enabled() {
+    let script = r#"
+for url in "$@"; do :; done
+printf '%s\n' "$url" >> "$FAKE_CURL_LOG"
+case "$url" in
+  *athena.example*) counts='"used":25,"limit":32,"free":7,"room":7,"queued":7' ;;
+  *apollo.example*) counts='"used":12,"limit":20,"free":8,"room":8,"queued":3' ;;
+  *) counts='"used":0,"limit":4,"free":4,"room":4,"queued":0' ;;
+esac
+printf '{"schema_version":1,"age_seconds":0,"state":"ok",%s}\n200\n' "$counts"
+"#;
+    let rig = Rig::new("pacing", three_machines_config(), script);
+    let now = "2026-12-31T12:00:00Z";
+    let json_args = ["-f", "json"];
+    let before = rig.run(&json_args, now);
+    let plain = rig.run(&[], now);
+    assert_success(&before);
+    assert_success(&plain);
+    assert!(json(&before).get("auto").is_none());
+    assert!(!stdout(&plain).contains("auto"));
+
+    let path = rig.temp.path().join("config.yml");
+    let excluded =
+        format!("{}      capacity_pacing: false\n", three_machines_config());
+    for switch in ["false", "on"] {
+        fs::write(&path, format!("{excluded}  capacity_pacing: {switch}\n"))
+            .unwrap();
+        assert_eq!(rig.run(&json_args, now).stdout, before.stdout);
+        assert_eq!(rig.run(&[], now).stdout, plain.stdout);
+    }
+
+    fs::write(&path, format!("{excluded}  capacity_pacing: true\n")).unwrap();
+    let enabled = rig.run(&json_args, now);
+    assert_success(&enabled);
+    let mut body = json(&enabled);
+    assert_eq!(body["schema_version"], 1);
+    assert_eq!(
+        body.as_object_mut().unwrap().remove("auto"),
+        Some(serde_json::json!({
+            "machine": "apollo", "reason": "room", "summary": "auto · 40% free"
+        }))
+    );
+    assert_eq!(body, json(&before));
+    let text = rig.run(&[], now);
+    assert_success(&text);
+    assert_stdout_has_no_ansi(&text);
+    assert_eq!(
+        stdout(&text),
+        format!(
+            "{} · not automatic\nauto → apollo · 40% free\n",
+            stdout(&plain).trim_end()
+        )
+    );
+    assert_eq!(log_lines(&rig.log_file()).len(), 3);
+
+    // A failed refresh preserves the displayed readings but disqualifies
+    // all three from the pick, even before the old numbers go stale.
+    write_executable(
+        &rig.temp.path().join("fake-curl.sh"),
+        "#!/bin/sh\nexit 7\n",
+    );
+    let failed = rig.run(&["-r", "-f", "json"], now);
+    assert_success(&failed);
+    let body = json(&failed);
+    assert_eq!(body["machines"][1]["status"], "live");
+    assert_eq!(
+        body["auto"],
+        serde_json::json!({
+            "machine": "athena", "reason": "unchecked", "summary": "auto · couldn't check capacity"
+        })
+    );
+}
+
+#[test]
+fn all_excluded_still_shows_the_capacity_rows_without_a_pick() {
+    let rig = Rig::new(
+        "excluded",
+        "\
+agents:
+  capacity_pacing: true
+  machines:
+    - {name: laptop, label: Laptop, color: green, capacity_pacing: false}
+",
+        "exit 99",
+    );
+    let now = "2026-12-31T12:00:00Z";
+    let out = rig.run(&["-f", "json"], now);
+    assert_success(&out);
+    assert!(json(&out).get("auto").is_none());
+    let text = rig.run(&[], now);
+    assert_success(&text);
+    assert!(stdout(&text).ends_with(" · not automatic\n"));
 }
 
 #[test]

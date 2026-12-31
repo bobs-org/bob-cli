@@ -271,6 +271,7 @@ fn hosts() -> crate::native::config::MachinesPin {
         color,
         key: None,
         gateway_url: None,
+        capacity_pacing: true,
     };
     MachinesPin::Configured(vec![
         machine("athena", Hue::Blue),

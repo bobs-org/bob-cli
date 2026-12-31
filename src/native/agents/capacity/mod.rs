@@ -7,6 +7,7 @@ pub(crate) mod cache;
 pub(crate) mod cli;
 pub(crate) mod fetch;
 pub(crate) mod model;
+pub(crate) mod pick;
 pub(crate) mod render;
 
 use std::path::Path;
@@ -28,28 +29,38 @@ use self::{
     },
 };
 
+/// The exact readings and clock used for both the table and the pick, even
+/// when the cache could not be written or another caller has refreshed it.
+pub(crate) struct CapacitySnapshot {
+    pub(crate) doc: CapacityCacheDoc,
+    pub(crate) now: DateTime<Utc>,
+}
+
 /// Collect capacity for every configured machine using the host-local shared
 /// cache and single-flight fetch lock.
 pub(crate) fn collect_capacity(
     machines: &[AgentMachine],
     refresh: bool,
-) -> CapacityReport {
+) -> CapacitySnapshot {
     collect_capacity_in(&cache_dir(), machines, refresh, now_utc, fetch_all)
 }
 
-pub(crate) fn collect_capacity_in<ClockFn, FetchFn>(
+fn collect_capacity_in<ClockFn, FetchFn>(
     dir: &Path,
     machines: &[AgentMachine],
     refresh: bool,
     clock: ClockFn,
     fetcher: FetchFn,
-) -> CapacityReport
+) -> CapacitySnapshot
 where
     ClockFn: Fn() -> DateTime<Utc>,
     FetchFn: Fn(&[AgentMachine]) -> Vec<FetchOutcome>,
 {
     if machines.is_empty() {
-        return CapacityReport::empty(clock());
+        return CapacitySnapshot {
+            doc: CapacityCacheDoc::default(),
+            now: clock(),
+        };
     }
 
     if !refresh {
@@ -57,7 +68,7 @@ where
         if let Some(doc) = load_doc(dir)
             && is_fresh(&doc, machines, now)
         {
-            return project_report(&doc, machines, now);
+            return CapacitySnapshot { doc, now };
         }
     }
 
@@ -66,22 +77,18 @@ where
         FetchLock::TimedOut => {
             let now = clock();
             let doc = load_doc(dir).unwrap_or_default();
-            project_report(&doc, machines, now)
+            CapacitySnapshot { doc, now }
         }
         FetchLock::Acquired(lock_file) => {
-            let prior = load_doc(dir);
+            let mut prior = load_doc(dir);
             let now = clock();
             let refreshed_by_peer =
                 prior.as_ref().map(|doc| doc.generation) != before_gen;
-            if let Some(doc) = &prior {
-                if refreshed_by_peer && covers_all(doc, machines) {
-                    drop(lock_file);
-                    return project_report(doc, machines, now);
-                }
-                if !refresh && is_fresh(doc, machines, now) {
-                    drop(lock_file);
-                    return project_report(doc, machines, now);
-                }
+            if let Some(doc) = prior.take_if(|doc| {
+                (refreshed_by_peer && covers_all(doc, machines))
+                    || (!refresh && is_fresh(doc, machines, now))
+            }) {
+                return CapacitySnapshot { doc, now };
             }
             let outcomes = fetcher(machines);
             let finished = clock();
@@ -97,7 +104,10 @@ where
                 );
             }
             drop(lock_file);
-            project_report(&next, machines, finished)
+            CapacitySnapshot {
+                doc: next,
+                now: finished,
+            }
         }
         FetchLock::Unavailable => {
             let prior = load_doc(dir);
@@ -109,7 +119,10 @@ where
                 outcomes,
                 finished,
             );
-            project_report(&next, machines, finished)
+            CapacitySnapshot {
+                doc: next,
+                now: finished,
+            }
         }
     }
 }
@@ -157,11 +170,13 @@ fn merge_fetch_results(
     }
 }
 
-fn project_report(
-    doc: &CapacityCacheDoc,
+fn project_report<'a>(
+    snapshot: &CapacitySnapshot,
     machines: &[AgentMachine],
-    now: DateTime<Utc>,
-) -> CapacityReport {
+    auto: Option<pick::MachinePick<'a>>,
+) -> CapacityReport<'a> {
+    let doc = &snapshot.doc;
+    let now = snapshot.now;
     let rows = machines
         .iter()
         .map(|machine| {
@@ -177,6 +192,7 @@ fn project_report(
         schema_version: CAPACITY_SCHEMA_VERSION,
         now: fmt_utc_sec(truncate_to_second(now)),
         machines: rows,
+        auto,
     }
 }
 

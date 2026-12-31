@@ -5,6 +5,7 @@
 //! is set or stdout is piped.
 
 use crate::native::{
+    config::AgentMachine,
     pomodoro_homes::Hue,
     style::{display_width, is_unsafe_to_print, pad_right, Styler},
 };
@@ -14,7 +15,11 @@ use super::model::{CapacityReport, MachineCapacityRow, Tone};
 const GAUGE_WIDTH: usize = 8;
 
 /// Render `report` as a human-readable table.
-pub(crate) fn render_text(report: &CapacityReport, styler: &Styler) -> String {
+pub(crate) fn render_text(
+    report: &CapacityReport<'_>,
+    pacing: &[AgentMachine],
+    styler: &Styler,
+) -> String {
     if report.machines.is_empty() {
         return "No machines configured in agents.machines.\n".to_owned();
     }
@@ -33,7 +38,7 @@ pub(crate) fn render_text(report: &CapacityReport, styler: &Styler) -> String {
         .unwrap_or(0);
 
     let mut out = String::new();
-    for row in &report.machines {
+    for (index, row) in report.machines.iter().enumerate() {
         let dot = paint_dot(row, styler);
         let name = pad_right(&row.name, name_width);
         let name_styled = if row.tone == Tone::Unknown {
@@ -59,7 +64,20 @@ pub(crate) fn render_text(report: &CapacityReport, styler: &Styler) -> String {
             out.push_str("  ");
             out.push_str(&trailing);
         }
+        if pacing
+            .get(index)
+            .is_some_and(|machine| !machine.capacity_pacing)
+        {
+            out.push_str(&styler.dim(" · not automatic"));
+        }
         out.push('\n');
+    }
+    if let Some(pick) = &report.auto {
+        out.push_str(&format!(
+            "auto → {} · {}\n",
+            pick.machine.name,
+            pick.detail(false)
+        ));
     }
     out
 }

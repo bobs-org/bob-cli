@@ -318,6 +318,7 @@ mod tests {
             folder: "agents".to_owned(),
             evidence_link_hosts: Vec::new(),
             run_log: false,
+            capacity_pacing: Default::default(),
             writer,
             machines: MachinesPin::Configured(vec![
                 AgentMachine {
@@ -327,6 +328,7 @@ mod tests {
                     color: Hue::Blue,
                     key: None,
                     gateway_url: None,
+                    capacity_pacing: true,
                 },
                 AgentMachine {
                     name: "apollo".to_owned(),
@@ -335,6 +337,7 @@ mod tests {
                     color: Hue::Orange,
                     key: None,
                     gateway_url: None,
+                    capacity_pacing: true,
                 },
             ]),
         }

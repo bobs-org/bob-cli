@@ -33,9 +33,20 @@ pub(crate) struct AgentsConfig {
     /// `agents.machines`: configured launch targets, or a malformed list
     /// that listing and manual binds ignore.
     pub(crate) machines: MachinesPin,
+    /// Only automatic picks depend on this setting.
+    pub(crate) capacity_pacing: CapacityPacing,
     /// `agents.run_log`: whether `bob agents drop --log` may file runs in
     /// Agent Logs. Off when missing.
     pub(crate) run_log: bool,
+}
+
+/// A bad switch must not disable manual routing or other agent commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum CapacityPacing {
+    #[default]
+    Off,
+    On,
+    Invalid(String),
 }
 
 /// The `agents.writer` value. Only dispatch-origin writes read it, so a
@@ -74,6 +85,8 @@ pub(crate) struct AgentMachine {
     pub(crate) color: Hue,
     pub(crate) key: Option<char>,
     pub(crate) gateway_url: Option<String>,
+    /// Whether automatic picks may use this machine. Defaults to true.
+    pub(crate) capacity_pacing: bool,
 }
 
 impl AgentMachine {
@@ -159,6 +172,7 @@ impl Default for AgentsConfig {
                 .collect(),
             writer: WriterPin::Unset,
             machines: MachinesPin::Unset,
+            capacity_pacing: CapacityPacing::Off,
             run_log: false,
         }
     }
@@ -257,6 +271,14 @@ pub(super) fn agents_config(
     };
     let writer = parse_writer(&mapping, path);
     let machines = parse_machines(&mapping, path, &writer);
+    let capacity_pacing = match mapping.get("capacity_pacing") {
+        None | Some(serde_yaml::Value::Bool(false)) => CapacityPacing::Off,
+        Some(serde_yaml::Value::Bool(true)) => CapacityPacing::On,
+        Some(_) => CapacityPacing::Invalid(format!(
+            "agents.capacity_pacing in {} must be true or false",
+            path.display()
+        )),
+    };
     let evidence_link_hosts = parse_evidence_link_hosts(&mapping, path)?;
     let run_log = parse_run_log(&mapping, path)?;
     let key = serde_yaml::Value::String("folder".to_owned());
@@ -265,6 +287,7 @@ pub(super) fn agents_config(
             return Ok(AgentsConfig {
                 writer,
                 machines,
+                capacity_pacing,
                 evidence_link_hosts,
                 run_log,
                 ..AgentsConfig::default()
@@ -296,6 +319,7 @@ pub(super) fn agents_config(
         evidence_link_hosts,
         writer,
         machines,
+        capacity_pacing,
         run_log,
     })
 }
@@ -413,6 +437,11 @@ fn parse_machine_rows(
             ));
         };
         let name = required_string(row, "name", &path_display)?;
+        if name.eq_ignore_ascii_case("auto") {
+            return Err(format!(
+                "agents.machines[].name in {path_display} cannot be auto because it is reserved for %sase:auto"
+            ));
+        }
         let Some(slug) = sase_opener::machine_slug(&name) else {
             return Err(format!(
                 "agents.machines[].name in {path_display} must be a lowercase slug; got {name:?}"
@@ -446,6 +475,15 @@ fn parse_machine_rows(
             keys.push(letter);
         }
         let gateway_url = optional_string(row, "gateway_url", &path_display)?;
+        let capacity_pacing = match row.get("capacity_pacing") {
+            None => true,
+            Some(serde_yaml::Value::Bool(allowed)) => *allowed,
+            Some(_) => {
+                return Err(format!(
+                    "agents.machines[].capacity_pacing in {path_display} must be true or false"
+                ));
+            }
+        };
         names.push(slug.clone());
         machines.push(AgentMachine {
             name: slug,
@@ -454,6 +492,7 @@ fn parse_machine_rows(
             color,
             key,
             gateway_url,
+            capacity_pacing,
         });
     }
     require_one_machine_per_host(&machines, &path_display)?;
@@ -482,6 +521,10 @@ fn parse_machine_hosts(
             if slug.is_empty() {
                 Err(format!(
                     "agents.machines[].hosts in {path_display} must hold only nonempty hostnames"
+                ))
+            } else if slug == "auto" {
+                Err(format!(
+                    "agents.machines[].hosts in {path_display} cannot include auto because it is reserved for %sase:auto"
                 ))
             } else {
                 Ok(slug)
@@ -848,6 +891,66 @@ agents:
       color: orange
       key: p
 "
+    }
+
+    #[test]
+    fn both_config_readers_see_pacing_and_machine_exclusions() {
+        let dir = tempfile::tempdir().expect("directory");
+        let path = dir.path().join("config.yml");
+        let text = two_machines().replace(
+            "  writer:",
+            "  folder: bots\n  capacity_pacing: true\n  writer:",
+        ) + "      capacity_pacing: false\ngcal: {}\n";
+        std::fs::write(&path, text).expect("write config");
+        let config = load_agents_block(&path).expect("block");
+        assert_eq!(config, load_agents_config(&path).expect("full config"));
+        assert_eq!(config.capacity_pacing, CapacityPacing::On);
+        let rows = config.machines.configured().expect("rows");
+        assert!(rows[0].capacity_pacing);
+        assert!(!rows[1].capacity_pacing);
+        assert_eq!(config.machines.written_as("apollo"), Some(&rows[1]));
+        assert_eq!(
+            parse(two_machines()).unwrap().capacity_pacing,
+            CapacityPacing::Off
+        );
+    }
+
+    #[test]
+    fn malformed_pacing_only_invalidates_the_affected_setting() {
+        for bad in ["on", "'true'", "1", "[false]"] {
+            let key = format!("capacity_pacing: {bad}");
+            let top =
+                parse(&format!("{}  {key}\n", two_machines())).expect(bad);
+            assert!(top.machines.configured().is_some());
+            assert_eq!(top.writer.host(), Some("athena"));
+            assert_eq!(top.capacity_pacing, CapacityPacing::Invalid(
+                "agents.capacity_pacing in /config.yml must be true or false".to_owned()
+            ));
+
+            let row =
+                parse(&format!("{}      {key}\n", two_machines())).expect(bad);
+            assert_eq!(row.machines.invalid_message(), Some(
+                "agents.machines[].capacity_pacing in /config.yml must be true or false"
+            ));
+        }
+    }
+
+    #[test]
+    fn auto_is_reserved_even_when_pacing_is_off() {
+        for name in ["auto", "AuTO", "AUTO"] {
+            let text = two_machines()
+                .replace("name: apollo", &format!("name: {name}"));
+            for machines in [
+                parse(&text).expect(name).machines,
+                with_mac(&format!("[{name}]")),
+            ] {
+                let message = machines.invalid_message().expect(name);
+                assert!(
+                    message.contains("reserved") && message.contains("auto"),
+                    "{message}"
+                );
+            }
+        }
     }
 
     #[test]
