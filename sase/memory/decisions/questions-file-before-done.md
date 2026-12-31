@@ -79,3 +79,8 @@ writer zones, with the answer bullet second and the SASE block fourth.
 Superseded in part: a question no longer needs a topic to close, and records have none. An
 answer files under its task's root, and a complete question files on a bare close; see
 [[decisions:question-answers-file-under-their-root]].
+
+Superseded in part: Bryan may also close a question without filing a record, marking its
+answer bullet `· ❓ no record` (with or without answer text); agents still never file,
+decline, or close, and filing remains the default (`plan:202612/fast_question_close.md`,
+`docs/questions.md#declining`).

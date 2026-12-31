@@ -6163,6 +6163,11 @@ Superseded in part: a question no longer needs a topic to close, and records hav
 answer files under its task's root, and a complete question files on a bare close; see
 [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root).
 
+Superseded in part: Bryan may also close a question without filing a record, marking its
+answer bullet `· ❓ no record` (with or without answer text); agents still never file,
+decline, or close, and filing remains the default (`plan:202612/fast_question_close.md`,
+`docs/questions.md#declining`).
+
 ## Queued Claims Land On Edited Tasks {#queued-claims-land-on-edited-tasks}
 
 **Status:** Accepted

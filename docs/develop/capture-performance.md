@@ -929,6 +929,102 @@ runs in reversed binary order. Output sizes matched on every row.
 (+2.0%), and that of `dry-run-plain` from 18.8 to 17.4 ms (-7.7%). Apart from the grammar
 number, their output was the same byte for byte. The Mac was not measured.
 
+### Mac question close rollout (bob-cli-1az.1.7)
+
+Measured on the Mac (`hypnos`, `MacBookPro17,1`, macOS 26.5, 2026-12-31) over SSH on
+scratch clones of vault `fda0ffa904` (10,042 Markdown files including `qbench.md`, with
+one pending unrelated change in the live note-queue history of 240 events). The before
+binary is the pre-epic CI release build `bob 0.10.0+381.ge013df2`; the after binary is
+the rolled-out CI release build `bob 0.10.0+391.g896af0d`. Each binary used a private warm
+cache after 2 warmups, `DATE` and `BOB_NOW` unset, with `qbench.md` touched immediately
+before each `questions` call to simulate a save. Paired lanes ran in randomized order
+(20 runs per binary for dry-run lanes, 12 for real filing with modified files restored
+between runs; nearest ranks; load rose from 2.34 to 5.16 during the run).
+
+Athena numbers beside them are the measurements already recorded above on equivalent
+10,040-note scratch clones with one unrelated change queued (`bob-cli-1az.1.1` for form,
+filing, and bare close; `bob-cli-1az.1.2` for `decline -d`; `bob-cli-1az.1.3` for
+unanswered and `- record:: no` previews).
+
+| Command (1 unrelated change queued) | Mac before p50 / p95 (ms) | Mac after p50 / p95 (ms) | Athena before p50 / p95 (ms) | Athena after p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `questions file -d` (form) | 785.3 / 822.1 | 128.8 / 178.9 | 621.3 / 673.2 | 197.5 / 207.1 |
+| `questions file -l -d` (Obsidian form) | — | 128.6 / 146.9 | — | — |
+| `questions file` (atomic filing) | 1159.3 / 1916.0 | 179.6 / 239.7 | 989.4 / 1064.5 | 270.9 / 299.9 |
+| `questions file -l` (Obsidian filing) | — | 168.9 / 196.9 | — | — |
+| `questions decline -d` | — | 43.5 / 47.3 | — | 70.4 / 78.4 |
+| `capture -d '!qbench:bench'` (answered) | 882.8 / 956.9 | 339.1 / 356.4 | 869.3 / 920.2 | 599.2 / 644.1 |
+| `capture -d '!qbench:unanswered'` | 883.5 / 1134.4 | 333.2 / 374.0 | — | 656.4 / 865.4 |
+| `capture -d`, `- record:: no` | refused | 266.2 / 290.7 | refused | 524.2 / 668.4 |
+| `capture -d '!qbench:plain'` (ordinary) | 580.3 / 612.1 | 216.4 / 240.5 | 467.1 / 505.0 | 428.3 / 459.7 |
+
+On the Mac with one unrelated change queued, the form fell 83.6% at p50 (785.3 → 128.8 ms;
+`file -l -d` 128.6 / 146.9 ms), atomic filing fell 84.5% (1159.3 → 179.6 ms; `file -l`
+168.9 ms), `decline -d` measured 43.5 / 47.3 ms (under the 60 ms target even with a
+queued change), and the answered question preview fell 61.6% (882.8 → 339.1 ms;
+`- record:: no` 266.2 ms).
+
+Repeated on a second scratch clone of the same vault with `.bob/note-queue` and
+`.bob/conflicts` removed (empty queue; 20 runs per dry-run lane, 12 for filing):
+
+| Command (empty queue) | Mac before p50 / p95 (ms) | Mac after p50 / p95 (ms) | Athena after p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| `questions file -d` | 266.7 / 275.2 | 112.5 / 115.3 | — |
+| `questions file -l` | — | 157.6 / 168.7 | — |
+| `questions decline -d` | — | 30.0 / 32.3 | 30.4 / 33.2 |
+| `capture -d '!qbench:bench'` (answered) | 491.3 / 634.8 | 318.9 / 396.7 | — |
+| `capture -d`, `- record:: no` | refused | 267.6 / 528.5 | — |
+| `capture -d '!qbench:plain'` (ordinary) | 205.6 / 218.9 | 184.7 / 260.0 | — |
+
+Background `bob vault-sync` and `bob conflicts` jobs overlapped the empty-queue preview tail
+on `hypnos`, lifting p95 on `- record:: no` (528.5 ms vs 267.6 ms p50) and the ordinary
+close (260.0 ms vs 184.7 ms p50).
+
+**Measured real-Obsidian timings (Athena only, `bob-cli-1az.1.5`).** Measured on Athena
+on a 10,000-note scratch vault with 8 runs per gesture (host load 24 after, 26 before;
+final key to Done, nearest ranks; software rendering):
+
+- Answer readable on screen: 425–509 / 589–799 ms before → 23–37 / 34–86 ms after (meets
+  50 ms target at p50, misses at p95 under load).
+- `Enter` at once (no Took): 932 / 1180 ms before → 728 / 935 ms after (`bob` 501 / 731 ms).
+- `Enter` after reading (no Took): 620 / 921 ms before → 508 / 1149 ms after (`bob` 282 / 625 ms).
+- `Enter`, then Took: 1615 / 1819 ms before → 1114 / 1265 ms after.
+- `Ctrl+D` at once: 307 / 498 ms; after reading: 477 / 740 ms; then Took: 778 / 944 ms.
+
+**Estimates (not measured on the Mac).** Real Obsidian was not timed on the Mac. The
+plan's pre-epic estimate for Mac gesture-to-Done on an immediate `Enter` (no Took card)
+was about 3 s, with an about 0.3 s target. Combining the Mac CLI medians above
+(`questions file -l -d` 128.6 ms and `questions file -l` 168.9 ms, or `questions decline -d`
+43.5 ms) with Athena's ~200 ms p50 Obsidian editor/save/paint overhead gives rough
+derived estimates of ~0.5 s for immediate `Enter` (or ~0.37 s after reading) and ~0.25 s
+for `Ctrl+D` with no Took card; real Mac Obsidian uses hardware-accelerated rendering and
+stays an unmeasured estimate until timed in-app.
+
+**The eight Mac capture controls pass the 20% p95 gate.** We ran
+`scripts/dev/bench_capture` on a scratch clone of the vault on `hypnos` (with a scratch
+copy of yesterday's daily note for today so `dry-run-link` succeeds) twice in reversed
+binary order (`e013df2` vs `896af0d`, 2 warmups and 15 runs per pass; 30 pooled runs per
+binary; output sizes matched on every row). A background `bob-mac-capture` SwiftPM build
+and `bob gmail sync` overlapped pass 2 (load rose from 5.18 to 9.96).
+
+| Command | Mac before p50 / p95 (ms) | Mac after p50 / p95 (ms) | p95 change | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `complete-caret` | 50.2 / 101.7 | 67.8 / 189.7 | +86.5% | 32801 |
+| `complete-hash` | 15.1 / 32.3 | 14.3 / 24.2 | -25.2% | 3554 |
+| `dry-run-link` | 87.2 / 146.3 | 88.5 / 180.0 | +23.1% | 3069 |
+| `dry-run-plain` | 13.7 / 53.9 | 13.9 / 17.1 | -68.3% | 1184 |
+| `dry-run-routed` | 31.5 / 91.6 | 29.6 / 73.8 | -19.5% | 1172 |
+| `parse-link` | 9.6 / 26.1 | 9.8 / 19.5 | -25.2% | 328 |
+| `parse-plain` | 12.0 / 32.7 | 9.8 / 12.3 | -62.4% | 213 |
+| `parse-typed` | 13.0 / 24.5 | 12.2 / 15.3 | -37.6% | 376 |
+
+Because `bench_capture` runs one binary after the other and pass 2 overlapped background
+builds, `complete-caret` and `dry-run-link` ran again as 40 randomized interleaved pairs
+(load 6.57 → 6.61, identical stdout sizes): `complete-caret` measured 64.5 / 96.9 ms
+before vs 61.8 / 114.3 ms after (-4.2% p50, +18.0% p95), and `dry-run-link` measured
+102.5 / 236.7 ms before vs 100.3 / 179.1 ms after (-2.1% p50, -24.3% p95). All eight
+lanes pass the 20% p95 gate.
+
 ### Answer in a draft (bob-cli-13r.1.7)
 
 [Bullets under `!note:block-id`](../questions.md#drafts) are the only drafts that cost
