@@ -47,7 +47,7 @@ jobs:
   test:
     name: ${{ matrix.lane }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -89,9 +89,11 @@ jobs:
           CARGO_BUILD_JOBS: "1"
         run: python3 tools/ci/resources.py --label clippy --limit 28 -- just lint
 
+      # The integration lane takes about 46 minutes, and 65 when its build finds
+      # no cache.
       - name: Run tests
-        timeout-minutes: 50
-        run: python3 tools/ci/lanes.py run macos ${{ matrix.lane }} --limit 47
+        timeout-minutes: 75
+        run: python3 tools/ci/lanes.py run macos ${{ matrix.lane }} --limit 72
 
       - name: Run archive-move presenter cases
         if: matrix.lane == 'unit'

@@ -27,6 +27,7 @@ use crate::native::{
     capture_language::sase_block::mask_sase_blocks_in_raw,
     markdown::split_line_ending,
     note_tasks::{self, BlockIdLookup, NoteTaskScan},
+    ob::same_file,
     prose::is_escaped,
     task_dependencies::{
         block_link_spans, format::cross_note_link, is_managed_link_line,
@@ -247,6 +248,7 @@ impl SettledVault<'_> {
         let Some(path) = target_to_markdown_path(target) else {
             return Resolved::Uncertain;
         };
+        let path = self.known_spelling(path);
         match self.note_exists(&path) {
             Some(true) => return Resolved::Note(path),
             Some(false) => {}
@@ -256,10 +258,33 @@ impl SettledVault<'_> {
             return Resolved::Uncertain;
         };
         match index.resolve_detailed(None, target) {
-            LinkResolution::Found(path) => Resolved::Note(path),
+            LinkResolution::Found(path) => {
+                Resolved::Note(self.known_spelling(path))
+            }
             LinkResolution::Ambiguous => Resolved::Uncertain,
             LinkResolution::Missing => Resolved::Missing(path),
         }
+    }
+
+    /// The spelling that stands for the note `path` opens. A disk that ignores
+    /// case opens one file under many, and only the batch's own spelling leads
+    /// to its staged text. Two notes whose names differ only in case stay two.
+    fn known_spelling(&self, path: PathBuf) -> PathBuf {
+        let full = self.bob_dir.join(&path);
+        if self.planner.by_path.contains_key(&full) {
+            return path;
+        }
+        let folded = path.to_string_lossy().to_lowercase();
+        let notes = self.notes.borrow();
+        self.planner
+            .loaded_paths()
+            .filter_map(|staged| staged.strip_prefix(self.bob_dir).ok())
+            .chain(notes.keys().map(PathBuf::as_path))
+            .find(|known| {
+                known.to_string_lossy().to_lowercase() == folded
+                    && same_file(&self.bob_dir.join(known), &full)
+            })
+            .map_or(path, Path::to_path_buf)
     }
 
     /// `None` when the disk could not say.

@@ -660,9 +660,7 @@ pub(crate) fn vault_git_root(
     };
     let vault_real = resolve(vault)?;
     let toplevel_real = resolve(&toplevel)?;
-    if vault_real == toplevel_real
-        || same_directory(&vault_real, &toplevel_real)
-    {
+    if vault_real == toplevel_real || same_file(&vault_real, &toplevel_real) {
         Ok(VaultGitRoot::Root)
     } else {
         Ok(VaultGitRoot::Nested {
@@ -682,10 +680,10 @@ fn path_from_bytes(raw: Vec<u8>) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&raw).into_owned())
 }
 
-/// Whether two resolved paths name one directory, for filesystems whose
-/// canonical spellings can differ (case-insensitive volumes, bind mounts).
+/// Whether two paths open one file or directory, for filesystems where its
+/// spelling can differ (case-insensitive volumes, bind mounts).
 #[cfg(unix)]
-fn same_directory(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_file(left: &Path, right: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (fs::metadata(left), fs::metadata(right)) {
         (Ok(left), Ok(right)) => {
@@ -696,7 +694,7 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn same_directory(_left: &Path, _right: &Path) -> bool {
+pub(crate) fn same_file(_left: &Path, _right: &Path) -> bool {
     false
 }
 

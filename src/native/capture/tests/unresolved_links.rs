@@ -200,6 +200,65 @@ fn each_target_and_id_is_reported_once_in_draft_order() {
     );
 }
 
+/// Make `alias` open the note at `relative`, as it already does on a disk that
+/// ignores case. A hard link stands in for that elsewhere.
+fn respell(fixture: &Fixture, relative: &str, alias: &str) {
+    let alias = fixture.vault.join(alias);
+    if !alias.exists() {
+        std::fs::hard_link(fixture.vault.join(relative), alias).expect("alias");
+    }
+}
+
+#[test]
+fn spellings_that_open_one_note_are_one_note() {
+    let fixture = vault();
+    note(&fixture, "areas/deep.md", "- [ ] #task Deep ^deep\n");
+    respell(&fixture, "sase_bob.md", "Sase_Bob.md");
+    respell(&fixture, "areas/deep.md", "areas/Deep.md");
+    for (draft, expected) in [
+        (
+            "See [[sase_bob#^nope]] [[Sase_Bob#^NOPE]] [[Sase_Bob#^other]]",
+            &[
+                "[[sase_bob#^nope]] finds nothing. sase_bob has no ^nope.",
+                "[[Sase_Bob#^other]] finds nothing. Sase_Bob has no ^other.",
+            ][..],
+        ),
+        (
+            "See [[areas/Deep#^NOPE]] [[areas/deep#^nope]]",
+            &["[[areas/Deep#^NOPE]] finds nothing. areas/Deep has no ^NOPE."],
+        ),
+        // The draft's own text for the note counts, not the text on disk.
+        ("Plan [[Sase_Bob#^card]]\n\nAdd card @sase_bob^card", &[]),
+        (
+            "Plan [[Sase_Bob#^nope]] [[sase_bob#^nope]]\n\nAdd card @sase_bob^card",
+            &["[[Sase_Bob#^nope]] finds nothing. Sase_Bob has no ^nope."],
+        ),
+    ] {
+        assert_eq!(warned(&fixture, draft), expected, "{draft}");
+    }
+}
+
+#[test]
+fn notes_that_differ_only_in_case_stay_apart() {
+    let fixture = vault();
+    let other = fixture.vault.join("Sase_Bob.md");
+    // A disk that ignores case cannot hold both, so there they are one note.
+    let one_note = other.exists();
+    if !one_note {
+        std::fs::write(other, "# Another note\n").expect("note");
+    }
+    let mut expected =
+        vec!["[[sase_bob#^nope]] finds nothing. sase_bob has no ^nope."];
+    if !one_note {
+        expected
+            .push("[[Sase_Bob#^nope]] finds nothing. Sase_Bob has no ^nope.");
+    }
+    assert_eq!(
+        warned(&fixture, "See [[sase_bob#^nope]] [[Sase_Bob#^nope]]"),
+        expected
+    );
+}
+
 #[test]
 fn only_links_this_capture_wrote_are_checked() {
     let fixture = vault();
