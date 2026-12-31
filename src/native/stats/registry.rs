@@ -8,7 +8,7 @@ use super::error::StatsError;
 use super::formula::{parse_formula, FormulaExpr};
 use super::report::{JournalTiersJson, MetricParameters, StatsWarning};
 use super::request::MetricSelection;
-use crate::native::config::StatsConfig;
+use crate::native::config::{stats_numbers::NumberDef, StatsConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MetricRegistry {
@@ -32,6 +32,8 @@ pub(crate) struct MetricDef {
     pub(crate) since: Option<NaiveDate>,
     pub(crate) definition: String,
     pub(crate) limits: Vec<String>,
+    /// The `stats.collect` source of a collected daily number.
+    pub(crate) collected_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +318,7 @@ impl MetricDef {
             select: None,
             tiers: None,
             clock: None,
+            collected_from: self.collected_from.clone(),
         };
         match &self.spec {
             MetricSpec::Pomodoro {
@@ -782,6 +785,19 @@ pub(crate) fn build_registry(config: &StatsConfig) -> MetricRegistry {
         }
     }
 
+    for problem in &config.numbers.problems {
+        warnings.push(StatsWarning {
+            code: "invalid_number".to_string(),
+            metric: problem.id.clone(),
+            date: None,
+            message: problem.message.clone(),
+        });
+    }
+    for number in &config.numbers.numbers {
+        order.push(number.id.clone());
+        by_id.insert(number.id.clone(), number_metric(number));
+    }
+
     invalidate_formulas(&mut by_id, &mut order, &mut warnings, &config.path);
 
     for id in &config.overview {
@@ -818,6 +834,38 @@ pub(crate) fn build_registry(config: &StatsConfig) -> MetricRegistry {
         hidden: config.hide.iter().cloned().collect(),
         overview: config.overview.clone(),
         warnings,
+    }
+}
+
+/// A daily number is an ordinary field metric: a non-negative count read
+/// from the day's frontmatter only.
+fn number_metric(number: &NumberDef) -> MetricDef {
+    let definition = match &number.origin {
+        Some(origin) => format!(
+            "Collected from {} ({}) into the finished day's note.",
+            origin.source, origin.pointer
+        ),
+        None => "Typed by hand in the daily note.".to_string(),
+    };
+    MetricDef {
+        id: number.id.clone(),
+        label: number.label.clone(),
+        spec: MetricSpec::Field {
+            field: number.id.clone(),
+            source: FieldSource::Frontmatter,
+        },
+        unit: MetricUnit::Count,
+        direction: Direction::Neutral,
+        color: PaletteSlot::Violet,
+        source: MetricSource::Recorded,
+        origin: MetricOrigin::Custom,
+        since: number.since,
+        definition,
+        limits: Vec::new(),
+        collected_from: number
+            .origin
+            .as_ref()
+            .map(|origin| origin.source.clone()),
     }
 }
 
@@ -1067,6 +1115,7 @@ fn parse_metric(
         since,
         definition,
         limits,
+        collected_from: None,
     })
 }
 
@@ -1760,7 +1809,7 @@ fn mapping_get<'a>(
     })
 }
 
-fn is_metric_id(id: &str) -> bool {
+pub(crate) fn is_metric_id(id: &str) -> bool {
     let mut chars = id.chars();
     matches!(chars.next(), Some('a'..='z'))
         && chars.all(|ch| {

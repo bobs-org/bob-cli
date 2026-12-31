@@ -156,6 +156,7 @@ mod tests {
                 note_kind: kind,
                 record_fields: Some(BTreeSet::new()),
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics: Vec::new(),
             },
         }

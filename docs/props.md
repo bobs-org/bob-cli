@@ -157,6 +157,7 @@ read-only, so the Properties cabinet never invites an edit.
 | identity | `type`; record/album `parent`; album `title`                                                                            | locked with reason        |
 | derived  | `*_digest`, `*_drafted`, `review_*`, `zorg_*`, `generated_from_zorg*`; day/period `parent`; `done_tasks`; project `status`/`scheduled` | writer name and reason    |
 | derived  | Reference `highlights_*`, `source_pdf*`, `pipeline_version`, importer and reread fields, Zorg provenance, meeting metadata; `status`/`parent` when a reading task is present | owning writer and reason |
+| derived  | day properties listed in `stats.numbers` with a source                                                                   | `bob stats collect`; the reason names the source and the recount command |
 | identity | Reference `id`, `ref_type`                                                                                              | locked; use `bob ref rename` for the file stem |
 | card     | record schema fields                                                                                                    | `record`, editor `=`      |
 | card     | day/period `intentions`, `summary`, `reflection`                                                                        | `intentions`, editor `=`  |

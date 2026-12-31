@@ -355,6 +355,9 @@ impl NativeCommand {
             NativeCommand::Stats => {
                 crate::native::stats::cli::overview_command()
             }
+            NativeCommand::StatsCollect => {
+                crate::native::stats::collect::cli::command()
+            }
             NativeCommand::StatsMetrics => {
                 crate::native::stats::cli::metrics_command()
             }
@@ -577,6 +580,7 @@ mod tests {
         assert!(parses(&["bob", "stats", "show", "worked", "-c"]));
         assert!(parses(&["bob", "stats", "show", "-a"]));
         assert!(parses(&["bob", "stats", "metrics"]));
+        assert!(parses(&["bob", "stats", "collect", "-n"]));
     }
 
     #[test]

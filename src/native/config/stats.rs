@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 
+use super::stats_numbers::{parse_numbers, NumbersConfig};
 use super::ConfigError;
 use crate::native::stats::range::{parse_iso_date, RangeSpec};
 
@@ -18,6 +19,8 @@ pub(crate) struct StatsConfig {
     pub(crate) since: Option<NaiveDate>,
     pub(crate) user_metrics: Vec<(String, serde_yaml::Value)>,
     pub(crate) period_strip: PeriodStripConfig,
+    /// `stats.numbers` and `stats.collect`; problems never fail the load.
+    pub(crate) numbers: NumbersConfig,
     pub(crate) path: PathBuf,
 }
 
@@ -52,6 +55,7 @@ impl Default for StatsConfig {
             since: None,
             user_metrics: Vec::new(),
             period_strip: PeriodStripConfig::default(),
+            numbers: NumbersConfig::default(),
             path: PathBuf::new(),
         }
     }
@@ -139,6 +143,12 @@ fn parse_stats_value(
         parse_metrics_container(mapping_get(&mapping, "metrics"), path)?;
     parsed.period_strip =
         parse_period_strip(mapping_get(&mapping, "period_strip"), path);
+    parsed.numbers = parse_numbers(
+        mapping_get(&mapping, "numbers"),
+        mapping_get(&mapping, "collect"),
+        &parsed.user_metrics,
+        path,
+    );
     Ok(parsed)
 }
 

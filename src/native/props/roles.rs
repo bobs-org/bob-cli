@@ -1,7 +1,11 @@
 //! Authoritative note-kind and property-owner classification for props.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
+use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::native::{
@@ -105,6 +109,47 @@ pub(crate) struct PropertyRole {
     pub(crate) diagnostic: Option<String>,
 }
 
+/// Why a collected number is read-only on one day note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectedNumber {
+    pub(crate) source: String,
+    pub(crate) day: NaiveDate,
+}
+
+/// Whether `key` already has a meaning on a daily note, so a daily number may
+/// not take it as its property name: keys Bob owns there, the keys the daily
+/// template and Obsidian write, and keys Bob reads from any note.
+pub(crate) fn day_property_has_meaning(key: &str) -> bool {
+    matches!(
+        key,
+        "album"
+            | "aliases"
+            | "color"
+            | "created"
+            | "cssclass"
+            | "cssclasses"
+            | "date"
+            | "event"
+            | "event_id"
+            | "id"
+            | "month"
+            | "offclock"
+            | "offclock_types"
+            | "open_task_count"
+            | "ready_cap"
+            | "root"
+            | "sase_project"
+            | "scheduled"
+            | "status"
+            | "tags"
+            | "task_count"
+            | "task_refresh"
+            | "template"
+            | "theme"
+            | "title"
+    ) || temporal_context(NoteKind::Day).classify(key).role != Some(Role::Loose)
+}
+
 /// Resolved per-note ownership context shared by show and update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoleContext {
@@ -113,6 +158,8 @@ pub(crate) struct RoleContext {
     /// Reference task ownership is local evidence from the managed embed or
     /// legacy `^ref` tracker; this deliberately does not trigger a library walk.
     pub(crate) reference_has_task: bool,
+    /// Daily numbers `bob stats collect` owns on this day note, by property.
+    pub(crate) collected_numbers: BTreeMap<String, CollectedNumber>,
     /// Any nonempty diagnostic makes writes unsafe until discovery succeeds.
     pub(crate) diagnostics: Vec<String>,
 }
@@ -255,6 +302,17 @@ impl RoleContext {
                 diagnostic: None,
             };
         }
+        if self.note_kind == NoteKind::Day
+            && let Some(number) = self.collected_numbers.get(key)
+        {
+            return owned_derived(
+                "bob stats collect",
+                &format!(
+                    "Collected from `{}`; recount it with `bob stats collect -r {} -R`.",
+                    number.source, number.day
+                ),
+            );
+        }
         // Tracks are bob-owned projections: every key is bob-owned
         // and read-only, so the Properties cabinet never invites an edit.
         if self.note_kind == NoteKind::Track {
@@ -392,6 +450,7 @@ pub(crate) fn resolve_note_context_without_discovery(
         note_kind: NoteKind::Reference,
         record_fields: None,
         reference_has_task,
+        collected_numbers: Default::default(),
         diagnostics: Vec::new(),
     })
 }
@@ -417,6 +476,7 @@ pub(crate) fn resolve_note_context(
             note_kind: NoteKind::Bank,
             record_fields: None,
             reference_has_task: false,
+            collected_numbers: Default::default(),
             diagnostics,
         };
     }
@@ -425,6 +485,7 @@ pub(crate) fn resolve_note_context(
             note_kind: NoteKind::Root,
             record_fields: None,
             reference_has_task: false,
+            collected_numbers: Default::default(),
             diagnostics,
         };
     }
@@ -439,6 +500,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Album,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -447,6 +509,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Area,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -455,6 +518,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Project,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -463,6 +527,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Notebook,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -471,6 +536,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Prose,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -483,6 +549,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Track,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -507,6 +574,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Reference,
                 record_fields: None,
                 reference_has_task,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -537,6 +605,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Record,
                 record_fields,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -558,6 +627,7 @@ pub(crate) fn resolve_note_context(
                 note_kind: NoteKind::Record,
                 record_fields: None,
                 reference_has_task: false,
+                collected_numbers: Default::default(),
                 diagnostics,
             };
         }
@@ -570,6 +640,7 @@ pub(crate) fn resolve_note_context(
                         note_kind: NoteKind::Record,
                         record_fields: Some(record_fields),
                         reference_has_task: false,
+                        collected_numbers: Default::default(),
                         diagnostics,
                     };
                 }
@@ -581,6 +652,7 @@ pub(crate) fn resolve_note_context(
                         note_kind: NoteKind::Record,
                         record_fields: None,
                         reference_has_task: false,
+                        collected_numbers: Default::default(),
                         diagnostics,
                     };
                 }
@@ -619,6 +691,7 @@ pub(crate) fn resolve_note_context(
         note_kind: NoteKind::Note,
         record_fields: None,
         reference_has_task: false,
+        collected_numbers: Default::default(),
         diagnostics,
     }
 }
@@ -628,6 +701,7 @@ fn temporal_context(note_kind: NoteKind) -> RoleContext {
         note_kind,
         record_fields: None,
         reference_has_task: false,
+        collected_numbers: Default::default(),
         diagnostics: Vec::new(),
     }
 }
@@ -849,6 +923,7 @@ mod tests {
                     .collect::<BTreeSet<_>>()
             }),
             reference_has_task: false,
+            collected_numbers: Default::default(),
             diagnostics: Vec::new(),
         }
     }
@@ -941,6 +1016,7 @@ mod tests {
             note_kind: NoteKind::Record,
             record_fields: None,
             reference_has_task: false,
+            collected_numbers: Default::default(),
             diagnostics: vec!["album schema unreadable".to_owned()],
         };
         assert_eq!(unknown.classify("rating").role, None);

@@ -1453,6 +1453,7 @@ mod tests {
             select: None,
             tiers: None,
             clock: Some(clock.to_string()),
+            collected_from: None,
         }
     }
 

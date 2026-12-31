@@ -8,6 +8,7 @@
 //! non-dry-run apply writes, and it installs atomically.
 
 use std::{
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs, io,
     io::Read,
@@ -15,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use chrono::NaiveDate;
 use clap::{
     builder::{OsStringValueParser, PossibleValue, PossibleValuesParser},
     Arg, ArgAction, ArgMatches, Command as ClapCommand,
@@ -26,13 +28,17 @@ use super::{
     inspect,
     plan::plan,
     protocol::{parse_envelope, Op},
-    roles::{resolve_note_context, resolve_note_context_without_discovery},
+    roles::{
+        resolve_note_context, resolve_note_context_without_discovery,
+        CollectedNumber,
+    },
     show::ShowReport,
     InspectContext, PropsError,
 };
 use crate::native::{
-    agent_tags, env as bob_env, ob, records::context::RecordContext,
-    style::Styler, task_status_hooks::read_tasks_settings,
+    agent_tags, env as bob_env, intentions::subject::NoteSubject, ob,
+    records::context::RecordContext, style::Styler,
+    task_status_hooks::read_tasks_settings,
 };
 
 pub(crate) const COMMAND_SHOW: &str = "bob props show";
@@ -491,13 +497,33 @@ fn load_roles(
         crate::native::ref_library::configured_ref_dir(vault);
     let ref_dir =
         fs::canonicalize(&configured_ref_dir).unwrap_or(configured_ref_dir);
-    if let Some(roles) = resolve_note_context_without_discovery(
+    if let Some(mut roles) = resolve_note_context_without_discovery(
         vault, &ref_dir, relative, contents,
     ) {
+        if let Some(NoteSubject::Day(day)) = NoteSubject::canonical(relative) {
+            roles.collected_numbers = collected_numbers(day);
+        }
         return roles;
     }
     let records = RecordContext::discover(vault);
     resolve_note_context(vault, &ref_dir, relative, contents, &records)
+}
+
+/// The numbers `bob stats collect` owns on `day`. An unreadable config claims
+/// none, so it never locks a property it did not name.
+fn collected_numbers(day: NaiveDate) -> BTreeMap<String, CollectedNumber> {
+    let path = crate::native::config::config_path();
+    let Ok(config) = crate::native::config::load_stats_config(&path) else {
+        return BTreeMap::new();
+    };
+    config
+        .numbers
+        .collected()
+        .map(|(number, origin)| {
+            let source = origin.source.clone();
+            (number.id.clone(), CollectedNumber { source, day })
+        })
+        .collect()
 }
 
 fn inspect_note(

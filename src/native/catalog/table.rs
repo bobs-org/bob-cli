@@ -1360,7 +1360,7 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         confirm: Some(
-            "Run nightly maintenance (vault-sync, task archive, prose notes, \
+            "Run nightly maintenance (vault-sync, daily numbers, task archive, prose notes, \
              period notes, areas, projects, notebooks, albums, vault-sync). Athena's timer already runs this.",
         ),
         invalidates: &["tasks"],
@@ -2247,6 +2247,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
         path: &["conflicts", "undo"],
         reason: "Conflict Card undo of the answer it shows; never a Command \
                  Mode gesture",
+    },
+    Excluded {
+        path: &["stats", "collect"],
+        reason: "Slow collection that only one server may write; bob \
+                 nightly runs it there",
     },
     Excluded {
         path: &["vault-sync", "enroll"],

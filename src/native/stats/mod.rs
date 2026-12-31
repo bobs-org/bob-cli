@@ -4,6 +4,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod clock;
+pub(crate) mod collect;
 pub(crate) mod compute;
 pub(crate) mod error;
 pub(crate) mod formula;

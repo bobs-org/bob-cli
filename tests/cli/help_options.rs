@@ -1359,6 +1359,23 @@ fn stats_help_lists_options_alphabetically() {
         "expected canonical clock values only:\n{show_help}"
     );
 
+    let collect = bob_command()
+        .args(["stats", "collect", "--help"])
+        .output()
+        .expect("run bob stats collect --help");
+    assert_success(&collect);
+    assert_text_order(
+        &stdout(&collect),
+        &[
+            "-b, --bob-dir",
+            "-f, --format",
+            "-h, --help",
+            "-n, --dry-run",
+            "-r, --range",
+            "-R, --replace",
+        ],
+    );
+
     let metrics = bob_command()
         .args(["stats", "metrics", "--help"])
         .output()

@@ -32,6 +32,7 @@ pub(crate) mod recur;
 pub(crate) mod relations;
 pub(crate) mod snooze;
 pub(crate) mod stats;
+pub(crate) mod stats_numbers;
 pub(crate) mod task_templates;
 pub(crate) mod themes;
 pub(crate) mod vault;

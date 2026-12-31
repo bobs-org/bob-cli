@@ -5,13 +5,13 @@ description: Machine-readable Bob output contracts.
 
 # JSON outputs
 
-Examples use `BOB_NOW=2026-10-20T12:00:00` and `TZ=UTC`.
+Examples: `BOB_NOW=2026-10-20T12:00:00` and `TZ=UTC`.
 
 ## Framing
 
 Read JSON from stdout and check the exit status. Usage errors exit 2.
-Some commands include warnings or errors in the response. Other diagnostics
-go to stderr. [Reference import previews](../highlights-create.md#dry-run-output)
+Some responses include warnings or errors. Other diagnostics go to stderr.
+[Reference import previews](../highlights-create.md#dry-run-output)
 can include human-readable text on stdout even with `-j`.
 Some helper errors are unversioned, such as `{"ok":false,"error":"…"}`.
 
@@ -33,15 +33,15 @@ bob plan -f json -b /path/to/synthetic-vault
 {"ok":true,"schema_version":3,"date":"2026-10-20","daily_file":"2026/20261020.md","status":"ok","caps":{"max_links":…,"max_next":…,"max_pending":…,"max_ready":…,"max_review":…},"today":{"count":0},"today_tasks":[],"today_roots":[],"links":{"count":0,"cap":…,"over":false,"off_clock":0},"next":{"count":0,"cap":…,"over":false},"pending":{"count":0,"cap":…,"over":false},"review":{"count":0,"cap":…,"over":false},"theme_names":[],"entries":[],"warnings":[]}
 ```
 
-The sum of `today_roots[].tasks` equals `today.count`. The hue for `@unfiled` is null.
+The sum of `today_roots[].tasks` equals `today.count`. `@unfiled` has a null hue.
 
 ## Capture and protocol helpers
 
 [Capture JSON outputs](json-capture.md#capture-and-protocol-helpers) covers
-drafts, editor commands, discovery, and templates. Common lookups include
+drafts, editor commands, discovery, and templates. Common lookups:
 [tags](json-capture.md#task-tags), [recurring closes](json-capture.md#recurring-closes),
 [past work](json-capture.md#took-receipts), and [successor offers](json-capture.md#session-edits-and-successor-offers).
-That page also lists [album](json-capture.md#album-reports),
+It also lists [album](json-capture.md#album-reports),
 [record](json-capture.md#record-reports), [area](json-capture.md#area-reports),
 [notebook](json-capture.md#notebook-reports), [project](json-capture.md#project-reports),
 [task log](json-capture.md#task-log-reports), and [bank](json-capture.md#bank-reports) reports.
@@ -63,15 +63,16 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob walks` | `-f json` | `walks[]` is `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras); top-level `today_walk` is `t`, with `counts.links`/`cap`/`excess`, and `agent_walk` is `a`, with `counts.tasks`/`needs_you`/`failed`/`review`; `gmail_tasks` is the Gmail envelope: `news` and `due`, each null or `count`/`label`/`lines` | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time`, including phrase totals in `by_note` | `schema_version: 1` | [Stats](../stats.md) |
 | `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
-| `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats collect` | `-f json` | `days[]`, `sources[]`, `blank` | `schema_version: 1` | [Daily numbers](../stats.md#daily-numbers) |
+| `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage`, `collected_from` | `schema_version: 1` | [Stats](../stats.md) |
 
 **Counting In Progress tasks.** [Review](../plan.md#the-review-lane) counts
 visible `[/]` tasks whose own line links an agent waiting for you.
 Pending counts the rest. To count both, add `review.count` and
-`pending.count` in `bob plan`, or `also.review` and `also.pending` in
-`bob ready NOTE`. If Bob cannot load the agent configuration, `review`
-and `also.review` are `null`. Then use Pending alone.
-The [agent walk](../walks.md#a-agents) can include other checkboxes too.
+`pending.count` (`bob plan`), or `also.review` and `also.pending`
+(`bob ready NOTE`). If the agent configuration cannot load, both review
+fields are `null`; use Pending alone.
+The [agent walk](../walks.md#a-agents) can hold other checkboxes.
 
 **Due tasks.** In `bob freshness`, `queue[].tier` selects the review
 group. Answers follow `base_tier`, but `decide` is `false` on `pending`
@@ -84,7 +85,7 @@ rows whose agent waits. For `base_tier: "pending"`, the first match wins.
 | Reading task (`#ref`, `^ref`) | `ref` | None |
 | Otherwise | `pending` | None |
 
-Other reading tasks outside GMAIL use `ref` too.
+Other reading tasks outside GMAIL use `ref`.
 `agent` is null outside REVIEW, `mail` outside GMAIL. Each `counts.*_due`
 covers one group.
 In [`bob walks`](../walks.md#a-agents), `in_review` belongs to the morning
@@ -95,7 +96,7 @@ walk (`s`), and `agent_walk.counts.review` to the agent walk (`a`).
 Period JSON uses `schema_version: 1`; brief successes use `3` and
 `brief_version: "brief v3"` (error envelopes keep `schema_version:
 1`). Day briefs carry the `day v1` instruction object; period briefs
-carry the matching `weekly v3` kind. `show`, `brief`, and `draft`
+the matching `weekly v3` kind. `show`, `brief`, and `draft`
 accept `yesterday`, `last-day`, `last-week`, `last-quarter`,
 `last-year`, and the other day/period subject forms.
 
@@ -111,8 +112,8 @@ accept `yesterday`, `last-day`, `last-week`, `last-quarter`,
 
 ## Note properties
 
-Both commands use `schema_version: 1` and `ok`. NOTE is an existing
-vault-relative Markdown path (optional `.md`) or an absolute path inside the vault.
+Both use `schema_version: 1` and `ok`. NOTE is an existing Markdown path:
+vault-relative (optional `.md`) or absolute inside the vault.
 
 | Command | Flag | Shape | Contract |
 | --- | --- | --- | --- |
@@ -121,7 +122,7 @@ vault-relative Markdown path (optional `.md`) or an absolute path inside the vau
 
 `show` may succeed with damaged YAML. An update's `expect` is `show`'s
 fingerprint. Stale fingerprints and owned-key edits are refused. Neither
-command commits or syncs.
+commits or syncs.
 
 ## Task types and relation labels
 

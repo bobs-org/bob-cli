@@ -119,10 +119,13 @@ from vault data and are not journaled here.
 
 ## Engine principle
 
-The engine derives every number at read time from vault data and never writes:
-no caches, no stamps, no daily logging habit. The journal above is the only
-data Stats ever records, because freshness stamps cannot recover review
-answers. Reports are deterministic for a fixed clock (`BOB_NOW`): one vault
+Reports derive every number at read time from vault data and never write:
+no caches, no stamps, no daily logging habit. Stats records only what the
+vault cannot supply later. One is the journal above, because freshness stamps
+cannot recover review answers. The other is
+[collected daily numbers](#daily-numbers), which come from outside the vault.
+Only `bob stats collect` and `bob nightly` write those, and only as daily
+values. No total is ever stored. Reports are deterministic for a fixed clock (`BOB_NOW`): one vault
 pass feeds all metrics, and repeated calls return byte-identical JSON.
 
 ## Metric kinds
@@ -365,6 +368,9 @@ stats:
       measure: gaps
 ```
 
+`numbers` and `collect` have their own section,
+[Daily numbers](#daily-numbers).
+
 Opt into Gap Time on the glance with `overview: [worked, gaps, coverage, done]`.
 The default overview stays the original six.
 
@@ -404,9 +410,126 @@ definitions (plus downstream dependents) with local warnings.
 - `clock` accepts only `worked`, `off-clock`, or `total`, and only on
   `pomodoro`; anything else (including `clock` on `span`) drops that entry
   with an `invalid_metric` warning.
+- An invalid `stats.numbers` or `stats.collect` entry warns
+  (`invalid_number`). Reports skip only that number, but `bob stats collect`
+  writes nothing until the config is fixed.
 - Missing required fields (`label`, `kind`, task `event`, field `field`,
   formula `expr`, journal `select`, span `measure`) invalidate that metric
   entry only. Span `measure` must be `gaps` or `coverage`.
+
+## Daily numbers
+
+A daily number is a whole number, zero or more, kept as a property in that
+day's note:
+
+```yaml
+commits: 119
+plans: 41
+```
+
+Bob collects it from a command after the day is over, or you type it yourself.
+Either way it is an ordinary `field` metric that reads frontmatter only, so
+`bob stats show commits` works without further setup.
+
+### Numbers config
+
+```yaml
+stats:
+  collect:
+    host: athena
+    sources:
+      sase:
+        command: sase stats project -r {date} -j
+        require: { /freshness/status: confirmed }
+        timeout: 120
+  numbers:
+    - { id: commits, label: Commits, from: sase, value: /data/portfolio/output/commits }
+    - { id: plans, from: sase, value: /data/portfolio/output/plans_committed, since: 2026-09-28 }
+    - { id: pages_read }
+```
+
+`numbers` is an ordered list of up to six. An empty or absent list turns
+everything here off.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Property name and metric ID, matching `[a-z][a-z0-9_]*`. |
+| `label` | Display name. Defaults to the ID in words. |
+| `from`, `value` | The source, and a JSON Pointer to the number in its output. Give both, or neither for a number typed by hand. |
+| `since` | First day tracked. Earlier days are never collected. |
+
+Each `collect.sources` entry describes one command:
+
+| Key | Meaning |
+| --- | --- |
+| `command` | Split into words and run without a shell. `{date}` becomes the day as `YYYY-MM-DD`; it is required and is the only substitution. |
+| `require` | JSON Pointers and the exact values that must be present before any number from the output is trusted. |
+| `timeout` | Seconds before the command is stopped. Defaults to 120. |
+
+`collect.host` names the one machine that may write, compared with the host name
+`bob vault-sync` prints. It is required once a number has a source.
+
+A number is invalid when its ID repeats another number, a built-in metric, or a
+`stats.metrics` entry, when daily notes already use that property (such as
+`summary`), when it names an unknown source, or when it is past the sixth entry.
+
+### Collection rules
+
+- **Unknown is never zero.** Bob writes nothing when a command fails, times out,
+  or prints something other than JSON. The same goes for a `require` value that
+  does not match and a value that is not a whole number of zero or more. A real
+  `0` is written.
+- **Only finished days count.** Today is never collected, and a missing daily note
+  is never created.
+- **Gaps repair themselves.** Each run fills blanks in the last 7 finished days
+  and counts the last 2 again, because late commits can still arrive. Older
+  values stay as they are.
+- **Sources fail separately.** Each runs once per day it is needed for, and one
+  failure does not stop another.
+- **Your edits are kept.** Sources run before Bob takes the maintenance lock. Bob
+  then rereads each note, changes only the property lines involved, and makes one
+  commit, or none when nothing changed.
+- **Bob owns collected properties.** The property panel shows them
+  [read-only](props.md#ownership-roles). Numbers typed by hand stay editable.
+
+`bob nightly` collects on the configured host. Its `daily numbers` step fails only
+when a day is still blank after its second night, so one bad night is just a
+warning. If a note arrives with the sync that follows the sources, the next
+run fills it.
+
+### `bob stats collect`
+
+```text
+bob stats collect [-b DIR] [-f human|json] [-n] [-r DAY|START..END] [-R]
+```
+
+Without options it does what the nightly step does.
+
+| Option | Meaning |
+| --- | --- |
+| `-n`, `--dry-run` | Run the sources and show each value before and after, writing nothing. Allowed on any host, with a warning on the wrong one. |
+| `-r`, `--range` | Fill blanks in one day or `START..END` instead. |
+| `-R`, `--replace` | Count one day again and replace its values. Needs a one-day `--range`. |
+
+A long range is written in groups of 14 days, each with its own commit. If a
+backfill is interrupted, run it again and it fills only what is left.
+
+Exit codes: 0 every wanted number is present; 1 some are still blank or the write
+failed; 2 usage or config error, or the wrong host.
+
+`-f json` prints one line: `schema_version` (1), `ok`, `command`, `dry_run`,
+`host`, `days`, `sources`, `blank`, `commits`, `warnings`, and `error` when a
+write failed. Each entry in `days[].numbers[]` has `id`, `source`, `before`,
+`after`, `reason`, and a `status`:
+
+| Status | Meaning |
+| --- | --- |
+| `filled` | A blank now has a value. |
+| `replaced` | A recount changed the value. |
+| `unchanged` | A recount agreed with the note. |
+| `kept` | The value already there stays. `reason` says why when a recount failed. |
+| `blank` | Still unknown; see `reason`. |
+| `no_note` | The day has no note. This does not count as blank. |
 
 ## Data model and quality
 
@@ -858,8 +981,9 @@ recorded session time, never occupied or free time.
 
 ## `bob stats`
 
-Read-only Daily workflow command after `ready`. Bare `bob stats` runs
-the flag-only `overview` glance.
+Daily workflow command after `ready`. Bare `bob stats` runs the flag-only
+`overview` glance. Every member is read-only except
+[`collect`](#bob-stats-collect), which has its own options and exit codes.
 
 ```text
 bob stats [overview] [-b DIR] [-c] [-f human|json|csv] [-g auto|day|week|month] [-k CLOCK] [-o N] [-r RANGE]
@@ -935,7 +1059,8 @@ header, so consumers that pinned the old nine columns must tolerate a tenth.
 ### JSON
 
 One line. Overview and show print the schema-1 report. `bob stats
-metrics -f json` prints definitions and parameters without points.
+metrics -f json` prints definitions and parameters without points. A collected
+number names its source in `parameters.collected_from`.
 
 ## Golden fixture and M-vector table
 
@@ -1140,7 +1265,10 @@ by the `field` kind, none ship enabled); an approximate review backfill from
 vault git history (the journal starts clean and shows "Tracking since …").
 
 Rejected: stamp counts, productivity scores, tasks per hour, automated
-"insights", streak counters, commits/words/lines, time in Obsidian.
+"insights", streak counters, words/lines, time in Obsidian.
+
+Commits were on this list until December 2026. They are now allowed as a
+[daily number](#daily-numbers), shown as a plain count with no goal or score.
 
 ## Performance
 

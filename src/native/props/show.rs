@@ -149,6 +149,7 @@ mod tests {
             note_kind: NoteKind::Note,
             record_fields: Some(BTreeSet::new()),
             reference_has_task: false,
+            collected_numbers: Default::default(),
             diagnostics: Vec::new(),
         };
         let report = build_report("notes/a.md", &document, &roles);

@@ -916,32 +916,37 @@ and reverting the data commit rolls the jobs back.
 
 athena's `bob-nightly` job, in the same chezmoi `cron:` data, runs `bob nightly` at
 03:30 through cronrun; read its last run with
-`cronctl logs bob-nightly --machine athena`. `bob nightly` now runs:
+`cronctl logs bob-nightly --machine athena`. When
+[daily numbers](stats.md#daily-numbers) are configured for the host, `bob nightly`
+first runs their source commands, before it takes the lock. It then runs:
 
 1. `bob vault-sync`
-2. `bob task archive`
-3. `bob prose format --all --check` (report-only; pass unless bob fails)
-4. period-note problem report (write nothing)
-5. `bob areas sync` (the lock-free core: it repairs generated `## Areas`
+2. `daily numbers` (it writes the collected values into finished days' notes and
+   makes one `stats: collect daily numbers (N notes)` commit only when a note
+   changed; a failure here never stops the final sync)
+3. `bob task archive`
+4. `bob prose format --all --check` (report-only; pass unless bob fails)
+5. period-note problem report (write nothing)
+6. `bob areas sync` (the lock-free core: it repairs generated `## Areas`
    catalogs and makes one `areas: sync catalogs (N notes)` commit only when a
    catalog changed; a failure here never stops the final sync)
-6. `bob projects sync` (the lock-free core: it syncs lifecycles and repairs
+7. `bob projects sync` (the lock-free core: it syncs lifecycles and repairs
    generated `## Projects` catalogs and makes one
    `projects: sync lifecycles and catalogs (N notes)` commit only when a note
    changed; a failure here never stops the final sync)
-7. `bob notebooks sync` (the lock-free core: it repairs generated `## Notebooks`
+8. `bob notebooks sync` (the lock-free core: it repairs generated `## Notebooks`
    catalogs and makes one `notebooks: sync catalogs (N notes)` commit only when a
    catalog changed; a failure here never stops the final sync)
-8. `bob albums sync` (the lock-free core: it repairs generated `[!records]`
+9. `bob albums sync` (the lock-free core: it repairs generated `[!records]`
    indexes and owner `## Albums` catalogs and makes one
    `albums: sync (N notes)` commit only when an index or catalog changed; a
    failure here never stops the final sync)
-9. `bob records tidy` (the lock-free core: it moves the flat details of filed
-   answers beneath their `Answers` bullet, restamps valid date-colon notes in
-   albums with `dated_notes: true`, removes empty record `## Notes`
-   sections and redundant H1s, and makes one `records: tidy (N notes)` commit
-   only when a note changed; a failure here never stops the final sync)
-10. `bob vault-sync`
+10. `bob records tidy` (the lock-free core: it moves the flat details of filed
+    answers beneath their `Answers` bullet, restamps valid date-colon notes in
+    albums with `dated_notes: true`, removes empty record `## Notes`
+    sections and redundant H1s, and makes one `records: tidy (N notes)` commit
+    only when a note changed; a failure here never stops the final sync)
+11. `bob vault-sync`
 
 That ordering pulls the MacBook's latest notes before maintenance rewrites task blocks
 and pushes the maintenance commit afterwards.

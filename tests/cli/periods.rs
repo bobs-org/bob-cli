@@ -1032,16 +1032,17 @@ fn nightly_help_names_the_period_notes_step() {
     assert_text_order(
         &help,
         &[
-            "2. run vault-sync against the vault",
-            "3. run task archive against the vault",
-            "4. report prose notes that need formatting (write nothing)",
-            "5. report period-note problems (write nothing)",
-            "6. repair generated area catalogs",
-            "7. sync project lifecycles and sub-project catalogs",
-            "8. repair generated notebook catalogs",
-            "9. repair generated album records indexes",
-            "10. restamp date-colon notes in dated albums and tidy record `## Notes` sections",
-            "11. run vault-sync against the vault",
+            "3. run vault-sync against the vault",
+            "4. write collected numbers into finished days' notes",
+            "5. run task archive against the vault",
+            "6. report prose notes that need formatting (write nothing)",
+            "7. report period-note problems (write nothing)",
+            "8. repair generated area catalogs",
+            "9. sync project lifecycles and sub-project catalogs",
+            "10. repair generated notebook catalogs",
+            "11. repair generated album records indexes",
+            "12. restamp date-colon notes in dated albums and tidy record `## Notes` sections",
+            "13. run vault-sync against the vault",
         ],
     );
 }

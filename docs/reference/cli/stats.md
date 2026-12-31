@@ -16,6 +16,7 @@ The command is read-only. Bare `bob stats` runs overview.
 Usage: bob stats [COMMAND]
 
 Commands:
+  collect   Collect daily numbers into finished days' notes
   metrics   List metric ids, kinds, and definitions
   overview  Show the weekly glance (default)
   show      Show one or more metrics in detail
@@ -32,9 +33,70 @@ Examples:
   bob stats show worked -c     Detail chart for Worked, with prior ticks
   bob stats show -a -f json    Every visible metric as one JSON object
   bob stats metrics            The metric catalog
+  bob stats collect -n         Preview collecting the daily numbers
 
 See docs/stats.md for the catalog, JSON contract, and display rules.
 Run 'bob stats <command> --help' for more information on a command.
+```
+
+## bob stats collect
+
+Collect daily numbers into finished days' notes
+
+```text title="bob stats collect --help"
+Collect the numbers configured under stats.numbers and write them as properties in each finished day's note. Only the host named by stats.collect.host may write.
+
+Usage: bob stats collect [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Print help
+
+  -n, --dry-run
+          Run the sources and show each change, writing nothing
+
+  -r, --range <DAYS>
+          Fill blanks in one day or START..END (YYYY-MM-DD)
+
+  -R, --replace
+          Count one day again and replace its values
+
+Bob runs each source in stats.collect.sources once per day it needs, then
+writes the numbers it could confirm. A number it could not confirm stays
+blank and is never written as zero. Today is never collected, and a missing
+daily note is never created. `bob nightly` runs the same collection.
+
+Without --range, Bob fills blanks in the last 7 finished days and counts the
+last 2 again.
+
+Examples:
+  bob stats collect -n
+  bob stats collect
+  bob stats collect -r 2026-09-28..2026-12-30
+  bob stats collect -r 2026-12-30 -R
+
+Environment:
+  BOB_CONFIG_FILE  Exact Bob config file; defaults to ~/.config/bob/config.yml
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_NOW          Local datetime override that pins today
+  BOB_PROGRESS     Set to 1 to print progress when stderr is not a terminal
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  every wanted number is present
+  1  some numbers are still blank, or the write failed
+  2  usage or config error, or the wrong host
+
+See docs/stats.md for the config and the collection rules.
 ```
 
 ## bob stats metrics

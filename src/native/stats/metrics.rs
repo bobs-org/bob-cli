@@ -1465,7 +1465,7 @@ fn parse_field_value(raw: &str, unit: MetricUnit) -> Option<i64> {
     }
 }
 
-fn parse_nonnegative_integer(value: &str) -> Option<i64> {
+pub(crate) fn parse_nonnegative_integer(value: &str) -> Option<i64> {
     if value.is_empty() || value.starts_with('-') || value.starts_with('+') {
         return None;
     }

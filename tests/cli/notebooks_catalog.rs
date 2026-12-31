@@ -1139,7 +1139,7 @@ fn nightly(vault: &Path, temp: &TempDir) -> Output {
 }
 
 #[test]
-fn nightly_has_ten_ordered_steps_and_syncs_catalogs_once() {
+fn nightly_has_eleven_ordered_steps_and_syncs_catalogs_once() {
     let temp = TempDir::new("nb-nightly");
     let vault = online_vault(&temp);
     let base = head(&vault);
@@ -1150,16 +1150,17 @@ fn nightly_has_ten_ordered_steps_and_syncs_catalogs_once() {
     assert_text_order(
         &out,
         &[
-            "step 1/10 · vault-sync",
-            "step 2/10 · task archive",
-            "step 3/10 · prose notes",
-            "step 4/10 · period notes",
-            "step 5/10 · areas — Repair generated area catalogs",
-            "step 6/10 · projects — Sync project lifecycles and sub-project catalogs",
-            "step 7/10 · notebooks — Repair generated notebook catalogs",
-            "step 8/10 · albums — Repair generated records indexes, record walks, and album catalogs",
-            "step 9/10 · records — Restamp dated record notes and tidy record Notes sections",
-            "step 10/10 · vault-sync",
+            "step 1/11 · vault-sync",
+            "step 2/11 · daily numbers — Write collected numbers into finished days' notes",
+            "step 3/11 · task archive",
+            "step 4/11 · prose notes",
+            "step 5/11 · period notes",
+            "step 6/11 · areas — Repair generated area catalogs",
+            "step 7/11 · projects — Sync project lifecycles and sub-project catalogs",
+            "step 8/11 · notebooks — Repair generated notebook catalogs",
+            "step 9/11 · albums — Repair generated records indexes, record walks, and album catalogs",
+            "step 10/11 · records — Restamp dated record notes and tidy record Notes sections",
+            "step 11/11 · vault-sync",
             "All steps passed",
         ],
     );
@@ -1210,7 +1211,7 @@ fn nightly_still_publishes_after_a_notebooks_step_failure() {
     let out = stdout(&output);
     assert!(out.contains("\u{2717} notebooks"), "{out}");
     assert!(
-        out.contains("step 10/10") && out.contains("1 step failed"),
+        out.contains("step 11/11") && out.contains("1 step failed"),
         "{out}"
     );
     assert_eq!(

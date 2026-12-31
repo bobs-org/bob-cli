@@ -877,6 +877,7 @@ mod tests {
             since: None,
             definition: String::new(),
             limits: Vec::new(),
+            collected_from: None,
         }
     }
 

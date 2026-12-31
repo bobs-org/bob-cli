@@ -16,15 +16,23 @@ use clap::{Arg, ArgAction, Command as ClapCommand};
 use super::{
     collect_done, env as bob_env,
     ob::{self, ChildEnv},
+    stats::collect::{nightly_step, prepare_nightly, PreparedNumbers},
     vault_sync,
 };
+
+/// What every step may use.
+struct StepInput {
+    child_env: ChildEnv,
+    /// What the daily-number sources said before the lock was taken.
+    numbers: PreparedNumbers,
+}
 
 /// One wrapped command in the nightly sequence. Adding a future step is a
 /// one-line registration here plus its `run` core function.
 struct Step {
     name: &'static str,
     blurb: &'static str,
-    run: fn(&ChildEnv) -> i32,
+    run: fn(&StepInput) -> i32,
 }
 
 const STEPS: &[Step] = &[
@@ -32,6 +40,11 @@ const STEPS: &[Step] = &[
         name: "vault-sync",
         blurb: "Pull and reconcile the vault",
         run: run_vault_sync_step,
+    },
+    Step {
+        name: "daily numbers",
+        blurb: "Write collected numbers into finished days' notes",
+        run: run_daily_numbers_step,
     },
     Step {
         name: "task archive",
@@ -102,17 +115,23 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 
     print_header(&styler, &vault);
 
+    // Sources can be slow, so they run before anything holds the lock.
+    let numbers = prepare_nightly(&vault);
+
     let _lock = match ob::acquire_lock() {
         Ok(lock) => lock,
         Err(code) => return code,
     };
-    let child_env = ob::child_env();
+    let input = StepInput {
+        child_env: ob::child_env(),
+        numbers,
+    };
 
     // Wrapped steps run in order; a failing step does not stop later steps.
     let mut results = Vec::with_capacity(STEPS.len());
     for (index, step) in STEPS.iter().enumerate() {
         print_step_header(&styler, index + 1, STEPS.len(), step);
-        let code = (step.run)(&child_env);
+        let code = (step.run)(&input);
         print_step_footer(&styler, step, code);
         results.push((step.name, code));
     }
@@ -167,23 +186,26 @@ pub(crate) fn help_text() -> String {
     "\
 usage: bob nightly
 
-Run the nightly Bob maintenance path. The command acquires the shared lock,
-runs `vault-sync`, `task archive`, `prose notes`, `period notes`, `areas`, `projects`, `notebooks`, `albums`, `records`, and `vault-sync` in order.
+Run the nightly Bob maintenance path. The command runs the daily-number
+sources, acquires the shared lock, and then runs `vault-sync`, `daily numbers`, `task archive`, `prose notes`, `period notes`, `areas`, `projects`, `notebooks`, `albums`, `records`, and `vault-sync` in order.
 
 workflow:
-  1. acquire the shared Bob maintenance lock
-  2. run vault-sync against the vault
-  3. run task archive against the vault
-  4. report prose notes that need formatting (write nothing)
-  5. report period-note problems (write nothing)
-  6. repair generated area catalogs (one scoped commit when any changed)
-  7. sync project lifecycles and sub-project catalogs (one scoped commit when any changed)
-  8. repair generated notebook catalogs (one scoped commit when any changed)
-  9. repair generated album records indexes and owner catalogs (one scoped commit when any changed)
-  10. restamp date-colon notes in dated albums and tidy record `## Notes` sections (one scoped commit when any changed)
-  11. run vault-sync against the vault
+  1. run the sources that supply daily numbers (when configured on this host)
+  2. acquire the shared Bob maintenance lock
+  3. run vault-sync against the vault
+  4. write collected numbers into finished days' notes (one scoped commit when any changed)
+  5. run task archive against the vault
+  6. report prose notes that need formatting (write nothing)
+  7. report period-note problems (write nothing)
+  8. repair generated area catalogs (one scoped commit when any changed)
+  9. sync project lifecycles and sub-project catalogs (one scoped commit when any changed)
+  10. repair generated notebook catalogs (one scoped commit when any changed)
+  11. repair generated album records indexes and owner catalogs (one scoped commit when any changed)
+  12. restamp date-colon notes in dated albums and tidy record `## Notes` sections (one scoped commit when any changed)
+  13. run vault-sync against the vault
 
 environment:
+  BOB_CONFIG_FILE                exact Bob config file, which names the daily numbers
   BOB_DIR                        Bob vault root; defaults to ~/bob
   BOB_NOW                        override the date used by wrapped commands
   BOB_VAULT_SYNC_LOCK_FILE       override the shared lock path
@@ -203,40 +225,50 @@ fn print_help() {
     println!("{}", help_text());
 }
 
-fn run_collect_done_step(child_env: &ChildEnv) -> i32 {
-    collect_done::run_collection(collect_done::NO_MINIMUM_BATCH, child_env)
+fn run_daily_numbers_step(input: &StepInput) -> i32 {
+    nightly_step(&bob_env::bob_dir(), &input.child_env, &input.numbers)
 }
 
-fn run_prose_step(_child_env: &ChildEnv) -> i32 {
+fn run_collect_done_step(input: &StepInput) -> i32 {
+    collect_done::run_collection(
+        collect_done::NO_MINIMUM_BATCH,
+        &input.child_env,
+    )
+}
+
+fn run_prose_step(_input: &StepInput) -> i32 {
     super::prose::nightly_check(&bob_env::bob_dir())
 }
 
-fn run_period_notes_step(_child_env: &ChildEnv) -> i32 {
+fn run_period_notes_step(_input: &StepInput) -> i32 {
     super::periods::problems::nightly_check(&bob_env::bob_dir())
 }
 
-fn run_areas_step(child_env: &ChildEnv) -> i32 {
-    super::areas::sync::nightly_step(&bob_env::bob_dir(), child_env)
+fn run_areas_step(input: &StepInput) -> i32 {
+    super::areas::sync::nightly_step(&bob_env::bob_dir(), &input.child_env)
 }
 
-fn run_projects_step(child_env: &ChildEnv) -> i32 {
-    super::projects::sync_engine::nightly_step(&bob_env::bob_dir(), child_env)
+fn run_projects_step(input: &StepInput) -> i32 {
+    super::projects::sync_engine::nightly_step(
+        &bob_env::bob_dir(),
+        &input.child_env,
+    )
 }
 
-fn run_notebooks_step(child_env: &ChildEnv) -> i32 {
-    super::notebooks::sync::nightly_step(&bob_env::bob_dir(), child_env)
+fn run_notebooks_step(input: &StepInput) -> i32 {
+    super::notebooks::sync::nightly_step(&bob_env::bob_dir(), &input.child_env)
 }
 
-fn run_albums_step(child_env: &ChildEnv) -> i32 {
-    super::albums::sync::nightly_step(&bob_env::bob_dir(), child_env)
+fn run_albums_step(input: &StepInput) -> i32 {
+    super::albums::sync::nightly_step(&bob_env::bob_dir(), &input.child_env)
 }
 
-fn run_records_step(child_env: &ChildEnv) -> i32 {
-    super::records::tidy::nightly_step(&bob_env::bob_dir(), child_env)
+fn run_records_step(input: &StepInput) -> i32 {
+    super::records::tidy::nightly_step(&bob_env::bob_dir(), &input.child_env)
 }
 
-fn run_vault_sync_step(child_env: &ChildEnv) -> i32 {
-    vault_sync::run_cycle_with_existing_lock(child_env)
+fn run_vault_sync_step(input: &StepInput) -> i32 {
+    vault_sync::run_cycle_with_existing_lock(&input.child_env)
 }
 
 fn print_header(styler: &Styler, vault: &Path) {

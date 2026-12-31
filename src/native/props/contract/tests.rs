@@ -73,6 +73,7 @@ fn context(kind: NoteKind, note: &str) -> InspectContext {
             note_kind: kind,
             record_fields: None,
             reference_has_task,
+            collected_numbers: Default::default(),
             diagnostics: Vec::new(),
         },
         contract: Some(Context {

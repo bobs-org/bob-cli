@@ -121,7 +121,7 @@ fn run_named(
     }
 }
 
-fn print_clap_error(error: clap::Error, command_name: &str) -> i32 {
+pub(super) fn print_clap_error(error: clap::Error, command_name: &str) -> i32 {
     let exit_code = error.exit_code();
     if let Err(print_error) = error.print() {
         // A closed pipe renders nothing: stay quiet instead of reporting
@@ -136,7 +136,7 @@ fn print_clap_error(error: clap::Error, command_name: &str) -> i32 {
     exit_code
 }
 
-fn print_stats_error(
+pub(super) fn print_stats_error(
     error: &StatsError,
     format: OutputFormat,
     command_name: &str,
@@ -193,14 +193,14 @@ enum View {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OutputFormat {
+pub(super) enum OutputFormat {
     Human,
     Json,
     Csv,
 }
 
 impl OutputFormat {
-    fn from_matches(matches: &ArgMatches) -> Self {
+    pub(super) fn from_matches(matches: &ArgMatches) -> Self {
         match matches
             .get_one::<String>("format")
             .map(String::as_str)
@@ -368,7 +368,7 @@ fn all_arg() -> Arg {
         .help("Show every visible metric")
 }
 
-fn bob_dir_arg() -> Arg {
+pub(super) fn bob_dir_arg() -> Arg {
     Arg::new("bob-dir")
         .long("bob-dir")
         .short('b')
@@ -401,7 +401,7 @@ fn compare_arg() -> Arg {
         .help("Include the prior period's points")
 }
 
-fn format_arg(csv: bool) -> Arg {
+pub(super) fn format_arg(csv: bool) -> Arg {
     let arg = Arg::new("format")
         .long("format")
         .short('f')
@@ -426,7 +426,7 @@ fn group_arg() -> Arg {
         .help("Bucket points by auto, day, week, month, or quarter")
 }
 
-fn help_arg() -> Arg {
+pub(super) fn help_arg() -> Arg {
     Arg::new("help")
         .long("help")
         .short('h')

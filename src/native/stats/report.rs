@@ -169,6 +169,9 @@ pub(crate) struct MetricParameters {
     pub(crate) tiers: Option<JournalTiersJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<String>,
+    /// The `stats.collect` source of a collected daily number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) collected_from: Option<String>,
 }
 
 /// Top-level clock object: the request lens, adoption date, and window totals.
@@ -801,6 +804,7 @@ mod tests {
                     select: None,
                     tiers: None,
                     clock: None,
+                    collected_from: None,
                 }),
                 summary: MetricSummary {
                     headline: Headline {

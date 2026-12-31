@@ -587,6 +587,7 @@ fn all_top_level_subcommand_help_is_safe_and_plain() {
         (&["stats", "--help"], "Usage: bob stats"),
         (&["stats", "overview", "--help"], "bob stats overview"),
         (&["stats", "show", "--help"], "bob stats show"),
+        (&["stats", "collect", "--help"], "bob stats collect"),
         (&["stats", "metrics", "--help"], "bob stats metrics"),
         (&["themes", "--help"], "Usage: bob types"),
         (&["themes", "list", "--help"], "bob types list"),
