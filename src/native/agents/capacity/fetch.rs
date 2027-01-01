@@ -1,5 +1,5 @@
-//! Parallel `curl` fetcher for `GET /api/v1/capacity` through
-//! `subprocess_runner`.
+//! Parallel `curl` fetcher for `GET /api/v1/capacity` and
+//! `GET /api/v1/capacity/days` through `subprocess_runner`.
 //!
 //! Each configured machine with a valid `gateway_url` gets its own `curl`
 //! child running in parallel with a 2-second timeout, no redirects, a 64 KiB
@@ -27,6 +27,9 @@ use super::model::{parse_contract_a, FailureReason, GatewayReading};
 /// `BOB_HIGHLIGHTS_CURL`).
 pub(crate) const ENV_CURL_OVERRIDE: &str = "BOB_AGENTS_CURL";
 
+const CAPACITY_PATH: &str = "/api/v1/capacity";
+const CAPACITY_DAYS_PATH: &str = "/api/v1/capacity/days";
+
 const FETCH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_BODY_BYTES: usize = 64 * 1024;
 /// Extra headroom for the `\n%{http_code}\n` trailer appended by `--write-out`.
@@ -41,10 +44,16 @@ pub(crate) enum FetchOutcome {
 }
 
 /// Validate `gateway_url` and append `/api/v1/capacity`.
+#[cfg(test)]
+pub(crate) fn capacity_endpoint(gateway_url: &str) -> Option<String> {
+    gateway_endpoint(gateway_url, CAPACITY_PATH)
+}
+
+/// Validate `gateway_url` and append `path`.
 ///
 /// Only `https://` URLs and loopback `http://` URLs (`localhost`, `127.0.0.0/8`,
 /// `::1`) without userinfo, query, or fragment are accepted.
-pub(crate) fn capacity_endpoint(gateway_url: &str) -> Option<String> {
+fn gateway_endpoint(gateway_url: &str, path: &str) -> Option<String> {
     let trimmed = gateway_url.trim();
     if trimmed.is_empty() {
         return None;
@@ -67,7 +76,7 @@ pub(crate) fn capacity_endpoint(gateway_url: &str) -> Option<String> {
     }
     let mut endpoint = parsed;
     let prefix = endpoint.path().trim_end_matches('/').to_owned();
-    endpoint.set_path(&format!("{prefix}/api/v1/capacity"));
+    endpoint.set_path(&format!("{prefix}{path}"));
     Some(endpoint.to_string())
 }
 
@@ -80,41 +89,55 @@ fn is_loopback_host(host: Option<Host<&str>>) -> bool {
     }
 }
 
-/// Query every configured machine in parallel, preserving config order.
+/// Read every configured machine's current capacity, preserving config order.
 pub(crate) fn fetch_all(machines: &[AgentMachine]) -> Vec<FetchOutcome> {
+    fetch_bodies(machines, CAPACITY_PATH)
+        .into_iter()
+        .map(|reply| match reply {
+            Ok(body) => match parse_contract_a(&body) {
+                Some(reading) => FetchOutcome::Reading(reading),
+                None => FetchOutcome::Failed(FailureReason::Unreachable),
+            },
+            Err(reason) => FetchOutcome::Failed(reason),
+        })
+        .collect()
+}
+
+/// Read every configured machine's recorded days, preserving config order.
+/// Each body is for the caller to validate.
+pub(crate) fn fetch_day_bodies(
+    machines: &[AgentMachine],
+) -> Vec<Result<Vec<u8>, FailureReason>> {
+    fetch_bodies(machines, CAPACITY_DAYS_PATH)
+}
+
+/// Ask every configured machine for `path` in parallel. `Ok` holds the body of
+/// an HTTP 200 reply.
+fn fetch_bodies(
+    machines: &[AgentMachine],
+    path: &str,
+) -> Vec<Result<Vec<u8>, FailureReason>> {
     let targets: Vec<Result<String, FailureReason>> = machines
         .iter()
         .map(|machine| match machine.gateway_url.as_deref() {
             None => Err(FailureReason::NoGatewayUrl),
-            Some(url) => {
-                capacity_endpoint(url).ok_or(FailureReason::InvalidGatewayUrl)
-            }
+            Some(url) => gateway_endpoint(url, path)
+                .ok_or(FailureReason::InvalidGatewayUrl),
         })
         .collect();
 
     let fetchable_count =
         targets.iter().filter(|target| target.is_ok()).count();
-    if fetchable_count == 0 {
-        return targets
-            .into_iter()
-            .map(|target| match target {
-                Err(reason) => FetchOutcome::Failed(reason),
-                Ok(_) => unreachable!(),
-            })
-            .collect();
-    }
-
     let program = curl_program();
     let (env, env_remove) = test_child_env();
 
-    if fetchable_count == 1 {
+    if fetchable_count <= 1 {
         return targets
             .into_iter()
-            .map(|target| match target {
-                Ok(endpoint) => {
+            .map(|target| {
+                target.and_then(|endpoint| {
                     fetch_one(&program, &endpoint, &env, &env_remove)
-                }
-                Err(reason) => FetchOutcome::Failed(reason),
+                })
             })
             .collect();
     }
@@ -122,26 +145,24 @@ pub(crate) fn fetch_all(machines: &[AgentMachine]) -> Vec<FetchOutcome> {
     thread::scope(|scope| {
         let handles: Vec<_> = targets
             .into_iter()
-            .map(|target| match target {
-                Ok(endpoint) => {
+            .map(|target| {
+                target.map(|endpoint| {
                     let program = &program;
                     let env = &env;
                     let env_remove = &env_remove;
-                    Ok(scope.spawn(move || {
+                    scope.spawn(move || {
                         fetch_one(program, &endpoint, env, env_remove)
-                    }))
-                }
-                Err(reason) => Err(FetchOutcome::Failed(reason)),
+                    })
+                })
             })
             .collect();
 
         handles
             .into_iter()
-            .map(|item| match item {
-                Ok(handle) => handle.join().unwrap_or(FetchOutcome::Failed(
-                    FailureReason::Unreachable,
-                )),
-                Err(outcome) => outcome,
+            .map(|item| {
+                item.and_then(|handle| {
+                    handle.join().unwrap_or(Err(FailureReason::Unreachable))
+                })
             })
             .collect()
     })
@@ -152,7 +173,7 @@ fn fetch_one(
     endpoint: &str,
     env: &[(OsString, OsString)],
     env_remove: &[OsString],
-) -> FetchOutcome {
+) -> Result<Vec<u8>, FailureReason> {
     let spec = RawRunSpec {
         program: program.to_path_buf(),
         args: vec![
@@ -181,7 +202,7 @@ fn fetch_one(
     };
 
     let Ok(output) = subprocess_runner::run_raw(&spec) else {
-        return FetchOutcome::Failed(FailureReason::Unreachable);
+        return Err(FailureReason::Unreachable);
     };
     if output.timed_out
         || output.interrupted
@@ -189,25 +210,22 @@ fn fetch_one(
         || output.output_incomplete
         || output.status != Some(0)
     {
-        return FetchOutcome::Failed(FailureReason::Unreachable);
+        return Err(FailureReason::Unreachable);
     }
 
     let Some((body, status)) = split_curl_output(&output.stdout) else {
-        return FetchOutcome::Failed(FailureReason::Unreachable);
+        return Err(FailureReason::Unreachable);
     };
     if body.len() > MAX_BODY_BYTES {
-        return FetchOutcome::Failed(FailureReason::Unreachable);
+        return Err(FailureReason::Unreachable);
     }
 
     match status {
-        200 => match parse_contract_a(body) {
-            Some(reading) => FetchOutcome::Reading(reading),
-            None => FetchOutcome::Failed(FailureReason::Unreachable),
-        },
-        401 => FetchOutcome::Failed(FailureReason::Http401),
-        404 => FetchOutcome::Failed(FailureReason::Http404),
-        503 => FetchOutcome::Failed(FailureReason::Http503),
-        _ => FetchOutcome::Failed(FailureReason::Unreachable),
+        200 => Ok(body.to_vec()),
+        401 => Err(FailureReason::Http401),
+        404 => Err(FailureReason::Http404),
+        503 => Err(FailureReason::Http503),
+        _ => Err(FailureReason::Unreachable),
     }
 }
 

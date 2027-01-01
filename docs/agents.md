@@ -1487,6 +1487,9 @@ an error.
 A task you just sent is not counted until a dispatcher claims it, usually within
 a minute.
 
+`-d DAY` (`--day DAY`) reports one recorded [day](#capacity-day) instead of the
+current reading.
+
 ### Fetching and cache {#capacity-cache}
 
 Bob queries every configured machine's `gateway_url` at `GET /api/v1/capacity`
@@ -1584,6 +1587,91 @@ hostname SASE uses for itself.
 `status` is `live`, `stale` (a prior reading reached `stale_at` or a gateway's
 own file is already three minutes old), or `unavailable` (no reading yet). From
 `stale_at` on, clients draw the `stale` object and compute the age from `as_of`.
+
+### One day across machines {#capacity-day}
+
+`bob agents capacity -d 2026-12-30` reports how much of the fleet's agent
+capacity was in use over one local day, how many agents had to queue, and for
+how long. It asks every machine's `GET /api/v1/capacity/days` at the same time,
+under the same URL rules, timeout and body cap as the
+[current reading](#capacity-cache). It never reads or writes the cache, so
+`--day` with `--refresh` is a usage error. Text output is one line for the fleet
+and one for each machine, and a partial day says why.
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "day": "2026-12-30",
+  "status": "complete",
+  "percent": 69,
+  "queued": 44,
+  "queue_minutes": 7680,
+  "without": ["hypnos"],
+  "machines": [
+    {
+      "name": "athena",
+      "status": "ok",
+      "percent": 71,
+      "measured_share": 0.99,
+      "queued": 40,
+      "queue_minutes": 7100,
+      "note": null
+    },
+    {
+      "name": "apollo",
+      "status": "ok",
+      "percent": 61,
+      "measured_share": 0.99,
+      "queued": 4,
+      "queue_minutes": 580,
+      "note": null
+    },
+    {
+      "name": "hypnos",
+      "status": "unreachable",
+      "percent": null,
+      "measured_share": null,
+      "queued": null,
+      "queue_minutes": null,
+      "note": "No answer"
+    }
+  ]
+}
+```
+
+A machine's `status` is:
+
+| `status` | Meaning | Counts |
+| --- | --- | --- |
+| `ok` | The day has ended and at least 75% of it was measured | Yes |
+| `short` | The day is unfinished, or less of it was measured | Yes |
+| `missing` | The machine answered without that day | No |
+| `unreachable` | No answer, or a reply Bob cannot trust; `note` says which | No |
+
+The top `status` is `complete` only when the day has ended on this host, every
+machine without [`sleeps: true`](reference/configuration.md#agents) is `ok`,
+and the total limit is above zero. Otherwise it is `partial`. Both exit `0`, so
+check `status` before keeping a number. `without` names the `missing` and
+`unreachable` machines.
+
+- **`percent`** is all the counted machines' capacity in use over all their
+  capacity, so a machine weighs as much as its limit and the time it was
+  measured. It rounds as Mac Capture does: only zero use is `0` and only a full
+  fleet is `100`, both compared at two decimal places. Otherwise it is the
+  nearest whole percent, from `1` to `99` below full and at least `100` above.
+- **`queued`** and **`queue_minutes`** count the same machines. Bob adds the
+  wait seconds before rounding once to the nearest minute, ties up.
+- With no counted machine all three are `null`, never `0`.
+- **`measured_share`** is the share of the day the machine measured, rounded
+  down to two places.
+
+A day runs from local midnight to the next, so a clock change makes it 23 or
+25 hours. The first valid reply from a machine that does not sleep names the
+fleet's time zone (else the first valid reply), and that day must start and end
+when this host's does. Bob treats a reply as `unreachable` when it is in another
+zone, has an unknown schema, lists a day twice, or reports impossible coverage
+or inconsistent totals.
 
 ## Capacity pacing {#capacity-pacing}
 

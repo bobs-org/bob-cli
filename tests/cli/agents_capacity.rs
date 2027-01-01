@@ -100,7 +100,10 @@ fn help_lists_options_alphabetically_and_no_bob_dir() {
     let help = stdout(&output);
     assert!(help.contains("BOB_AGENTS_CURL"), "{help}");
     assert!(!help.contains("--bob-dir"), "capacity takes no -b:\n{help}");
-    assert_text_order(&help, &["-f, --format", "-h, --help", "-r, --refresh"]);
+    assert_text_order(
+        &help,
+        &["-d, --day", "-f, --format", "-h, --help", "-r, --refresh"],
+    );
 
     let group = bob_command()
         .args(["agents", "--help"])
@@ -570,4 +573,117 @@ python3 -c 'import sys; sys.stdout.write("x" * 70000 + "\n200\n")'
     assert_eq!(body["machines"][2]["status"], "unavailable");
     assert_eq!(body["machines"][2]["tone"], "unknown");
     assert_eq!(body["machines"][2]["note"], Value::Null);
+}
+
+/// One finished, fully measured day as a gateway serves it.
+const DAY_REPLY: &str = r#"{"schema_version":1,"age_seconds":4,"timezone":"UTC","days":[{"day":"2026-12-30","finished":true,"day_seconds":86400,"measured_seconds":85910,"used_unit_seconds":1824000.0,"limit_unit_seconds":2749120.0,"queued":44,"queue_wait_seconds":460800}]}"#;
+
+fn day_config() -> &'static str {
+    "\
+agents:
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      gateway_url: https://athena.example:8443
+    - name: apollo
+      label: rendezvous server
+      color: orange
+      gateway_url: https://apollo.example:8443/gateway
+    - name: hypnos
+      label: MacBook
+      color: green
+      gateway_url: https://hypnos.example:8443
+      sleeps: true
+"
+}
+
+/// athena answers, apollo answers as `apollo_case` says, and hypnos is down.
+fn day_rig(tag: &str, apollo_case: &str) -> Rig {
+    let script = format!(
+        r#"
+url=""
+for arg in "$@"; do url="$arg"; done
+printf '%s\n' "$url" >> "$FAKE_CURL_LOG"
+case "$url" in
+  *"athena.example:8443/api/v1/capacity/days")
+    printf '%s\n200\n' '{DAY_REPLY}'
+    ;;
+  *"apollo.example:8443/gateway/api/v1/capacity/days")
+    {apollo_case}
+    ;;
+  *)
+    exit 7
+    ;;
+esac
+"#
+    );
+    Rig::new(tag, day_config(), &script)
+}
+
+#[test]
+fn day_adds_up_the_fleet_without_touching_the_cache() {
+    let rig = day_rig("day", &format!("printf '%s\\n200\\n' '{DAY_REPLY}'"));
+    let out =
+        rig.run(&["-d", "2026-12-30", "-f", "json"], "2026-12-31T03:30:00Z");
+    assert_success(&out);
+    let body = json(&out);
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["schema_version"], 1);
+    assert_eq!(body["day"], "2026-12-30");
+    assert_eq!(body["status"], "complete");
+    assert_eq!(body["percent"], 66);
+    assert_eq!(body["queued"], 88);
+    assert_eq!(body["queue_minutes"], 15360);
+    assert_eq!(body["without"], serde_json::json!(["hypnos"]));
+    assert_eq!(body["machines"][2]["status"], "unreachable");
+    assert_eq!(body["machines"][2]["note"], "No answer");
+    assert_eq!(log_lines(&rig.log_file()).len(), 3);
+    assert!(!rig.state_dir().join("bob-cli/agents").exists());
+
+    let text = rig.run(&["--day", "2026-12-30"], "2026-12-31T03:30:00Z");
+    assert_success(&text);
+    assert_stdout_has_no_ansi(&text);
+    let rendered = stdout(&text);
+    assert_eq!(rendered.lines().count(), 4, "{rendered}");
+    assert!(rendered.contains("66% in use"), "{rendered}");
+    assert!(rendered.contains("88 queued"), "{rendered}");
+    assert!(!rendered.contains("partial"), "{rendered}");
+}
+
+#[test]
+fn a_partial_day_exits_zero_and_a_404_says_to_update() {
+    let rig = day_rig("day-404", "printf '{}\\n404\\n'");
+    let out =
+        rig.run(&["-d", "2026-12-30", "-f", "json"], "2026-12-31T03:30:00Z");
+    assert_success(&out);
+    let body = json(&out);
+    assert_eq!(body["status"], "partial");
+    assert_eq!(body["percent"], 66);
+    assert_eq!(body["without"], serde_json::json!(["apollo", "hypnos"]));
+    assert_eq!(body["machines"][1]["note"], "Update SASE on apollo");
+
+    let text = rig.run(&["-d", "2026-12-30"], "2026-12-31T03:30:00Z");
+    assert_success(&text);
+    assert!(
+        stdout(&text).contains("partial day: apollo unreachable"),
+        "{}",
+        format_output(&text)
+    );
+}
+
+#[test]
+fn day_usage_errors_fetch_nothing() {
+    let rig = day_rig("day-usage", "exit 7");
+    for args in [
+        &["-d", "2026-12-30", "-r"][..],
+        &["--day", "2026-12-30", "--refresh"][..],
+        &["-d", "2026-13-01"][..],
+        &["-d", "2026-1-5"][..],
+        &["-d", "yesterday"][..],
+    ] {
+        let out = rig.run(args, "2026-12-31T03:30:00Z");
+        assert_eq!(out.status.code(), Some(2), "{}", format_output(&out));
+    }
+    assert!(log_lines(&rig.log_file()).is_empty());
 }

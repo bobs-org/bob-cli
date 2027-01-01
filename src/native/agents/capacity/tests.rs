@@ -66,6 +66,7 @@ fn machine(
         key: None,
         gateway_url: url.map(str::to_owned),
         capacity_pacing: true,
+        sleeps: false,
     }
 }
 

@@ -1,11 +1,13 @@
 //! `bob agents capacity`: parallel gateway capacity polling, shared cache,
-//! and Contract B projection.
+//! and Contract B projection; with `--day`, one recorded day across machines.
 //!
 //! Contract: `docs/agents.md#capacity`.
 
 pub(crate) mod cache;
 pub(crate) mod cli;
+pub(crate) mod day;
 pub(crate) mod fetch;
+pub(crate) mod gauge;
 pub(crate) mod model;
 pub(crate) mod pick;
 pub(crate) mod render;
@@ -211,5 +213,7 @@ pub(crate) fn now_utc() -> DateTime<Utc> {
     Utc::now()
 }
 
+#[cfg(test)]
+mod day_tests;
 #[cfg(test)]
 mod tests;

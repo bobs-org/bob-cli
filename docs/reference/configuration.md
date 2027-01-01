@@ -94,8 +94,9 @@ record notes: its **value is written into the vault**
 - `agents.machines` (absent/null for single-host dispatch) requires unique
   lowercase `name` slugs, `label` and `color` (blue, orange, aqua, yellow,
   magenta, green, violet or red). Optional fields include `hosts` (unshared
-  [hostnames](../agents.md#machine-hosts)), `key` (unique letter from the name)
-  and `gateway_url` (string). Bob reserves `auto` in `name` and `hosts`.
+  [hostnames](../agents.md#machine-hosts)), `key` (unique letter from the name),
+  `gateway_url` (string) and [`sleeps`](../agents.md#capacity-day)
+  (default `false`). Bob reserves `auto` in `name` and `hosts`.
   A configured writer must be listed and leads the menu. Only listed machines touch the
   [agent task marker](../vault-git-sync.md#agent-task-marker) during sync.
 - Dispatch errors include `config_invalid`, `not_writer` (unset/unauthorized)

@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 
+use chrono::NaiveDate;
 use clap::{Arg, ArgAction, Command as ClapCommand};
 
 use crate::native::{
@@ -17,8 +18,13 @@ use crate::native::{
 };
 
 use super::{
-    collect_capacity, fetch::ENV_CURL_OVERRIDE, model::CAPACITY_SCHEMA_VERSION,
-    pick::pick_machine, project_report, render::render_text,
+    collect_capacity,
+    day::collect_day,
+    fetch::ENV_CURL_OVERRIDE,
+    model::CAPACITY_SCHEMA_VERSION,
+    pick::pick_machine,
+    project_report,
+    render::{render_day_text, render_text},
 };
 
 pub(crate) const COMMAND_CAPACITY: &str = "bob agents capacity";
@@ -35,12 +41,19 @@ pub(crate) fn capacity_command() -> ClapCommand {
              contacting any gateway; --refresh ignores the 20 seconds while \
              still sharing an in-flight fetch. A machine that does not answer \
              is reported as a row, never as an error; a cached reading stays \
-             live for three minutes before turning stale. See \
-             docs/agents.md#capacity.",
+             live for three minutes before turning stale. With --day, \
+             ask every machine for one recorded day instead (GET \
+             /api/v1/capacity/days) and report the fleet's percent of \
+             capacity in use, queued agents, and queue minutes; the day is \
+             partial unless it has ended and every machine without \
+             `sleeps: true` measured at least 75% of it. --day never reads \
+             or writes the cache. See docs/agents.md#capacity.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob agents capacity\n  \
+             bob agents capacity -d 2026-12-30\n  \
+             bob agents capacity -d 2026-12-30 -f json\n  \
              bob agents capacity -r\n  \
              bob agents capacity -f json\n\n\
              Environment:\n  \
@@ -48,17 +61,26 @@ pub(crate) fn capacity_command() -> ClapCommand {
              (default: curl on PATH)\n  \
              BOB_CONFIG_FILE  Config file; agents.machines lists machines \
              and gateway URLs\n  \
-             BOB_NOW          UTC or local datetime override for cache and \
-             staleness checks\n  \
+             BOB_NOW          UTC or local datetime override for cache, \
+             staleness, and finished-day checks\n  \
              NO_COLOR         Disable colored output\n  \
              XDG_STATE_HOME   Cache directory base (default ~/.local/state)\n\n\
              Exit codes:\n  \
-             0  reported (including no configured machines, or machines that \
-             did not answer)\n  \
+             0  reported (including no configured machines, machines that \
+             did not answer, or a partial day)\n  \
              2  usage error, or a malformed agents.machines configuration\n\n\
              See docs/agents.md#capacity."
         ))
         .disable_help_flag(true)
+        .arg(
+            Arg::new("day")
+                .long("day")
+                .short('d')
+                .value_name("DAY")
+                .value_parser(parse_day)
+                .conflicts_with("refresh")
+                .help("Report one recorded day (YYYY-MM-DD) for the fleet"),
+        )
         .arg(format_arg())
         .arg(help_arg())
         .arg(
@@ -68,6 +90,14 @@ pub(crate) fn capacity_command() -> ClapCommand {
                 .action(ArgAction::SetTrue)
                 .help("Ignore the 20-second cache and fetch live readings"),
         )
+}
+
+/// A `--day` value, written exactly as `YYYY-MM-DD`.
+fn parse_day(raw: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .filter(|day| day.format("%Y-%m-%d").to_string() == raw)
+        .ok_or_else(|| "expected a date as YYYY-MM-DD".to_owned())
 }
 
 /// Run `bob agents capacity`.
@@ -93,6 +123,21 @@ pub(crate) fn run_capacity(args: Vec<OsString>) -> i32 {
     };
 
     let machines = settings.machines.configured().unwrap_or_default();
+    if let Some(&day) = matches.get_one::<NaiveDate>("day") {
+        let outcome = collect_day(machines, day);
+        if format == OutputFormat::Json {
+            let json = serde_json::to_string(&outcome.report)
+                .expect("capacity day report serializes to JSON");
+            println!("{json}");
+        } else {
+            print!(
+                "{}",
+                render_day_text(&outcome, machines, &Styler::detect())
+            );
+        }
+        return 0;
+    }
+
     let snapshot = collect_capacity(machines, refresh);
     let auto = pick_machine(
         &settings,

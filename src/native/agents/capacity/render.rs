@@ -1,4 +1,4 @@
-//! Human text rendering for `bob agents capacity`.
+//! Human text rendering for `bob agents capacity` and its `--day` report.
 //!
 //! Renders a colored table with each machine's hue, headline, small gauge bar,
 //! and detail/note column. Keeps every column aligned and clear when `NO_COLOR`
@@ -7,12 +7,21 @@
 use crate::native::{
     config::AgentMachine,
     pomodoro_homes::Hue,
+    stats::series::format_minutes,
     style::{display_width, is_unsafe_to_print, pad_right, Styler},
 };
 
-use super::model::{CapacityReport, MachineCapacityRow, Tone};
+use super::{
+    day::{DayMachineRow, DayMachineStatus, DayOutcome, DayStatus},
+    gauge::{self, Step},
+    model::{CapacityReport, MachineCapacityRow, Tone},
+};
 
 const GAUGE_WIDTH: usize = 8;
+
+/// The nearest 256-color codes to Mac Capture's ten free-share steps, from
+/// nearly full (red) to nearly all free (blue).
+const STEP_COLORS: [u8; 10] = [203, 209, 215, 179, 185, 149, 114, 79, 80, 75];
 
 /// Render `report` as a human-readable table.
 pub(crate) fn render_text(
@@ -80,6 +89,157 @@ pub(crate) fn render_text(
         ));
     }
     out
+}
+
+/// Render a `--day` report: one line for the fleet, then one per machine.
+pub(crate) fn render_day_text(
+    outcome: &DayOutcome,
+    machines: &[AgentMachine],
+    styler: &Styler,
+) -> String {
+    let report = &outcome.report;
+    let mut out = format!("{}  ", styler.bold(&report.day));
+    let gauge = report
+        .percent
+        .and_then(|_| gauge::gauge(outcome.used, outcome.limit));
+    match gauge {
+        Some(gauge) => {
+            out.push_str(&paint_step(
+                gauge.step,
+                &format!("{} in use", gauge::display(report.percent)),
+                styler,
+            ));
+            let filled = (gauge.fill * GAUGE_WIDTH as f64).round() as usize;
+            out.push_str("  ");
+            out.push_str(&paint_step(
+                gauge.step,
+                &"\u{2588}".repeat(filled),
+                styler,
+            ));
+            out.push_str(&styler.dim(&"\u{2500}".repeat(GAUGE_WIDTH - filled)));
+        }
+        None => out.push_str(&styler.dim("\u{2013} in use")),
+    }
+    if let (Some(queued), Some(minutes)) = (report.queued, report.queue_minutes)
+    {
+        out.push_str("  ");
+        out.push_str(&queue_words(queued, minutes));
+    }
+    if report.status == DayStatus::Partial {
+        out.push_str("  ");
+        out.push_str(&styler.orange(&format!(
+            "\u{26a0} partial day: {}",
+            partial_reason(outcome, machines)
+        )));
+    }
+    out.push('\n');
+
+    if report.machines.is_empty() {
+        out.push_str("No machines configured in agents.machines.\n");
+        return out;
+    }
+    let name_width = report
+        .machines
+        .iter()
+        .map(|row| display_width(&row.name))
+        .max()
+        .unwrap_or(0);
+    for (row, machine) in report.machines.iter().zip(machines) {
+        out.push_str(&render_day_row(row, machine, name_width, styler));
+        out.push('\n');
+    }
+    out
+}
+
+fn render_day_row(
+    row: &DayMachineRow,
+    machine: &AgentMachine,
+    name_width: usize,
+    styler: &Styler,
+) -> String {
+    let dot = styler.xterm256(machine.color.xterm(), "\u{25cf}");
+    let name = pad_right(&row.name, name_width);
+    let name = if row.percent.is_some() {
+        styler.bold(&name)
+    } else {
+        styler.dim(&name)
+    };
+    let percent = format!("{:>4}", gauge::display(row.percent));
+    let percent = match row.step {
+        Some(step) => paint_step(step, &percent, styler),
+        None => styler.dim(&percent),
+    };
+
+    let mut parts = Vec::new();
+    if let Some(share) = row.measured_share {
+        parts.push(format!("{:.0}% measured", share * 100.0));
+    }
+    if let (Some(queued), Some(minutes)) = (row.queued, row.queue_minutes) {
+        parts.push(queue_words(queued, minutes));
+    }
+    if let Some(note) = &row.note {
+        let note = sanitize(note);
+        parts.push(if machine.sleeps {
+            styler.dim(&note)
+        } else {
+            styler.orange(&note)
+        });
+    }
+    if machine.sleeps {
+        parts.push(styler.dim("sleeps"));
+    }
+    let separator = format!(" {} ", styler.dim("\u{b7}"));
+    format!("{dot} {name}  {percent}  {}", parts.join(&separator))
+}
+
+/// `44 queued · 2h 55m avg wait`, or just `0 queued`.
+fn queue_words(queued: u64, minutes: u64) -> String {
+    if queued == 0 {
+        return "0 queued".to_owned();
+    }
+    // Ties up, without overflowing on an absurd total.
+    let average =
+        minutes / queued + u64::from(minutes % queued >= queued - queued / 2);
+    let average = i64::try_from(average).unwrap_or(i64::MAX);
+    format!(
+        "{queued} queued \u{b7} {} avg wait",
+        format_minutes(average)
+    )
+}
+
+/// Why a day is partial, naming the machines that are needed and not `ok`.
+fn partial_reason(outcome: &DayOutcome, machines: &[AgentMachine]) -> String {
+    if !outcome.finished {
+        return "the day is not finished".to_owned();
+    }
+    let needed: Vec<String> = outcome
+        .report
+        .machines
+        .iter()
+        .zip(machines)
+        .filter(|(row, machine)| {
+            !machine.sleeps && row.status != DayMachineStatus::Ok
+        })
+        .map(|(row, _)| format!("{} {}", row.name, row.status.as_str()))
+        .collect();
+    if needed.is_empty() {
+        "nothing was measured".to_owned()
+    } else {
+        needed.join(", ")
+    }
+}
+
+fn paint_step(step: Step, text: &str, styler: &Styler) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    match step {
+        Step::Free(step) => {
+            let color = STEP_COLORS[usize::from(step).min(9)];
+            styler.xterm256(color, text)
+        }
+        Step::Full => styler.paint("38;5;160;1", text),
+    }
 }
 
 fn paint_dot(row: &MachineCapacityRow, styler: &Styler) -> String {

@@ -87,6 +87,8 @@ pub(crate) struct AgentMachine {
     pub(crate) gateway_url: Option<String>,
     /// Whether automatic picks may use this machine. Defaults to true.
     pub(crate) capacity_pacing: bool,
+    /// Its absence is normal, so a recorded day without it can be complete.
+    pub(crate) sleeps: bool,
 }
 
 impl AgentMachine {
@@ -484,6 +486,7 @@ fn parse_machine_rows(
                 ));
             }
         };
+        let sleeps = parse_machine_sleeps(row, &path_display)?;
         names.push(slug.clone());
         machines.push(AgentMachine {
             name: slug,
@@ -493,10 +496,25 @@ fn parse_machine_rows(
             key,
             gateway_url,
             capacity_pacing,
+            sleeps,
         });
     }
     require_one_machine_per_host(&machines, &path_display)?;
     Ok(machines)
+}
+
+/// `agents.machines[].sleeps`: `true` or `false`, and `false` when unset.
+fn parse_machine_sleeps(
+    row: &serde_yaml::Mapping,
+    path_display: &str,
+) -> Result<bool, String> {
+    match row.get("sleeps") {
+        None | Some(serde_yaml::Value::Null) => Ok(false),
+        Some(serde_yaml::Value::Bool(sleeps)) => Ok(*sleeps),
+        Some(_) => Err(format!(
+            "agents.machines[].sleeps in {path_display} must be true or false"
+        )),
+    }
 }
 
 /// `agents.machines[].hosts`: hostnames, compared as slugs like every other
@@ -890,6 +908,7 @@ agents:
       label: rendezvous server
       color: orange
       key: p
+      sleeps: true
 "
     }
 
@@ -972,6 +991,8 @@ agents:
         assert_eq!(machines[1].color, Hue::Orange);
         assert_eq!(machines[1].key, Some('p'));
         assert_eq!(machines[1].gateway_url, None);
+        assert!(!machines[0].sleeps);
+        assert!(machines[1].sleeps);
         assert_eq!(config.writer.host(), Some("athena"));
     }
 
@@ -989,6 +1010,7 @@ agents:
             "agents:\n  writer: athena\n  machines:\n    - name: apollo\n      label: other\n      color: orange\n",
             "agents:\n  folder: bots\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      gateway_url: 3\n",
             "agents:\n  folder: bots\n  machines:\n    - name: athena\n      hosts: server\n      label: home\n      color: blue\n",
+            "agents:\n  folder: bots\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      sleeps: often\n",
         ] {
             let config = parse(text).expect(text);
             let MachinesPin::Invalid(message) = &config.machines else {

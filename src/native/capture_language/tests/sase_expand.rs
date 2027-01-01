@@ -273,6 +273,7 @@ fn hosts() -> crate::native::config::AgentsConfig {
         key: None,
         gateway_url: None,
         capacity_pacing: true,
+        sleeps: false,
     };
     crate::native::config::AgentsConfig {
         machines: MachinesPin::Configured(vec![

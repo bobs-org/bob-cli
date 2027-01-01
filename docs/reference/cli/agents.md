@@ -268,11 +268,14 @@ See docs/agents.md.
 Show free agent room on every configured machine
 
 ```text title="bob agents capacity --help"
-Ask every configured machine in agents.machines how many more default-weight agents it can start now, querying each machine's gateway_url (GET /api/v1/capacity) in parallel. Needs no vault. A host-local cache younger than 20 seconds is served without contacting any gateway; --refresh ignores the 20 seconds while still sharing an in-flight fetch. A machine that does not answer is reported as a row, never as an error; a cached reading stays live for three minutes before turning stale. See docs/agents.md#capacity.
+Ask every configured machine in agents.machines how many more default-weight agents it can start now, querying each machine's gateway_url (GET /api/v1/capacity) in parallel. Needs no vault. A host-local cache younger than 20 seconds is served without contacting any gateway; --refresh ignores the 20 seconds while still sharing an in-flight fetch. A machine that does not answer is reported as a row, never as an error; a cached reading stays live for three minutes before turning stale. With --day, ask every machine for one recorded day instead (GET /api/v1/capacity/days) and report the fleet's percent of capacity in use, queued agents, and queue minutes; the day is partial unless it has ended and every machine without `sleeps: true` measured at least 75% of it. --day never reads or writes the cache. See docs/agents.md#capacity.
 
 Usage: bob agents capacity [OPTIONS]
 
 Options:
+  -d, --day <DAY>
+          Report one recorded day (YYYY-MM-DD) for the fleet
+
   -f, --format <FORMAT>
           Output format: text or json
 
@@ -287,18 +290,20 @@ Options:
 
 Examples:
   bob agents capacity
+  bob agents capacity -d 2026-12-30
+  bob agents capacity -d 2026-12-30 -f json
   bob agents capacity -r
   bob agents capacity -f json
 
 Environment:
   BOB_AGENTS_CURL  Replace curl for gateway requests (default: curl on PATH)
   BOB_CONFIG_FILE  Config file; agents.machines lists machines and gateway URLs
-  BOB_NOW          UTC or local datetime override for cache and staleness checks
+  BOB_NOW          UTC or local datetime override for cache, staleness, and finished-day checks
   NO_COLOR         Disable colored output
   XDG_STATE_HOME   Cache directory base (default ~/.local/state)
 
 Exit codes:
-  0  reported (including no configured machines, or machines that did not answer)
+  0  reported (including no configured machines, machines that did not answer, or a partial day)
   2  usage error, or a malformed agents.machines configuration
 
 See docs/agents.md#capacity.

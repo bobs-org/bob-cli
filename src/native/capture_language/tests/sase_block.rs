@@ -107,6 +107,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             key: Some('t'),
             gateway_url: None,
             capacity_pacing: true,
+            sleeps: false,
         },
         AgentMachine {
             name: "apollo".into(),
@@ -116,6 +117,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             key: Some('p'),
             gateway_url: None,
             capacity_pacing: true,
+            sleeps: false,
         },
     ];
     let agents = crate::native::config::AgentsConfig {
@@ -266,6 +268,7 @@ fn an_old_machine_name_addresses_its_row() {
         key: None,
         gateway_url: None,
         capacity_pacing: true,
+        sleeps: false,
     };
     let pin = MachinesPin::Configured(vec![
         machine("athena", &[], Hue::Blue),

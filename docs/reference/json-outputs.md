@@ -240,11 +240,11 @@ answers include top-level `agent_wait_labels[]`).
 | `bob agents list`, `show` | `agents[]` or one `agent_note` with `owner`, `owned` (`host` stays the hostname), evidence, timeline, `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`, `agent_count`; `show` has [`saved_recipe`](../agents.md#saved-block) and [`contributions[]`](../agents.md#contributions-json). |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Bind reports task link and lane; update reports state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
-| `bob agents capacity` | `now`, ordered [`machines[]`](../agents.md#capacity-json), optional [`auto`](../agents.md#capacity-pacing). |
+| `bob agents capacity` | `now`, ordered [`machines[]`](../agents.md#capacity-json), optional [`auto`](../agents.md#capacity-pacing); `-d` gives [one day](../agents.md#capacity-day). |
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, and `task_left_open: "gmail"` only when it leaves a [Gmail Task](../agents.md#accept-email) open. `redo` adds `change_request`. |
 
-Each request includes a boolean `eligible`. `snapshot.reqs[].created_at`
+Each request has boolean `eligible`. `snapshot.reqs[].created_at`
 requires a valid creation minute. Area and project entries in
 `parent_chain[]` include
 [`agent_instructions`](../agents.md#agent-instructions)
@@ -267,8 +267,8 @@ indexed from zero.
 
 ### Agent request snapshots
 
-Schemas 2 and later add five fields to each [request snapshot](../agents.md#requests).
-The original `title`, `reqs`, `notes`, and `images` keep their formats and ordering.
+Schemas 2+ add five fields to each [request snapshot](../agents.md#requests).
+The original `title`, `reqs`, `notes`, and `images` keep formats and ordering.
 
 - `title_parts` holds the task title as inline parts.
 - `rows` holds authored content in document order. Each row has an `id`

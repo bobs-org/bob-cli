@@ -329,6 +329,7 @@ mod tests {
                     key: None,
                     gateway_url: None,
                     capacity_pacing: true,
+                    sleeps: false,
                 },
                 AgentMachine {
                     name: "apollo".to_owned(),
@@ -338,6 +339,7 @@ mod tests {
                     key: None,
                     gateway_url: None,
                     capacity_pacing: true,
+                    sleeps: false,
                 },
             ]),
         }
