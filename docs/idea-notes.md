@@ -197,7 +197,17 @@ problem, or a block ID that both notes use.
 
 ## In Obsidian
 
-The plugins treat a project and its idea note as one project:
+The plugins show a parked task as its owner's:
+
+- Lane and Today walk toasts, the `((` picker, and the Depends on, Blocks, and
+  link pickers name its note `sase › ideas`. Links they write name the real
+  note.
+- Tasks of the other note come right after this note's own in those pickers,
+  from either side of the pair. An empty filter lists them too.
+- The review interval is the owner's `task_refresh`.
+- The `=` settings editor works with and without an *Idea note* row from `bob`.
+
+They also treat a project and its idea note as one project:
 
 - A change to what `^prj` waits for, or to its date, blocks or frees the parked
   tasks in the same gesture. The notice counts them as parked tasks.
