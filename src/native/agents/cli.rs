@@ -144,8 +144,8 @@ pub(crate) fn update_command() -> ClapCommand {
              request orders generations by --request instead of the run \
              key. Within one run, a terminal state never returns to \
              running, except when --origin dispatch passes --resume AGENT \
-             to move a failed run back to an active state for the same \
-             request (clearing ended_at, reason, and the old result and \
+             to move a failed run, or one declined without an outcome, back \
+             to an active state for the same request (clearing ended_at, reason, and the old result and \
              recording who resumed it). --host, --model, --project, \
              --launched-at, and --ended-at correct the run facts toward \
              what the host saw. --origin dispatch (checked against the \
@@ -399,9 +399,9 @@ pub(crate) fn update_command() -> ClapCommand {
                 .short('U')
                 .value_name("AGENT")
                 .help(
-                    "Resume a failed run to an active state for the same \
-                     request; clears ended_at, reason, and result, and names \
-                     the resuming agent",
+                    "Resume a failed run, or one declined without an outcome, \
+                     to an active state for the same request; clears ended_at, \
+                     reason, and result, and names the resuming agent",
                 ),
         )
         .arg(
@@ -2170,7 +2170,8 @@ fn resume_refusal_error(
         ResumeRefusal::TerminalTarget(state) => AgentsError::refused(
             "invalid_value",
             format!(
-                "--resume only moves a failed run to an active state, not `{}`",
+                "--resume only moves a failed run, or one declined without \
+                 an outcome, to an active state, not `{}`",
                 state.as_str()
             ),
         ),
@@ -2208,14 +2209,23 @@ fn resume_refusal_error(
         ResumeRefusal::Dropped => AgentsError::refused(
             "state_conflict",
             format!(
-                "{path} is `dropped` and cannot be resumed; only `failed` \
-                 may be resumed"
+                "{path} is `dropped` and cannot be resumed; only `failed`, \
+                 or `declined` without an outcome, may be resumed"
+            ),
+        ),
+        ResumeRefusal::DeclinedWithOutcome => AgentsError::refused(
+            "state_conflict",
+            format!(
+                "{path} is `declined` with an outcome, so its agent declined \
+                 the task and it cannot be resumed; --resume only applies to \
+                 a run declined without an outcome"
             ),
         ),
         ResumeRefusal::WrongState(state) => AgentsError::refused(
             "state_conflict",
             format!(
-                "{path} is `{}`; --resume only applies to a `failed` note",
+                "{path} is `{}`; --resume only applies to a `failed` note, \
+                 or a `declined` one without an outcome",
                 state.as_str()
             ),
         ),

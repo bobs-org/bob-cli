@@ -244,8 +244,10 @@ dispatch` on the [writer](#writer-pin) host; any other update refuses it
 with `reserved_state`, as it refuses `accepted`. `accepted` is written only
 by [accept](#accept), never by `update`. Within one run a terminal state
 never returns to an active one (`state_regression`), except when `-O dispatch`
-passes `--resume AGENT` to move `failed` back to an active state for the same
-request; a terminal state may still settle into another terminal state.
+passes `--resume AGENT` to move `failed`, or `declined` without an `outcome`,
+back to an active state for the same request; a terminal state may still settle
+into another terminal state. A `declined` run with an `outcome` was declined by
+its agent and stays declined.
 
 ## Body {#body}
 
@@ -425,7 +427,7 @@ under the vault lock, with an atomic write, and never commits:
 | `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
 | `-F ID`, `--for-bead` | `for_bead`, the ID of [another bead](#for-bead) the run works on (1–128 of `A–Za-z0-9._:-`); empty clears it. A changed or cleared ID also clears `for_bead_state`, unless the update sets that too |
 | `-L`, `--log-settled` | `log_settled_at`, the time of this update. Only on a [logged](#logged) note, else `invalid_value`. The first time stands, so a repeat changes nothing. It works in every state, also `dropped`, and adds no timeline entry |
-| `-U AGENT`, `--resume` | Resumes a `failed` dispatch run back to an active state (`claimed`, `queued`, `held`, `running`, or `needs_you`) for the same `-q` request. Refuses without `-O dispatch`, on a non-owning machine, from any other state, for another request, or on a [logged](#logged), dropped, replaced (`next`), or redo-pending (`change_request`) note. Clears `ended_at`, `reason`, `outcome`, `summary`, `verify`, `evidence`, `host_outcome`, `host_commits`, and `host_artifacts`, and appends one `<state>[ (<reason>)] · resumed by <AGENT>` timeline entry. Repeating it for the same agent and state changes nothing |
+| `-U AGENT`, `--resume` | Resumes a `failed` dispatch run, or one `declined` without an `outcome` (such as a plan committed without its coder), back to an active state (`claimed`, `queued`, `held`, `running`, or `needs_you`) for the same `-q` request. Refuses without `-O dispatch`, on a non-owning machine, from any other state, on a `declined` note with an `outcome`, for another request, or on a [logged](#logged), dropped, replaced (`next`), or redo-pending (`change_request`) note. Clears `ended_at`, `reason`, `outcome`, `summary`, `verify`, `evidence`, `host_outcome`, `host_commits`, and `host_artifacts`, and appends one `<state>[ (<reason>)] · resumed by <AGENT>` timeline entry. Repeating it for the same agent and state changes nothing |
 | `-B STATE`, `--for-bead-state` | Sets `for_bead_state` to `working`, `closed`, `closed_elsewhere`, or `open`. An empty value clears it. The note must have a `for_bead` after the update |
 
 The [task change](#task-changes) and [bead](#for-bead) options add no timeline
@@ -1969,7 +1971,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |
 | `agent_note_damaged` | 2 | Missing identity keys or damaged markers |
 | `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
-| `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, `--expect-state` no longer matches, or `update --resume` on a dropped, replaced (`next`), or non-`failed` note |
+| `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, `--expect-state` no longer matches, or `update --resume` on a dropped or replaced (`next`) note, a `declined` note with an `outcome`, or a note in any other state but `failed` or `declined` |
 | `run_log_off` | 2 | `drop --log` without [`agents.run_log`](reference/configuration.md#agents) |
 | `run_manual` | 2 | `drop --log` on a run that was bound by hand |
 | `run_not_started` | 2 | `drop --log` on a run that never started |

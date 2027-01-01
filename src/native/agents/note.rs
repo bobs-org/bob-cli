@@ -1019,14 +1019,18 @@ pub(crate) enum ResumeRefusal {
     RedoPending { id: String },
     /// The note is `dropped`, which never resumes.
     Dropped,
-    /// The note is in a state other than `failed` (and is not a repeat of
-    /// the same resume).
+    /// The note is `declined` with an agent's `outcome`: the agent declined
+    /// the task.
+    DeclinedWithOutcome,
+    /// The note is in a state other than `failed` or `declined` (and is not
+    /// a repeat of the same resume).
     WrongState(AgentState),
 }
 
 enum ResumeAction {
     None,
-    /// Transitioning from `failed` to an active state under this inert name.
+    /// Transitioning from `failed`, or from `declined` without an outcome,
+    /// to an active state under this inert name.
     Resume(String),
     /// Repeating the exact same resume while already in the target state.
     Repeat,
@@ -1141,7 +1145,7 @@ pub(crate) fn apply_update(
             });
         }
         if matches!(resume, ResumeAction::Resume(_)) {
-            clear_failed_result(&mut note);
+            clear_previous_result(&mut note);
         }
         if let Some(next) = next {
             note.facts.state = next;
@@ -1223,7 +1227,7 @@ pub(crate) fn apply_update(
             }
         });
         if let ResumeAction::Resume(who) = &resume {
-            let head = head.expect("resuming changes state from failed");
+            let head = head.expect("resuming leaves a terminal state");
             let entry = match &event {
                 Some(event) => format!(
                     "{head}{ENTRY_SEPARATOR}{RESUMED_BY_PREFIX}{who}{ENTRY_SEPARATOR}{event}"
@@ -1333,6 +1337,13 @@ fn validate_resume(
     }
     match note.facts.state {
         AgentState::Failed => Ok(ResumeAction::Resume(who)),
+        // Without an outcome, no agent returned that it declined the task.
+        AgentState::Declined if note.facts.outcome.is_none() => {
+            Ok(ResumeAction::Resume(who))
+        }
+        AgentState::Declined => Err(UpdateError::ResumeRefused(
+            ResumeRefusal::DeclinedWithOutcome,
+        )),
         AgentState::Dropped => {
             Err(UpdateError::ResumeRefused(ResumeRefusal::Dropped))
         }
@@ -1348,9 +1359,9 @@ fn validate_resume(
     }
 }
 
-/// Clear the previous failure's end time, reason, and result before applying
-/// the resumed run's facts. What other agents contributed still holds.
-fn clear_failed_result(note: &mut AgentNote) {
+/// Clear the previous run's end time, reason, and result before applying the
+/// resumed run's facts. What other agents contributed still holds.
+fn clear_previous_result(note: &mut AgentNote) {
     note.facts.ended_at = None;
     note.facts.reason = None;
     note.facts.outcome = None;

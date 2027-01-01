@@ -1308,6 +1308,17 @@ fn resume_is_visible_in_help_and_guarded_end_to_end() {
     assert_success(&help);
     let help_text = stdout(&help);
     assert!(help_text.contains("-U, --resume <AGENT>"), "{help_text}");
+    // Callers probe the option help for this phrase to learn that a declined
+    // run without an outcome resumes; clap may wrap it.
+    let unwrapped = help_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let option_help = unwrapped
+        .split("-U, --resume <AGENT>")
+        .nth(1)
+        .expect("resume option help");
+    assert!(
+        option_help.contains("declined without an outcome"),
+        "{help_text}"
+    );
 
     let run_update = |args: &[&str]| {
         let mut all = vec!["-O", "dispatch", "-q", REQUEST];

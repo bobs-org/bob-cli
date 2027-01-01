@@ -1603,7 +1603,6 @@ fn resume_refuses_every_guarded_violation_and_leaves_plain_updates_unchanged() {
         AgentState::NeedsYou,
         AgentState::Review,
         AgentState::ReviewThin,
-        AgentState::Declined,
         AgentState::Unknown,
         AgentState::Accepted,
     ] {
@@ -1656,6 +1655,152 @@ fn resume_refuses_every_guarded_violation_and_leaves_plain_updates_unchanged() {
         UpdateError::ResumeRefused(ResumeRefusal::WrongState(
             AgentState::Running
         ))
+    );
+}
+
+/// A dispatch note declined without any agent's return, as when a plan was
+/// committed without starting its coder.
+fn coderless_declined_note() -> String {
+    let running = apply(
+        &claimed(),
+        &UpdateRequest {
+            state: Some(AgentState::Running),
+            facts: RunFacts {
+                launched_at: Some("2026-12-15T10:03:00-05:00".to_owned()),
+                ..RunFacts::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:05",
+    );
+    apply(
+        &running,
+        &UpdateRequest {
+            state: Some(AgentState::Declined),
+            reason: Some("plan committed without coder".to_owned()),
+            facts: RunFacts {
+                ended_at: Some("2026-12-15T10:20:30-05:00".to_owned()),
+                host_outcome: Some(HostOutcome::Completed),
+                host_commits: Some(1),
+                host_artifacts: Some(1),
+                ..RunFacts::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:21",
+    )
+}
+
+#[test]
+fn resume_moves_a_run_declined_without_an_outcome_and_repeats_cleanly() {
+    let declined = coderless_declined_note();
+    assert_eq!(facts(&declined).state, AgentState::Declined);
+    assert_eq!(facts(&declined).outcome, None);
+
+    // Without --resume it is still a regression.
+    assert_eq!(
+        apply_update(
+            &declined,
+            &UpdateRequest {
+                state: Some(AgentState::Running),
+                ..dispatch()
+            },
+            &clock("2026-12-15 10:35"),
+        )
+        .expect_err("regression"),
+        UpdateError::Regression {
+            from: AgentState::Declined,
+            to: AgentState::Running,
+        }
+    );
+
+    let req = resume_request(AgentState::Running, "coder-2");
+    let first = apply_update(&declined, &req, &clock("2026-12-15 10:35"))
+        .expect("resume");
+    assert!(first.changed);
+    assert_eq!(first.state_before, AgentState::Declined);
+    assert_eq!(first.events_added, 1);
+    let note = &first.note;
+    assert_eq!(note.facts.state, AgentState::Running);
+    assert_eq!(note.facts.ended_at, None);
+    assert_eq!(note.facts.reason, None);
+    assert_eq!(note.facts.host_outcome, None);
+    assert_eq!(note.facts.host_commits, None);
+    assert_eq!(note.facts.host_artifacts, None);
+    assert_eq!(
+        note.timeline.last().expect("timeline entry").text(),
+        "running · resumed by coder-2"
+    );
+
+    let again = apply_update(&first.text, &req, &clock("2026-12-15 10:40"))
+        .expect("repeat");
+    assert!(!again.changed);
+    assert_eq!(again.events_added, 0);
+    assert_eq!(again.text, first.text);
+}
+
+#[test]
+fn resume_refuses_a_declined_run_that_returned_or_is_closed_off() {
+    let declined = coderless_declined_note();
+    let at = clock("2026-12-15 10:35");
+    let refusal = |text: &str| {
+        apply_update(text, &resume_request(AgentState::Running, "coder-2"), &at)
+            .expect_err("refused")
+    };
+
+    // The agent itself declined the task.
+    let returned = apply(
+        &declined,
+        &UpdateRequest {
+            outcome: Some(AgentOutcome::Declined),
+            ..dispatch()
+        },
+        "2026-12-15 10:22",
+    );
+    assert_eq!(facts(&returned).outcome.as_deref(), Some("declined"));
+    assert_eq!(
+        refusal(&returned),
+        UpdateError::ResumeRefused(ResumeRefusal::DeclinedWithOutcome)
+    );
+
+    let logged = declined.replacen(
+        "\n---\n<!--",
+        "\nlogged_at: \"2026-12-15T10:22:00-05:00\"\nlogged_state: declined\n---\n<!--",
+        1,
+    );
+    assert_eq!(
+        refusal(&logged),
+        UpdateError::ResumeRefused(ResumeRefusal::Logged {
+            logged_at: "2026-12-15T10:22:00-05:00".to_owned(),
+        })
+    );
+
+    let dropped = apply(
+        &declined,
+        &UpdateRequest {
+            state: Some(AgentState::Dropped),
+            ..dispatch()
+        },
+        "2026-12-15 10:22",
+    );
+    assert_eq!(
+        refusal(&dropped),
+        UpdateError::ResumeRefused(ResumeRefusal::Dropped)
+    );
+
+    let replaced = apply(
+        &declined,
+        &UpdateRequest {
+            next: Some("sase-k3-2".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:22",
+    );
+    assert_eq!(
+        refusal(&replaced),
+        UpdateError::ResumeRefused(ResumeRefusal::Replaced {
+            next: "sase-k3-2".to_owned(),
+        })
     );
 }
 
