@@ -85,8 +85,7 @@ fn build_label_graph(
     let note_index = NoteIndex::from_paths(
         files.iter().map(|file| file.relative_path.clone()),
     );
-    let contexts: Vec<ProjectContext> =
-        files.iter().map(ProjectContext::for_note).collect();
+    let contexts = ProjectContext::for_notes(&files, &note_index);
     let reasons: Vec<ProjectBlockReasons> = files
         .iter()
         .map(|_| ProjectBlockReasons::default())
@@ -457,12 +456,13 @@ fn is_project_internal(
     };
     // A resident waiting on its own project task, or on a project
     // descendant's `^prj`.
+    let dependent_project = graph.tree.project_file(*dependent_file);
     if graph.contexts[*dependent_file].is_resident(dependent_task)
         && graph.tree.is_project_task(*target_file, target_task)
-        && (*target_file == *dependent_file
+        && (*target_file == dependent_project
             || graph
                 .tree
-                .descendants(*dependent_file)
+                .descendants(dependent_project)
                 .contains(target_file))
     {
         return true;

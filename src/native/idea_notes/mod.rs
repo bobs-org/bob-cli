@@ -28,7 +28,7 @@ use super::{
         frontmatter_scalar, frontmatter_value, parse_frontmatter,
         wikilink_path_target, FrontmatterScalar,
     },
-    vault_links::{LinkResolution, VaultLinkResolver},
+    vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
 
 mod locate;
@@ -130,6 +130,65 @@ impl PairSource for DiskPairs<'_> {
         let contents = fs::read_to_string(self.root.join(path)).ok()?;
         Some(PairFacts::parse(&contents))
     }
+}
+
+/// Notes a caller already holds in memory.
+struct HeldPairs<'a> {
+    notes: BTreeMap<&'a Path, &'a str>,
+    index: &'a NoteIndex,
+}
+
+impl PairSource for HeldPairs<'_> {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        self.index.resolve_detailed(Some(current), target)
+    }
+
+    fn facts(&self, path: &Path) -> Option<PairFacts> {
+        self.notes.get(path).map(|text| PairFacts::parse(text))
+    }
+}
+
+/// The owner of every idea note among `notes` whose owner is there too.
+/// Without an `index`, links resolve among `notes` alone.
+pub(crate) fn owners_among<'a>(
+    notes: impl IntoIterator<Item = (&'a Path, &'a str)>,
+    index: Option<&NoteIndex>,
+) -> BTreeMap<PathBuf, PathBuf> {
+    let notes: BTreeMap<&Path, &str> = notes.into_iter().collect();
+    // Most vaults and most batches have no idea note, and then nothing is
+    // parsed and no index is built.
+    let idea_notes: Vec<&Path> = notes
+        .iter()
+        .filter(|(_, text)| {
+            mentions_idea_notes(text.as_bytes())
+                && PairFacts::parse(text).side == Side::IdeaNote
+        })
+        .map(|(note, _)| *note)
+        .collect();
+    if idea_notes.is_empty() {
+        return BTreeMap::new();
+    }
+    let among;
+    let index = match index {
+        Some(index) => index,
+        None => {
+            among = NoteIndex::from_paths(
+                notes.keys().map(|note| note.to_path_buf()),
+            );
+            &among
+        }
+    };
+    let source = HeldPairs { notes, index };
+    idea_notes
+        .into_iter()
+        .filter_map(|note| Some((note.to_path_buf(), owner_of(&source, note)?)))
+        .collect()
+}
+
+/// Whether a note's bytes can belong to a pair at all: both the type and the
+/// owner's key are spelled this way.
+pub(crate) fn mentions_idea_notes(bytes: &[u8]) -> bool {
+    memchr::memmem::find(bytes, PROPERTY.as_bytes()).is_some()
 }
 
 /// The area or project whose tasks `note` holds. `None` when `note` is not an

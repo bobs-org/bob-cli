@@ -29,6 +29,9 @@ pub(super) struct NoteGraphFacts {
     pub(super) tasks: Vec<TaskGraphFacts>,
     /// Block IDs that name exactly one task here.
     pub(super) unique_ids: HashSet<String>,
+    /// Open tasks that wait with the `^prj` of this note, or of its owner
+    /// when this is an idea note.
+    pub(super) residents: Vec<String>,
     pub(super) project: Option<ProjectGraphFacts>,
 }
 
@@ -41,11 +44,10 @@ pub(super) struct TaskGraphFacts {
     pub(super) links: Vec<DependencyLink>,
 }
 
-/// A recognised project note's own task and the tasks that wait with it.
+/// A recognised project note's own task.
 pub(super) struct ProjectGraphFacts {
     pub(super) block_id: String,
     pub(super) tagged_blocked: bool,
-    pub(super) residents: Vec<String>,
 }
 
 impl NoteGraphFacts {
@@ -90,25 +92,6 @@ impl NoteGraphFacts {
                 links,
             });
         }
-        Self {
-            text: text.to_string(),
-            tasks,
-            unique_ids,
-            project: ProjectGraphFacts::read(
-                path, relative, text, &lines, settings,
-            ),
-        }
-    }
-}
-
-impl ProjectGraphFacts {
-    fn read(
-        path: &Path,
-        relative: &Path,
-        text: &str,
-        lines: &[&str],
-        settings: &note_tasks::NoteTaskSettings,
-    ) -> Option<Self> {
         let file = task_status_hooks::FileScan {
             path: path.to_path_buf(),
             relative_path: relative.to_path_buf(),
@@ -116,6 +99,31 @@ impl ProjectGraphFacts {
             tasks: task_status_hooks::parse_tasks(text, settings),
         };
         let context = ProjectContext::for_note(&file);
+        Self {
+            text: text.to_string(),
+            tasks,
+            unique_ids,
+            residents: file
+                .tasks
+                .iter()
+                .filter(|task| context.may_reside(task))
+                .filter_map(|task| task.block_id.clone())
+                .collect(),
+            project: ProjectGraphFacts::read(&file, &context, &lines),
+        }
+    }
+
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+impl ProjectGraphFacts {
+    fn read(
+        file: &task_status_hooks::FileScan,
+        context: &ProjectContext,
+        lines: &[&str],
+    ) -> Option<Self> {
         let own = file.tasks.get(context.project_task_index()?)?;
         Some(Self {
             block_id: own.block_id.clone()?,
@@ -123,12 +131,6 @@ impl ProjectGraphFacts {
                 .get(own.line_index)
                 .copied()
                 .is_some_and(has_prj_is_blocked_tag),
-            residents: file
-                .tasks
-                .iter()
-                .filter(|task| context.is_resident(task))
-                .filter_map(|task| task.block_id.clone())
-                .collect(),
         })
     }
 }

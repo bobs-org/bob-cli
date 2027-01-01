@@ -1075,6 +1075,7 @@ pub(super) fn plan_close_successors(
         planner,
         &predecessors,
     )?;
+    super::idea_pairs::add_partners(planner, bob_dir, &mut note_texts)?;
     let tasks_settings =
         crate::native::task_status_hooks::read_tasks_settings(bob_dir);
     // Trigger (c) preload: when C closed a sub-project's `^prj`, load
@@ -1105,6 +1106,7 @@ pub(super) fn plan_close_successors(
                 note_texts.push((parent, contents));
             }
         }
+        super::idea_pairs::add_partners(planner, bob_dir, &mut note_texts)?;
         note_index = Some(index);
     }
     let gate = engine::inspect_pull_ins(

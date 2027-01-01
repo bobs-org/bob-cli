@@ -8,6 +8,7 @@
 //! open Pomodoros (emptied entries go with them). Same-note targets refuse:
 //! a project cannot wait on its own tasks.
 
+use super::dependencies::{EditableNote, TargetTouch};
 use super::*;
 use crate::native::{
     capture_pomodoro_close::CloseVault,
@@ -25,17 +26,70 @@ pub(super) fn is_prj_dependent(block_id: &str) -> bool {
     block_id == "prj"
 }
 
-/// The recognised project context for an `&` dependent, with its
+/// The project an `&` dependent's `^prj` stands for, as its notes read
+/// before the write.
+pub(super) struct PrjProject {
+    pub(super) context: ProjectContext,
+    tasks: Vec<TaskLine>,
+    /// Its idea note, which holds its parked tasks.
+    pub(super) parked: Option<ParkedNote>,
+}
+
+pub(super) struct ParkedNote {
+    pub(super) relative: PathBuf,
+    pub(super) absolute: PathBuf,
+    residents: Vec<TaskLine>,
+}
+
+impl PrjProject {
+    pub(super) fn parked_note(&self) -> Option<&Path> {
+        self.parked.as_ref().map(|parked| parked.relative.as_path())
+    }
+
+    /// Whether `note` holds this project's own tasks.
+    pub(super) fn holds(&self, project: &Path, note: &Path) -> bool {
+        note == project || self.parked_note() == Some(note)
+    }
+
+    /// Every open resident, parked ones included.
+    pub(super) fn residents(&self) -> impl Iterator<Item = &TaskLine> {
+        self.tasks
+            .iter()
+            .filter(|task| self.context.is_resident(task))
+            .chain(self.parked.iter().flat_map(|parked| &parked.residents))
+    }
+}
+
+/// The open tasks of an idea note's text. Its owner's `^prj` is never here.
+fn parked_residents(
+    contents: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> Vec<TaskLine> {
+    let file = FileScan {
+        path: PathBuf::new(),
+        relative_path: PathBuf::new(),
+        contents: contents.to_string(),
+        tasks: task_status_hooks::parse_tasks(contents, settings),
+    };
+    let context = ProjectContext::for_note(&file);
+    let mut tasks = file.tasks;
+    tasks.retain(|task| context.may_reside(task));
+    tasks
+}
+
+/// The recognised project for an `&` dependent, with its
 /// pre-write task parse for commitment transfer. `None` for ordinary
 /// dependents and for `^prj` lines in notes the model does not
 /// recognise (terminal, daily, or ambiguous notes).
 pub(super) fn prj_context_for_dependent(
     ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
     dep_rel: &Path,
     dep_abs: &Path,
     contents: &str,
     dependent_block_id: &str,
-) -> Option<(ProjectContext, Vec<TaskLine>)> {
+) -> Option<PrjProject> {
     if !is_prj_dependent(dependent_block_id) {
         return None;
     }
@@ -50,7 +104,24 @@ pub(super) fn prj_context_for_dependent(
         return None;
     }
     let tasks = task_status_hooks::parse_tasks(contents, ctx.settings());
-    Some((context, tasks))
+    let parked =
+        super::idea_pairs::idea_note(planner, bob_dir, dep_rel, contents)
+            .and_then(|relative| {
+                let absolute = bob_dir.join(&relative);
+                let text = planner
+                    .peek_text(&absolute)
+                    .or_else(|| fs::read_to_string(&absolute).ok())?;
+                Some(ParkedNote {
+                    residents: parked_residents(&text, ctx.settings()),
+                    relative,
+                    absolute,
+                })
+            });
+    Some(PrjProject {
+        context,
+        tasks,
+        parked,
+    })
 }
 
 fn note_is_recognised_project(
@@ -92,11 +163,13 @@ fn target_is_descendant_of(
 }
 
 /// Refuse same-note and descendant targets for a `^prj` dependent
-/// (§13.6, PDG13): a project cannot wait on its own tasks or on a task
-/// inside one of its sub-projects. Only new links refuse; pre-existing
-/// hand-authored internal links stay on the line unprojected.
+/// (§13.6, PDG13): a project cannot wait on its own tasks, parked ones
+/// included, or on a task inside one of its sub-projects. Only new links
+/// refuse; pre-existing hand-authored internal links stay on the line
+/// unprojected.
 pub(super) fn refuse_internal_prj_targets(
     dep_rel: &Path,
+    parked: Option<&Path>,
     dep_desc: &str,
     prereqs: &[ResolvedPrerequisite],
     index: &NoteIndex,
@@ -107,6 +180,12 @@ pub(super) fn refuse_internal_prj_targets(
         if prereq.relative.as_path() == dep_rel {
             return Err(CaptureError::usage(format!(
                 "cannot add dependency for {dep_desc}: ^{block} lives in the same project note (inside this project); a project cannot wait on its own tasks",
+                block = prereq.block_id,
+            )));
+        }
+        if parked == Some(prereq.relative.as_path()) {
+            return Err(CaptureError::usage(format!(
+                "cannot add dependency for {dep_desc}: ^{block} lives in this project's idea note; a project cannot wait on its own tasks",
                 block = prereq.block_id,
             )));
         }
@@ -142,6 +221,7 @@ pub(super) struct InternalPrjDeproject {
 
 pub(super) fn deproject_internal_prj_links(
     dep_rel: &Path,
+    parked: Option<&Path>,
     merged: &mut [MergedMember],
     index: &NoteIndex,
     settings: &note_tasks::NoteTaskSettings,
@@ -154,7 +234,9 @@ pub(super) fn deproject_internal_prj_links(
         if member.projected_id.is_none() {
             continue;
         }
-        if member.identity.0 == here {
+        if member.identity.0 == here
+            || parked == Some(Path::new(&member.identity.0))
+        {
             member.projected_id = None;
             kept += 1;
             continue;
@@ -184,21 +266,14 @@ pub(super) fn deproject_internal_prj_links(
 /// Strongest pre-capture lane among `^prj` and its open residents (§13.4
 /// commitment transfer): each open prerequisite rises to at least this
 /// lane. Closed tasks and non-residents never contribute.
-pub(super) fn strongest_project_lane(
-    context: &ProjectContext,
-    tasks: &[TaskLine],
-) -> Option<u8> {
-    let mut best: Option<u8> = None;
-    for task in tasks {
-        let is_prj = task.block_id.as_deref() == Some("prj");
-        if !is_prj && !context.is_resident(task) {
-            continue;
-        }
-        if let Some(lane) = lane_for_status(task.status) {
-            best = Some(best.map_or(lane, |known: u8| known.max(lane)));
-        }
-    }
-    best
+pub(super) fn strongest_project_lane(project: &PrjProject) -> Option<u8> {
+    project
+        .tasks
+        .iter()
+        .filter(|task| is_prj_dependent(task.block_id.as_deref().unwrap_or("")))
+        .chain(project.residents())
+        .filter_map(|task| lane_for_status(task.status))
+        .max()
 }
 
 /// One staged resident edit: the resident id plus its rebuilt line.
@@ -218,8 +293,6 @@ pub(super) fn plan_resident_block(
     tasks: &[TaskLine],
     staged_lines: &[String],
 ) -> (Vec<ResidentEdit>, Vec<String>) {
-    let mut edits = Vec::new();
-    let mut residents = Vec::new();
     // The caller may have inserted or removed a Depends-On child before
     // these lines. Rebuild the project context from the text being edited
     // so its fenced-line indices describe the same line numbering.
@@ -230,10 +303,57 @@ pub(super) fn plan_resident_block(
         contents: staged_contents,
         tasks: tasks.to_vec(),
     });
-    for task in tasks {
-        if !staged_context.is_resident(task) {
-            continue;
+    plan_block_lines(
+        tasks.iter().filter(|task| staged_context.is_resident(task)),
+        staged_lines,
+    )
+}
+
+/// [`plan_resident_block`] for the project's idea note.
+pub(super) fn plan_parked_block(
+    contents: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> (Vec<ResidentEdit>, Vec<String>) {
+    let lines: Vec<String> = contents.lines().map(str::to_string).collect();
+    plan_block_lines(parked_residents(contents, settings).iter(), &lines)
+}
+
+/// Write resident edits into `staged`, the current text of their note.
+pub(super) fn stage_resident_edits(
+    planner: &mut CaptureBatchPlanner,
+    absolute: &Path,
+    relative: &Path,
+    staged: &str,
+    edits: &[ResidentEdit],
+    touches: &mut Vec<TargetTouch>,
+) -> Result<(), CaptureError> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let mut note = EditableNote::new(staged);
+    for edit in edits {
+        if let Some(line) = note.lines.get_mut(edit.line) {
+            *line = edit.text.clone();
         }
+        if let Some(block_id) = &edit.block_id {
+            touches.push(TargetTouch {
+                absolute: absolute.to_path_buf(),
+                relative: relative.to_path_buf(),
+                block_id: block_id.clone(),
+                line: edit.line,
+            });
+        }
+    }
+    planner.stage(absolute, note.join())
+}
+
+fn plan_block_lines<'a>(
+    open_residents: impl Iterator<Item = &'a TaskLine>,
+    staged_lines: &[String],
+) -> (Vec<ResidentEdit>, Vec<String>) {
+    let mut edits = Vec::new();
+    let mut residents = Vec::new();
+    for task in open_residents {
         let block_id = task.block_id.clone();
         if let Some(block_id) = &block_id {
             residents.push(block_id.clone());
@@ -1059,17 +1179,34 @@ mod tests {
 
     #[test]
     fn strongest_lane_ignores_closed_and_outsiders() {
-        let (context, tasks) = project_context(concat!(
+        let lane = |body: &str, parked: Option<&str>| {
+            let (context, tasks) = project_context(body);
+            strongest_project_lane(&PrjProject {
+                context,
+                tasks,
+                parked: parked.map(|contents| ParkedNote {
+                    relative: PathBuf::from("proj_ideas.md"),
+                    absolute: PathBuf::from("/vault/proj_ideas.md"),
+                    residents: parked_residents(contents, &settings()),
+                }),
+            })
+        };
+        let ready = concat!(
+            "- [ ] #task Ship #hide ^prj\n",
+            "- [ ] #task Work ^work\n",
+        );
+        assert_eq!(lane(ready, None), Some(0));
+        assert_eq!(
+            lane(ready, Some("- [x] #task Done ^done\n- [*] #task Idea ^i\n")),
+            Some(1),
+            "an open parked task counts, a closed one does not"
+        );
+        let busy = concat!(
             "- [ ] #task Ship #hide ^prj\n",
             "- [/] #task Grind ^grind\n",
             "- [x] #task Done ^done\n",
-        ));
-        assert_eq!(strongest_project_lane(&context, &tasks), Some(2));
-        let (context, tasks) = project_context(concat!(
-            "- [ ] #task Ship #hide ^prj\n",
-            "- [ ] #task Work ^work\n",
-        ));
-        assert_eq!(strongest_project_lane(&context, &tasks), Some(0));
+        );
+        assert_eq!(lane(busy, None), Some(2));
     }
 
     #[test]

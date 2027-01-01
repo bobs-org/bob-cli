@@ -10,12 +10,14 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 
+use super::super::idea_notes;
 use super::super::projects::{
     frontmatter_is_project, frontmatter_value, parse_frontmatter, ProjectStatus,
 };
 use super::super::task_status_hooks::{
     canonical_daily_date, fenced_lines, logical_lines, FileScan, TaskLine,
 };
+use super::super::vault_links::NoteIndex;
 
 pub(crate) fn is_project_task_id(block_id: Option<&str>) -> bool {
     // Project recognition is exact. Capture reserves case-insensitive
@@ -25,6 +27,10 @@ pub(crate) fn is_project_task_id(block_id: Option<&str>) -> bool {
 }
 
 /// A note's project shape and the location of its sole open `^prj` task.
+///
+/// A project's tasks live in two notes when it has an idea note
+/// (`docs/idea-notes.md`). [`ProjectContext::for_notes`] joins them;
+/// [`ProjectContext::for_note`] sees one note only.
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectContext {
     /// Vault-relative note path.
@@ -40,12 +46,57 @@ pub(crate) struct ProjectContext {
     /// Fenced logical-line indices; fenced task-looking lines are not
     /// project residents (§13.1).
     fenced: BTreeSet<usize>,
+    /// The recognised project whose parked tasks this idea note holds.
+    parked_for: Option<ParkedFor>,
+    /// File indices of this project's idea notes.
+    idea_notes: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct ParkedFor {
+    file_index: usize,
+    path: PathBuf,
 }
 
 impl ProjectContext {
     /// Build the project context for one scanned note.
     pub(crate) fn for_note(file: &FileScan) -> Self {
         Self::build(file, false)
+    }
+
+    /// The context of every scanned note, in `files` order, with each idea
+    /// note joined to the recognised project that owns it.
+    pub(crate) fn for_notes(
+        files: &[FileScan],
+        note_index: &NoteIndex,
+    ) -> Vec<Self> {
+        let mut contexts: Vec<Self> =
+            files.iter().map(Self::for_note).collect();
+        let owners = idea_notes::owners_among(
+            files.iter().map(|file| {
+                (file.relative_path.as_path(), file.contents.as_str())
+            }),
+            Some(note_index),
+        );
+        for (idea_note, owner) in owners {
+            let position = |path: &Path| {
+                files.iter().position(|file| file.relative_path == path)
+            };
+            let (Some(idea_index), Some(owner_index)) =
+                (position(&idea_note), position(&owner))
+            else {
+                continue;
+            };
+            if !contexts[owner_index].recognised {
+                continue;
+            }
+            contexts[owner_index].idea_notes.push(idea_index);
+            contexts[idea_index].parked_for = Some(ParkedFor {
+                file_index: owner_index,
+                path: owner,
+            });
+        }
+        contexts
     }
 
     /// Build the context `bob projects sync` settles this note into.
@@ -67,6 +118,8 @@ impl ProjectContext {
             project_task_line_index: None,
             scheduled: None,
             fenced: fenced_lines(&lines, 0..lines.len()),
+            parked_for: None,
+            idea_notes: Vec::new(),
         };
         let Some(frontmatter) = parse_frontmatter(&file.contents) else {
             return context;
@@ -121,15 +174,72 @@ impl ProjectContext {
         self.fenced.contains(&line_index)
     }
 
-    /// Whether `task` is an open resident: physically in the note except
-    /// `^prj`, including nested and `#ref` tasks; fenced and unrecognised
-    /// status lines are excluded (§13.1).
+    /// The note whose `^prj` blocks the tasks here: the owner's note for a
+    /// joined idea note, otherwise this note.
+    pub(crate) fn project_path(&self) -> &Path {
+        self.parked_for
+            .as_ref()
+            .map_or(&self.relative_path, |owner| &owner.path)
+    }
+
+    /// File index of [`project_path`](Self::project_path), given this note's
+    /// own index.
+    pub(crate) fn project_file(&self, file_index: usize) -> usize {
+        self.parked_for
+            .as_ref()
+            .map_or(file_index, |owner| owner.file_index)
+    }
+
+    /// File indices of every note that holds this project's tasks: its own
+    /// note, then its idea notes.
+    pub(crate) fn resident_files(
+        &self,
+        file_index: usize,
+    ) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(file_index).chain(self.idea_notes.iter().copied())
+    }
+
+    /// Whether `task` is an open resident: physically in the project's note
+    /// or its idea note, except `^prj`, including nested and `#ref` tasks;
+    /// fenced and unrecognised status lines are excluded (§13.1).
     pub(crate) fn is_resident(&self, task: &TaskLine) -> bool {
-        self.recognised
-            && task.status_recognized
+        (self.recognised || self.parked_for.is_some()) && self.may_reside(task)
+    }
+
+    /// Whether `task` is a resident wherever its note's tasks belong to a
+    /// project. For callers that read one note and learn its owner later.
+    pub(crate) fn may_reside(&self, task: &TaskLine) -> bool {
+        task.status_recognized
             && task.status_type.is_open()
             && !is_project_task_id(task.block_id.as_deref())
             && !self.fenced.contains(&task.line_index)
+    }
+
+    /// Open ids that may block the task at `task_index`. Ids of the project's
+    /// own tasks never count for its recognised `^prj` (PDR7), even when a
+    /// dirty `[dependsOn::]` still lists them. An ordinary `^prj`-shaped task
+    /// in an unrecognised note follows normal dependency rules.
+    pub(crate) fn blocking_open_ids(
+        &self,
+        files: &[FileScan],
+        file_index: usize,
+        task_index: usize,
+        open_ids: &[String],
+    ) -> Vec<String> {
+        if open_ids.is_empty() || self.project_task_index() != Some(task_index)
+        {
+            return open_ids.to_vec();
+        }
+        let internal: BTreeSet<&str> = self
+            .resident_files(file_index)
+            .flat_map(|index| &files[index].tasks)
+            .filter_map(|task| task.task_id.as_deref())
+            .collect();
+        open_ids
+            .iter()
+            .filter(|id| !internal.contains(id.as_str()))
+            .cloned()
+            .collect()
     }
 }
 
@@ -156,58 +266,6 @@ impl ProjectBlockReasons {
     pub(crate) fn is_empty(&self) -> bool {
         self.open_dependency_ids.is_empty() && self.future_scheduled.is_none()
     }
-}
-
-/// Open ids that may block `task`. Internal same-note ids on the sole
-/// recognised project task never count (PDR7), even when a dirty
-/// `[dependsOn::]` still lists them. An ordinary `^prj`-shaped task in
-/// an unrecognised note follows normal dependency rules.
-pub(crate) fn blocking_open_dependency_ids(
-    file: &FileScan,
-    task: &TaskLine,
-    open_ids: &[String],
-) -> Vec<String> {
-    if !is_project_task_id(task.block_id.as_deref()) {
-        return open_ids.to_vec();
-    }
-    let context = ProjectContext::for_note(file);
-    if context
-        .project_task_index()
-        .and_then(|index| file.tasks.get(index))
-        .is_some_and(|project_task| project_task.line_index == task.line_index)
-    {
-        filter_internal_project_ids(file, open_ids)
-    } else {
-        open_ids.to_vec()
-    }
-}
-
-/// Drop ids that name a task in `file` itself. Internal `^prj` targets
-/// never project (PDR7), so they must not become project reasons even
-/// when field-only adoption left them in `[dependsOn::]`.
-pub(crate) fn filter_internal_project_ids(
-    file: &FileScan,
-    open_ids: &[String],
-) -> Vec<String> {
-    if open_ids.is_empty() {
-        return Vec::new();
-    }
-    let internal = same_note_dependency_ids(file);
-    open_ids
-        .iter()
-        .filter(|id| !internal.contains(id.as_str()))
-        .cloned()
-        .collect()
-}
-
-fn same_note_dependency_ids(file: &FileScan) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
-    for task in &file.tasks {
-        if let Some(id) = &task.task_id {
-            ids.insert(id.clone());
-        }
-    }
-    ids
 }
 
 /// Pure project reasons for one recognised project. Open dependency ids are
@@ -284,7 +342,7 @@ pub(crate) fn effective_block_reasons(
     if context.is_resident(task) {
         append_project_reasons(
             &mut reasons,
-            &context.relative_path,
+            context.project_path(),
             project_reasons,
         );
         append_inherited_reasons(&mut reasons, inherited_reasons);

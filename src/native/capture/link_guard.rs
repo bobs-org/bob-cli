@@ -123,40 +123,62 @@ fn has_dependency_inputs(
     }
 }
 
-/// The `^prj` line of a recognised project, when present.
-fn project_task_line<'a>(
-    contents: &'a str,
-    context: &ProjectContext,
-    tasks: &[task_status_hooks::TaskLine],
-) -> Option<&'a str> {
-    let index = context.project_task_index()?;
-    let task = tasks.get(index)?;
-    contents.lines().nth(task.line_index)
+/// The note whose `^prj` governs a task: the task's own note, or the owner
+/// of the idea note it is parked in.
+struct ProjectNote {
+    relative: PathBuf,
+    contents: String,
+    context: ProjectContext,
+    tasks: Vec<task_status_hooks::TaskLine>,
 }
 
-/// Tag proxy: `#prj_is_blocked` on `^prj` means this project inherits.
-fn project_task_is_tagged(
-    contents: &str,
-    context: &ProjectContext,
-    tasks: &[task_status_hooks::TaskLine],
-) -> bool {
-    project_task_line(contents, context, tasks)
-        .is_some_and(has_prj_is_blocked_tag)
-}
+impl ProjectNote {
+    fn read(
+        ctx: &DependencyContext,
+        relative: PathBuf,
+        contents: String,
+    ) -> Self {
+        let file = task_status_hooks::FileScan {
+            path: relative.clone(),
+            tasks: task_status_hooks::parse_tasks(&contents, ctx.settings()),
+            relative_path: relative,
+            contents,
+        };
+        Self {
+            context: ProjectContext::for_note(&file),
+            relative: file.relative_path,
+            contents: file.contents,
+            tasks: file.tasks,
+        }
+    }
 
-fn note_is_recognised_project(
-    relative: &Path,
-    contents: &str,
-    settings: &note_tasks::NoteTaskSettings,
-) -> bool {
-    let tasks = task_status_hooks::parse_tasks(contents, settings);
-    ProjectContext::for_note(&task_status_hooks::FileScan {
-        path: relative.to_path_buf(),
-        relative_path: relative.to_path_buf(),
-        contents: contents.to_string(),
-        tasks,
-    })
-    .recognised
+    /// The owner of `note` when `note` is an idea note.
+    fn owner_of(
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        note: &Self,
+    ) -> Option<Self> {
+        let owner = super::idea_pairs::owner(
+            planner,
+            bob_dir,
+            &note.relative,
+            &note.contents,
+        )?;
+        let contents = optional_note_text(planner, bob_dir, &owner)?;
+        Some(Self::read(ctx, owner, contents))
+    }
+
+    fn project_task(&self) -> Option<&task_status_hooks::TaskLine> {
+        self.tasks.get(self.context.project_task_index()?)
+    }
+
+    /// Tag proxy: `#prj_is_blocked` on `^prj` means this project inherits.
+    fn is_tagged(&self) -> bool {
+        self.project_task()
+            .and_then(|task| self.contents.lines().nth(task.line_index))
+            .is_some_and(has_prj_is_blocked_tag)
+    }
 }
 
 fn optional_note_text(
@@ -191,7 +213,6 @@ fn collect_inherited_project_block(
     contents: &str,
     graph: &DependencyGraph,
 ) -> InheritedProjectBlock {
-    let settings = ctx.settings();
     let today = ctx.today;
     let ancestors = project_ancestors(
         child_rel,
@@ -199,7 +220,13 @@ fn collect_inherited_project_block(
         index,
         |relative| optional_note_text(planner, bob_dir, relative),
         |relative, ancestor_contents| {
-            note_is_recognised_project(relative, ancestor_contents, settings)
+            ProjectNote::read(
+                ctx,
+                relative.to_path_buf(),
+                ancestor_contents.to_string(),
+            )
+            .context
+            .recognised
         },
     );
     let fallback = resolve_project_parent(child_rel, contents, index)
@@ -238,18 +265,8 @@ fn collect_inherited_project_block(
         }
         let tagged = optional_note_text(planner, bob_dir, ancestor)
             .is_some_and(|ancestor_contents| {
-                let tasks = task_status_hooks::parse_tasks(
-                    &ancestor_contents,
-                    settings,
-                );
-                let context =
-                    ProjectContext::for_note(&task_status_hooks::FileScan {
-                        path: ancestor.clone(),
-                        relative_path: ancestor.clone(),
-                        contents: ancestor_contents.clone(),
-                        tasks: tasks.clone(),
-                    });
-                project_task_is_tagged(&ancestor_contents, &context, &tasks)
+                ProjectNote::read(ctx, ancestor.clone(), ancestor_contents)
+                    .is_tagged()
             });
         if !tagged {
             break;
@@ -314,9 +331,9 @@ fn push_inherited_reasons(
 
 /// The task a link gesture names, read from its staged note.
 struct LinkTarget {
-    contents: String,
-    context: ProjectContext,
-    file_tasks: Vec<task_status_hooks::TaskLine>,
+    note: ProjectNote,
+    /// The owner, when the task is parked in an idea note.
+    owner: Option<ProjectNote>,
     is_prj: bool,
     is_resident: bool,
     /// PDG15: a tagged `^prj` or a resident of a tagged project inherits
@@ -333,29 +350,30 @@ impl LinkTarget {
         block_id: &str,
     ) -> Result<Self, CaptureError> {
         let contents = current_note_text(planner, &bob_dir.join(target_rel))?;
-        let file_tasks =
-            task_status_hooks::parse_tasks(&contents, ctx.settings());
-        let context = ProjectContext::for_note(&task_status_hooks::FileScan {
-            path: bob_dir.join(target_rel),
-            relative_path: target_rel.to_path_buf(),
-            contents: contents.clone(),
-            tasks: file_tasks.clone(),
-        });
-        let is_prj = block_id == "prj" && context.recognised;
-        let is_resident = file_tasks
-            .iter()
-            .find(|task| task.block_id.as_deref() == Some(block_id))
-            .is_some_and(|task| context.is_resident(task));
-        let inherit_blocks = (is_prj || is_resident)
-            && project_task_is_tagged(&contents, &context, &file_tasks);
+        let note = ProjectNote::read(ctx, target_rel.to_path_buf(), contents);
+        let owner = ProjectNote::owner_of(ctx, planner, bob_dir, &note);
+        let project = owner.as_ref().unwrap_or(&note);
+        let recognised = project.context.recognised;
+        let is_prj = block_id == "prj" && owner.is_none() && recognised;
+        let is_resident = recognised
+            && note
+                .tasks
+                .iter()
+                .find(|task| task.block_id.as_deref() == Some(block_id))
+                .is_some_and(|task| note.context.may_reside(task));
+        let inherit_blocks = (is_prj || is_resident) && project.is_tagged();
         Ok(Self {
-            contents,
-            context,
-            file_tasks,
+            note,
+            owner,
             is_prj,
             is_resident,
             inherit_blocks,
         })
+    }
+
+    /// The note that holds the `^prj` over this task.
+    fn project(&self) -> &ProjectNote {
+        self.owner.as_ref().unwrap_or(&self.note)
     }
 }
 
@@ -382,8 +400,8 @@ impl TargetBlock {
         graph: &DependencyGraph,
         today: NaiveDate,
     ) -> Self {
-        let note_display = display_relative(target_rel);
-        let identity = (note_display.clone(), block_id.to_string());
+        let identity = (display_relative(target_rel), block_id.to_string());
+        let project = target.project();
         let is_resident = target.is_resident;
         let inherit_blocks = target.inherit_blocks;
         // Own open prerequisites: the target's staged line links. A
@@ -396,7 +414,8 @@ impl TargetBlock {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let prj_identity = (note_display.clone(), "prj".to_string());
+        let prj_identity =
+            (display_relative(&project.relative), "prj".to_string());
         let prj_targets: Vec<(String, String)> = graph
             .edges
             .get(&prj_identity)
@@ -471,7 +490,7 @@ impl TargetBlock {
         if !inherited_open.is_empty() {
             reasons.push(BlockedReason {
                 kind: BlockReason::ProjectDependency {
-                    project: target_rel.to_path_buf(),
+                    project: project.relative.clone(),
                     open_ids: Vec::new(),
                 }
                 .kind(),
@@ -488,7 +507,7 @@ impl TargetBlock {
         if let Some(date) = prj_scheduled {
             reasons.push(BlockedReason {
                 kind: BlockReason::ProjectSchedule {
-                    project: target_rel.to_path_buf(),
+                    project: project.relative.clone(),
                     date,
                 }
                 .kind(),
@@ -503,8 +522,8 @@ impl TargetBlock {
                 planner,
                 bob_dir,
                 index,
-                target_rel,
-                &target.contents,
+                &project.relative,
+                &project.contents,
                 graph,
             );
             ancestor_open = inherited.open.clone();
@@ -545,35 +564,28 @@ pub(super) fn assess_link_target(
     today: NaiveDate,
 ) -> Result<LinkGuardVerdict, CaptureError> {
     let target = LinkTarget::read(ctx, planner, bob_dir, target_rel, block_id)?;
-    let LinkTarget {
-        contents,
-        context,
-        file_tasks,
-        is_prj,
-        is_resident,
-        inherit_blocks,
-    } = &target;
     let (is_prj, is_resident, inherit_blocks) =
-        (*is_prj, *is_resident, *inherit_blocks);
-    let target_task = file_tasks
+        (target.is_prj, target.is_resident, target.inherit_blocks);
+    let contents = &target.note.contents;
+    let target_task = target
+        .note
+        .tasks
         .iter()
         .find(|task| task.block_id.as_deref() == Some(block_id));
 
     // Most link gestures target an ordinary, unblocked task. Check its
     // own note first so those previews do not build a vault-wide graph.
-    // A resident also inherits the local inputs on its note's ^prj line.
+    // A resident also inherits the local inputs on its project's ^prj line.
     let task_has_local_inputs = target_task.is_none_or(|task| {
         task.status == '?'
             || has_dependency_inputs(contents, task)
             || task.scheduled.is_some_and(|date| date > today)
     });
-    let prj_task = context
-        .project_task_index()
-        .and_then(|index| file_tasks.get(index));
+    let project = target.project();
     let project_has_local_inputs = is_resident
-        && prj_task.is_none_or(|task| {
+        && project.project_task().is_none_or(|task| {
             task.status == '?'
-                || has_dependency_inputs(contents, task)
+                || has_dependency_inputs(&project.contents, task)
                 || task.scheduled.is_some_and(|date| date > today)
         });
     if !task_has_local_inputs && !project_has_local_inputs && !inherit_blocks {
@@ -693,7 +705,7 @@ pub(super) fn assess_link_target(
 /// Assess a destination note for a task capture creates: `Some` plan
 /// with the project's reasons and `^prj`'s open seeds when the note
 /// is a recognised project that is blocked after the gesture, `None`
-/// otherwise. The new task is not in the graph yet; the caller flips
+/// otherwise. An idea note takes no captures, so it never comes here. The new task is not in the graph yet; the caller flips
 /// its line to `[?]` plus the tag and promotes the returned seeds.
 pub(super) fn assess_destination_project(
     ctx: &DependencyContext,
@@ -710,25 +722,16 @@ pub(super) fn assess_destination_project(
             Err(_) => return Ok(None),
         },
     };
-    let file_tasks = task_status_hooks::parse_tasks(&contents, ctx.settings());
-    let context = ProjectContext::for_note(&task_status_hooks::FileScan {
-        path: absolute,
-        relative_path: target_rel.to_path_buf(),
-        contents: contents.clone(),
-        tasks: file_tasks.clone(),
-    });
-    if !context.recognised {
+    let project = ProjectNote::read(ctx, target_rel.to_path_buf(), contents);
+    if !project.context.recognised {
         return Ok(None);
     }
-    let Some(prj_task) = context
-        .project_task_index()
-        .and_then(|index| file_tasks.get(index))
-    else {
+    let Some(prj_task) = project.project_task() else {
         return Ok(None);
     };
-    let prj_tagged = project_task_is_tagged(&contents, &context, &file_tasks);
+    let prj_tagged = project.is_tagged();
     if prj_task.status != '?'
-        && !has_dependency_inputs(&contents, prj_task)
+        && !has_dependency_inputs(&project.contents, prj_task)
         && prj_task.scheduled.is_none_or(|date| date <= today)
         && !prj_tagged
     {
@@ -736,8 +739,7 @@ pub(super) fn assess_destination_project(
     }
     let index = super::dependencies::staged_note_index(ctx, planner, bob_dir);
     let graph = DependencyGraph::build(ctx, planner, bob_dir, &index)?;
-    let note_display = display_relative(target_rel);
-    let prj_identity = (note_display, "prj".to_string());
+    let prj_identity = (display_relative(&project.relative), "prj".to_string());
     let mut open: Vec<(String, String)> = graph
         .edges
         .get(&prj_identity)
@@ -761,7 +763,7 @@ pub(super) fn assess_destination_project(
     if !open.is_empty() {
         reasons.push(BlockedReason {
             kind: BlockReason::ProjectDependency {
-                project: target_rel.to_path_buf(),
+                project: project.relative.clone(),
                 open_ids: Vec::new(),
             }
             .kind(),
@@ -777,7 +779,7 @@ pub(super) fn assess_destination_project(
     if let Some(date) = scheduled {
         reasons.push(BlockedReason {
             kind: BlockReason::ProjectSchedule {
-                project: target_rel.to_path_buf(),
+                project: project.relative.clone(),
                 date,
             }
             .kind(),
@@ -786,7 +788,13 @@ pub(super) fn assess_destination_project(
     }
     if prj_tagged {
         let inherited = collect_inherited_project_block(
-            ctx, planner, bob_dir, &index, target_rel, &contents, &graph,
+            ctx,
+            planner,
+            bob_dir,
+            &index,
+            &project.relative,
+            &project.contents,
+            &graph,
         );
         open.extend(inherited.open.iter().cloned());
         open.sort();

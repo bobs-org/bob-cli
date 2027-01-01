@@ -34,7 +34,7 @@ use super::super::{
     pomodoro::pomodoros_section_range,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     pomodoro_themes::{self, routing, Catalog},
-    project_dependencies::{blocking_open_dependency_ids, is_project_task_id},
+    project_dependencies::is_project_task_id,
     projects::edits::normalize_prj_is_blocked_tag,
     task_dependencies::format::canonical_link,
     task_status_hooks::{
@@ -45,8 +45,8 @@ use super::super::{
 };
 use super::project_close::{
     apply_recovery_writes, classify_project_members, project_states_for_files,
-    project_still_blocks, recovered_unblocked_project_files, unblock_scope_for,
-    ProjectResidentKind,
+    project_still_blocks, recovered_unblocked_project_files, resident_tasks,
+    unblock_scope_for, ProjectResidentKind,
 };
 use super::project_pull_in::{
     classify_pull_in, detect_pull_ins, emit_rows, pull_in_hide_removed,
@@ -952,13 +952,15 @@ fn effective_relation_state_map(
                 verdict.file == file_index && verdict.task == task_index
             });
             let state = states.get(&(file_index, task_index));
-            let open_ids = blocking_open_dependency_ids(
-                file,
-                task,
-                state
-                    .map(|state| state.open_dependency_ids.as_slice())
-                    .unwrap_or(&[]),
-            );
+            let open_ids =
+                project_states[file_index].context.blocking_open_ids(
+                    files,
+                    file_index,
+                    task_index,
+                    state
+                        .map(|state| state.open_dependency_ids.as_slice())
+                        .unwrap_or(&[]),
+                );
             let remaining_open_prerequisites = open_ids
                 .iter()
                 .filter_map(|dependency_id| {
@@ -1008,8 +1010,10 @@ fn effective_relation_state_map(
             let hide_removed = verdict.is_some_and(|verdict| {
                 verdict.pull_in && pull_in_hide_removed(&raw)
             });
+            let project_file =
+                project_states[file_index].context.project_file(file_index);
             let project_tag_removed = recovered_project_files
-                .contains(&file_index)
+                .contains(&project_file)
                 || verdict.is_some_and(|verdict| {
                     verdict.pull_in
                         && task
@@ -1018,18 +1022,16 @@ fn effective_relation_state_map(
                             .is_some_and(|id| is_project_task_id(Some(id)))
                         && has_prj_is_blocked_tag(&raw)
                 });
-            let effective_project_block =
-                if recovered_project_files.contains(&file_index)
-                    || project_tag_removed
-                {
-                    None
-                } else {
-                    project_still_blocks(file_index, task, project_states)
-                        .or_else(|| {
-                            has_prj_is_blocked_tag(&raw)
-                                .then(|| file.relative_path.clone())
-                        })
-                };
+            let effective_project_block = if project_tag_removed {
+                None
+            } else {
+                project_still_blocks(file_index, task, project_states).or_else(
+                    || {
+                        has_prj_is_blocked_tag(&raw)
+                            .then(|| files[project_file].relative_path.clone())
+                    },
+                )
+            };
             let dependency_data_complete = snapshot_complete && state.is_some();
             let recovered_prerequisites = dependency_data_complete
                 && remaining_open_prerequisites.is_empty()
@@ -1864,15 +1866,20 @@ fn plan_successors_inner(
                 {
                     // §12.10 pull-in: one row per R; the pull-in replaces R's
                     // SL11 `project_task` / `hidden` row.
-                    let open_count = blocking_open_dependency_ids(
-                        file,
-                        task,
-                        states
-                            .get(&(file_index, task_index))
-                            .map(|state| state.open_dependency_ids.as_slice())
-                            .unwrap_or(&[]),
-                    )
-                    .len();
+                    let open_count = project_states[file_index]
+                        .context
+                        .blocking_open_ids(
+                            &files,
+                            file_index,
+                            task_index,
+                            states
+                                .get(&(file_index, task_index))
+                                .map(|state| {
+                                    state.open_dependency_ids.as_slice()
+                                })
+                                .unwrap_or(&[]),
+                        )
+                        .len();
                     let surface = surfaces[file_index]
                         .as_ref()
                         .expect("pull-in candidate has a surface");
@@ -1931,15 +1938,18 @@ fn plan_successors_inner(
                 if preds.is_empty() {
                     continue;
                 }
-                let open_count = blocking_open_dependency_ids(
-                    file,
-                    task,
-                    states
-                        .get(&(file_index, task_index))
-                        .map(|state| state.open_dependency_ids.as_slice())
-                        .unwrap_or(&[]),
-                )
-                .len();
+                let open_count = project_states[file_index]
+                    .context
+                    .blocking_open_ids(
+                        &files,
+                        file_index,
+                        task_index,
+                        states
+                            .get(&(file_index, task_index))
+                            .map(|state| state.open_dependency_ids.as_slice())
+                            .unwrap_or(&[]),
+                    )
+                    .len();
                 let kind = if open_count > 0 {
                     VerdictKind::StillBlockedWaitsOn
                 } else if task.scheduled.is_some_and(|date| date > input.today)
@@ -2110,8 +2120,8 @@ fn plan_successors_inner(
         }
         let offered: BTreeSet<PathBuf> = verdicts
             .iter()
-            .filter(|verdict| verdict.keep_moving && verdict.offer.is_some())
-            .map(|verdict| files[verdict.file].relative_path.clone())
+            .filter(|verdict| verdict.keep_moving)
+            .filter_map(|verdict| verdict.offer.as_ref()?.project.clone())
             .collect();
         keep_moving_folds = classified
             .folds
@@ -2656,7 +2666,7 @@ fn apply_project_member_classes(
         Vec<super::project_close::ProjectResidentClass>,
     > = BTreeMap::new();
     for member in members {
-        grouped.entry(member.file).or_default().push(member);
+        grouped.entry(member.project).or_default().push(member);
     }
     for (file_index, residents) in grouped {
         let mut hidden = 0usize;
@@ -3749,17 +3759,13 @@ fn apply_verdicts(
     let recovered_files =
         recovered_unblocked_project_files(&verdicts, &files, project_states);
     for file_index in recovered_files {
-        let Some(state) = project_states.get(file_index) else {
-            continue;
-        };
-        let context = &state.context;
-        let file = &files[file_index];
-        for (task_index, task) in file.tasks.iter().enumerate() {
-            if !context.is_resident(task) {
-                continue;
-            }
+        for (home, task_index) in
+            resident_tasks(project_states, &files, file_index)
+        {
+            let file = &files[home];
+            let task = &file.tasks[task_index];
             if verdicts.iter().any(|verdict| {
-                verdict.file == file_index
+                verdict.file == home
                     && verdict.task == task_index
                     && matches!(verdict.kind, VerdictKind::Recover(_))
             }) {

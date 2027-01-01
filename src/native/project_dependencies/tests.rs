@@ -527,3 +527,47 @@ fn project_ancestors_stop_at_the_first_non_project() {
     );
     assert!(chain.is_empty(), "{chain:?}");
 }
+
+#[test]
+fn an_idea_note_joins_its_recognised_owner() {
+    let ideas = |parent: &str| {
+        format!(
+            "---\ntype: \"[[idea_note]]\"\nparent: \"[[{parent}]]\"\n---\n\
+             - [ ] #task Parked ^parked\n- [x] #task Old ^old\n"
+        )
+    };
+    let files = vec![
+        scan_note(
+            "sase.md",
+            &project_note("- [ ] #task Ship ^prj\n- [ ] #task Live ^live\n"),
+        ),
+        scan_note("sase_ideas.md", &ideas("sase")),
+        scan_note("dev.md", "---\ntype: \"[[area]]\"\n---\n"),
+        scan_note("dev_ideas.md", &ideas("dev")),
+    ];
+    let index = NoteIndex::from_paths(
+        files.iter().map(|file| file.relative_path.clone()),
+    );
+    let contexts = ProjectContext::for_notes(&files, &index);
+    assert!(contexts[1].is_resident(&files[1].tasks[0]));
+    assert!(!contexts[1].is_resident(&files[1].tasks[1]), "closed");
+    assert_eq!(contexts[1].project_path(), Path::new("sase.md"));
+    assert!(!contexts[3].is_resident(&files[3].tasks[0]), "an area");
+
+    let mut tree = ProjectTree::build(
+        &files,
+        &contexts,
+        &vec![ProjectBlockReasons::default(); files.len()],
+        &index,
+    );
+    assert_eq!(tree.project_file(1), 0);
+    let waits = ProjectBlockReasons {
+        open_dependency_ids: vec!["outside".into()],
+        future_scheduled: None,
+    };
+    let mut own = vec![ProjectBlockReasons::default(); files.len()];
+    own[0] = waits.clone();
+    tree.set_project_reasons(&files, own);
+    assert_eq!(tree.own_reasons(1), &waits, "the owner's reasons");
+    assert!(tree.own_reasons(3).open_dependency_ids.is_empty());
+}

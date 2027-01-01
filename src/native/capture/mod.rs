@@ -91,6 +91,7 @@ mod event_conflict;
 mod existing_task_link;
 pub(crate) mod gap_note;
 mod idea_home;
+mod idea_pairs;
 mod inbox_route;
 mod jump;
 mod keep_moving_net;

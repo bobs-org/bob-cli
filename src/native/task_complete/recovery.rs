@@ -20,7 +20,7 @@ use chrono::NaiveDate;
 
 use super::super::{
     capture_task_toggle::set_task_line_status,
-    project_dependencies::{blocking_open_dependency_ids, is_project_task_id},
+    project_dependencies::is_project_task_id,
     projects::edits::normalize_prj_is_blocked_tag,
     task_status_hooks::{
         parse_tasks, task_dependency_states, FileScan, TasksSettings,
@@ -29,7 +29,7 @@ use super::super::{
 };
 use super::project_close::{
     apply_recovery_writes, has_own_remaining_reason, project_states_for_files,
-    project_still_blocks, unblock_scope_for,
+    project_still_blocks, resident_tasks, unblock_scope_for,
 };
 
 /// One recovered dependent.
@@ -104,15 +104,18 @@ where
             {
                 continue;
             }
-            let open_count = blocking_open_dependency_ids(
-                file,
-                task,
-                states
-                    .get(&(file_index, task_index))
-                    .map(|state| state.open_dependency_ids.as_slice())
-                    .unwrap_or(&[]),
-            )
-            .len();
+            let open_count = project_states[file_index]
+                .context
+                .blocking_open_ids(
+                    &files,
+                    file_index,
+                    task_index,
+                    states
+                        .get(&(file_index, task_index))
+                        .map(|state| state.open_dependency_ids.as_slice())
+                        .unwrap_or(&[]),
+                )
+                .len();
             if has_own_remaining_reason(task, open_count, today) {
                 continue;
             }
@@ -146,55 +149,34 @@ where
     // residents with no own remaining reason. The project's reasons
     // are empty whenever its `^prj` recovered (they are the `^prj`'s
     // own reasons); the guard below keeps that invariant explicit.
-    for file_index in &recovering_projects {
-        let Some(state) = project_states.get(*file_index) else {
-            continue;
-        };
-        // An inherited (tagged) project recovers nothing here (PDC5).
-        if !state.reasons.is_empty() || state.inherited.is_some() {
-            continue;
-        }
-        let context = &state.context;
-        let file = &files[*file_index];
-        for (task_index, task) in file.tasks.iter().enumerate() {
-            if !context.is_resident(task) || task.status != '?' {
-                continue;
-            }
-            let open_count = blocking_open_dependency_ids(
-                file,
-                task,
-                states
-                    .get(&(*file_index, task_index))
-                    .map(|state| state.open_dependency_ids.as_slice())
-                    .unwrap_or(&[]),
-            )
-            .len();
-            if has_own_remaining_reason(task, open_count, today) {
-                continue;
-            }
-            recover.insert((*file_index, task_index));
-        }
-    }
+    //
     // PDC3: remaining open residents of a recovered project still lose
     // `#prj_is_blocked`, including rows that stay `[?]` for their own
     // reasons and open rows that were never `[?]`.
     let mut strip_only: BTreeSet<(usize, usize)> = BTreeSet::new();
     for file_index in recovering_projects {
-        let Some(state) = project_states.get(file_index) else {
-            continue;
-        };
-        if !state.reasons.is_empty() || state.inherited.is_some() {
+        let state = &project_states[file_index];
+        // An inherited (tagged) project recovers nothing here (PDC5).
+        if !state.context.recognised
+            || !state.reasons.is_empty()
+            || state.inherited.is_some()
+        {
             continue;
         }
-        let context = &state.context;
-        let file = &files[file_index];
-        for (task_index, task) in file.tasks.iter().enumerate() {
-            if !context.is_resident(task)
-                || recover.contains(&(file_index, task_index))
+        for (home, task_index) in
+            resident_tasks(&project_states, &files, file_index)
+        {
+            let task = &files[home].tasks[task_index];
+            let open_count = states
+                .get(&(home, task_index))
+                .map_or(0, |state| state.open_dependency_ids.len());
+            if task.status == '?'
+                && !has_own_remaining_reason(task, open_count, today)
             {
-                continue;
+                recover.insert((home, task_index));
+            } else if !recover.contains(&(home, task_index)) {
+                strip_only.insert((home, task_index));
             }
-            strip_only.insert((file_index, task_index));
         }
     }
     let mut changed_files = BTreeMap::new();

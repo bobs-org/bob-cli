@@ -8,8 +8,7 @@ mod tree;
 mod tests;
 
 pub(crate) use blocking::{
-    blocking_open_dependency_ids, effective_block_reasons,
-    filter_internal_project_ids, is_project_task_id, project_block_reasons,
+    effective_block_reasons, is_project_task_id, project_block_reasons,
     BlockReason, ProjectBlockReasons, ProjectContext,
 };
 #[allow(unused_imports)]

@@ -408,14 +408,11 @@ fn add_resident_implicit_edges(
         if let Some(project_source) = &project_source {
             sources.push(project_source.clone());
         }
-        for task in &file.tasks {
-            if !project_tree.is_resident(file_index, task) {
-                continue;
-            }
+        for (home, task) in project_tree.residents(file_index, files) {
             let Some(block_id) = &task.block_id else {
                 continue;
             };
-            sources.push((file.relative_path.clone(), block_id.clone()));
+            sources.push((files[home].relative_path.clone(), block_id.clone()));
         }
         let owners = std::iter::once(file_index)
             .chain(project_tree.ancestors(file_index).iter().copied());

@@ -497,8 +497,13 @@ pub(super) fn plan_project_note_item(
     // ^prj; do not copy dates/prerequisites or run vault-wide reconcile.
     // The child ^prj and open residents carry the Blocked/tag proxy so
     // the existing guard sees an unblocked destination as blocked.
-    let inherited_blocked =
-        parent_project_blocks_child(planner, &source_path, today, &settings);
+    let inherited_blocked = parent_project_blocks_child(
+        planner,
+        &request.bob_dir,
+        &source_path,
+        today,
+        &settings,
+    );
     // Only a project that can link its rows confirms them. Held rows gave
     // up their link above, so they never reach the stamp.
     let confirm_links =
@@ -3052,6 +3057,7 @@ fn followed_live_link(
 /// the staged overlay.
 fn parent_project_blocks_child(
     planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
     source_path: &Path,
     today: NaiveDate,
     settings: &note_tasks::NoteTaskSettings,
@@ -3059,7 +3065,6 @@ fn parent_project_blocks_child(
     let Ok(Some(contents)) = planner.current_contents(source_path) else {
         return false;
     };
-    let scan = note_tasks::scan(&contents, settings);
     // Parent must be a recognised project with an open ^prj to inherit.
     let tasks =
         crate::native::task_status_hooks::parse_tasks(&contents, settings);
@@ -3086,18 +3091,33 @@ fn parent_project_blocks_child(
         return true;
     }
     // An existing proxy tag means the parent is itself blocked (own or
-    // inherited) and reconcile has recorded it; the child inherits.
-    let lines: Vec<&str> = contents.lines().collect();
-    for task in scan.tasks() {
-        let Some(line) = lines.get(task.line_index) else {
-            continue;
-        };
-        if crate::native::capture_dependency_tasks::has_prj_is_blocked_tag(line)
-        {
-            return true;
-        }
+    // inherited) and reconcile has recorded it; the child inherits. Its
+    // tagged tasks may all be parked in its idea note.
+    let has_tagged_task = |contents: &str| {
+        let lines: Vec<&str> = contents.lines().collect();
+        note_tasks::scan(contents, settings)
+            .tasks()
+            .iter()
+            .any(|task| {
+                lines.get(task.line_index).is_some_and(|line| {
+                crate::native::capture_dependency_tasks::has_prj_is_blocked_tag(
+                    line,
+                )
+            })
+            })
+    };
+    if has_tagged_task(&contents) {
+        return true;
     }
-    false
+    let note = source_path.strip_prefix(bob_dir).unwrap_or(source_path);
+    super::idea_pairs::idea_note(planner, bob_dir, note, &contents)
+        .and_then(|parked| {
+            planner
+                .current_contents(&bob_dir.join(parked))
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|parked| has_tagged_task(&parked))
 }
 
 /// Tag the freshly rendered child note with the inherited Blocked proxy:

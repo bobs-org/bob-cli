@@ -523,6 +523,7 @@ pub(super) fn complete_existing_task(
     // project notes that the filtered dependents snapshot omits.
     let mut note_texts =
         staged_completed_note_texts(bob_dir, planner, &predecessors)?;
+    super::idea_pairs::add_partners(planner, bob_dir, &mut note_texts)?;
     let tasks_settings =
         crate::native::task_status_hooks::read_tasks_settings(bob_dir);
     // Trigger (c) preload: when C closed a sub-project's `^prj`, load
@@ -549,6 +550,7 @@ pub(super) fn complete_existing_task(
                 note_texts.push((parent, contents));
             }
         }
+        super::idea_pairs::add_partners(planner, bob_dir, &mut note_texts)?;
         note_index = Some(index);
     }
     let gate = engine::inspect_pull_ins(

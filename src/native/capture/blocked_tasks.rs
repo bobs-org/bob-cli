@@ -23,6 +23,19 @@ fn typed_note_as_relative(typed: &str) -> PathBuf {
     }
 }
 
+fn staged_or_disk_text(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    relative: &Path,
+) -> Option<String> {
+    let absolute = absolute_note(bob_dir, relative);
+    planner
+        .current_contents(&absolute)
+        .ok()
+        .flatten()
+        .or_else(|| std::fs::read_to_string(absolute).ok())
+}
+
 fn star_token(typed: &str, block_id: &str) -> String {
     format!("*{typed}:{block_id}")
 }
@@ -157,8 +170,12 @@ pub(super) fn resolve_blocked_task_target(
         let index =
             super::dependencies::staged_note_index(ctx, planner, bob_dir);
         let dep_desc = format!("^{block_id} in {label}");
+        let parked = super::idea_pairs::idea_note(
+            planner, bob_dir, &relative, &contents,
+        );
         refuse_internal_prj_targets(
             &relative,
+            parked.as_deref(),
             &dep_desc,
             &[ResolvedPrerequisite::identity(
                 owner.relative.clone(),
@@ -167,12 +184,7 @@ pub(super) fn resolve_blocked_task_target(
             &index,
             ctx.settings(),
             |owner_relative| {
-                let owner_absolute = absolute_note(bob_dir, owner_relative);
-                planner
-                    .current_contents(&owner_absolute)
-                    .ok()
-                    .flatten()
-                    .or_else(|| std::fs::read_to_string(owner_absolute).ok())
+                staged_or_disk_text(planner, bob_dir, owner_relative)
             },
         )
         .map_err(|error| {

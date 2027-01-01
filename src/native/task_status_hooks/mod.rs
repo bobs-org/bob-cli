@@ -373,10 +373,10 @@ pub(crate) fn merge_dependency_edges(
     let note_index = NoteIndex::from_paths(
         files.iter().map(|file| file.relative_path.clone()),
     );
-    let contexts = files
-        .iter()
-        .map(super::project_dependencies::ProjectContext::for_note)
-        .collect::<Vec<_>>();
+    let contexts = super::project_dependencies::ProjectContext::for_notes(
+        &files,
+        &note_index,
+    );
     let reasons = vec![
         super::project_dependencies::ProjectBlockReasons::default(
         );
@@ -408,10 +408,10 @@ pub(crate) fn reconcile_for_scanner_isolation(contents: &str) -> String {
         tasks: parse_tasks(contents, &settings),
     }];
     let note_index = NoteIndex::from_paths([relative_path]);
-    let contexts = files
-        .iter()
-        .map(super::project_dependencies::ProjectContext::for_note)
-        .collect::<Vec<_>>();
+    let contexts = super::project_dependencies::ProjectContext::for_notes(
+        &files,
+        &note_index,
+    );
     let reasons = vec![
         super::project_dependencies::ProjectBlockReasons::default(
         );
@@ -457,10 +457,10 @@ pub(crate) fn reconcile_merge_snapshot_for_tests(
     let note_index = NoteIndex::from_paths(
         files.iter().map(|file| file.relative_path.clone()),
     );
-    let contexts = files
-        .iter()
-        .map(super::project_dependencies::ProjectContext::for_note)
-        .collect::<Vec<_>>();
+    let contexts = super::project_dependencies::ProjectContext::for_notes(
+        &files,
+        &note_index,
+    );
     let reasons = vec![
         super::project_dependencies::ProjectBlockReasons::default(
         );

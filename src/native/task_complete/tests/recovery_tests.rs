@@ -207,6 +207,42 @@ fn pdc2_prj_recovery_recovers_residents() {
     assert!(!pitch_two.contains("[unblocked::"), "{pitch_two}");
 }
 
+// PDC2 and PDC3 across the project's idea note: parked tasks recover with
+// the `^prj` in their owner, and one with its own reason loses only the tag.
+#[test]
+fn parked_tasks_recover_with_their_project() {
+    let recovery = recover_blocked_dependents(
+        snapshot(&[
+            ("sase.md", "- [x] #task Done P [id:: done-p] ^done-p\n"),
+            (
+                "proj.md",
+                &project_note(
+                    "- [?] #task Apply [dependsOn:: done-p] [id:: apply] ^prj\n",
+                ),
+            ),
+            (
+                "proj_ideas.md",
+                concat!(
+                    "---\ntype: \"[[idea_note]]\"\nparent: \"[[proj]]\"\n---\n",
+                    "- [?] #task Pitch #prj_is_blocked [id:: pitch] ^pitch\n",
+                    "- [?] #task Later #prj_is_blocked [scheduled:: 2099-01-01] ^later\n",
+                ),
+            ),
+        ]),
+        &completed(&["done-p"]),
+        today(),
+        &test_settings(),
+    );
+    assert_eq!(recovered_ids(&recovery), BTreeSet::from(["prj", "pitch"]));
+    let updated = recovery
+        .changed_files
+        .get(&PathBuf::from("proj_ideas.md"))
+        .expect("idea note changed");
+    assert!(!updated.contains("#prj_is_blocked"), "{updated}");
+    assert!(updated.contains("- [ ] #task Pitch"), "{updated}");
+    assert!(updated.contains("- [?] #task Later"), "{updated}");
+}
+
 // PDC3 (§13.16): a resident with its own open prerequisite stays
 // Blocked when its `^prj` recovers, and still loses `#prj_is_blocked`.
 #[test]

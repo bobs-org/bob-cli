@@ -9,8 +9,7 @@ use super::super::freshness::placement::{
 };
 use super::super::project_cancel::pending_cascade_hold_indexes;
 use super::super::project_dependencies::{
-    blocking_open_dependency_ids, effective_block_reasons,
-    filter_internal_project_ids, project_block_reasons, BlockReason,
+    effective_block_reasons, project_block_reasons, BlockReason,
     ProjectBlockReasons, ProjectContext, ProjectTree,
 };
 use super::super::projects::edits::normalize_prj_is_blocked_tag;
@@ -928,8 +927,7 @@ pub(super) fn plan_pending(
     // Recognition and `parent:` do not change in R1–R10. Build the
     // hierarchy from this pre-reconcile scan so both dependency projection
     // and the later status pass share one resolution of the tree.
-    let project_contexts: Vec<ProjectContext> =
-        files.iter().map(ProjectContext::for_note).collect();
+    let project_contexts = ProjectContext::for_notes(&files, &note_index);
     let empty_project_reasons =
         vec![ProjectBlockReasons::default(); files.len()];
     let mut project_tree = ProjectTree::build(
@@ -1132,24 +1130,21 @@ pub(super) fn plan_pending(
         task_dependency_states(&files, &reconcile.archive_closed_ids);
     let pending_holds = pending_cascade_hold_indexes(&files, &note_index);
     // Project blocking (`docs/task-dependencies.md` §13.3): derive own
-    // reasons from the reconciled fields, then remove same-note and
+    // reasons from the reconciled fields, then remove the project's own and
     // descendant-internal targets before publishing them through the tree.
-    let project_reasons: Vec<ProjectBlockReasons> = files
+    let project_reasons: Vec<ProjectBlockReasons> = project_contexts
         .iter()
         .enumerate()
-        .map(|(file_index, file)| {
-            let context = &project_contexts[file_index];
-            if !context.recognised {
+        .map(|(file_index, context)| {
+            let Some(task_index) = context.project_task_index() else {
                 return ProjectBlockReasons::default();
-            }
+            };
+            let open_ids = task_dependency_states
+                .get(&(file_index, task_index))
+                .map(|state| state.open_dependency_ids.as_slice())
+                .unwrap_or(&[]);
             let open_ids = context
-                .project_task_index()
-                .and_then(|task_index| {
-                    task_dependency_states.get(&(file_index, task_index))
-                })
-                .map(|state| state.open_dependency_ids.clone())
-                .unwrap_or_default();
-            let open_ids = filter_internal_project_ids(file, &open_ids);
+                .blocking_open_ids(&files, file_index, task_index, open_ids);
             let open_ids = project_tree
                 .filter_descendant_ids(file_index, &files, &open_ids);
             project_block_reasons(context, &open_ids, anchor)
@@ -1227,17 +1222,17 @@ pub(super) fn plan_pending(
             // Effective blocking (§13.3): the task's own reasons plus
             // its project's `^prj` reasons when it is a resident. A
             // hand-set `[?]` on `^prj` is not a reason and blocks
-            // nobody; recovery needs every reason gone. Same-note
-            // ids on `^prj` stay off the live graph (PDR7).
-            let open_ids = blocking_open_dependency_ids(
-                file,
-                task,
+            // nobody; recovery needs every reason gone. The project's
+            // own ids on `^prj` stay off the live graph (PDR7).
+            let open_ids = project_contexts[file_index].blocking_open_ids(
+                &files,
+                file_index,
+                task_index,
                 &dependency_state.open_dependency_ids,
             );
             let open_ids = if project_tree.project_task_index(file_index)
                 == Some(task_index)
             {
-                let open_ids = filter_internal_project_ids(file, &open_ids);
                 project_tree
                     .filter_descendant_ids(file_index, &files, &open_ids)
             } else {

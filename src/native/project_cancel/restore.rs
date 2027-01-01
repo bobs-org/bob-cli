@@ -17,8 +17,8 @@ use crate::native::{
         RestoreInput, RestorePlan, RestoreRow,
     },
     project_dependencies::{
-        blocking_open_dependency_ids, effective_block_reasons,
-        project_block_reasons, BlockReason, ProjectContext, ProjectTree,
+        effective_block_reasons, project_block_reasons, BlockReason,
+        ProjectContext, ProjectTree,
     },
     projects::edits::normalize_prj_is_blocked_tag,
     task_close_fields::{clear_close_if_dated, CloseStatus},
@@ -214,7 +214,12 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
             .get(&(file_index, task_index))
             .map(|state| state.open_dependency_ids.as_slice())
             .unwrap_or(&[]);
-        let local_ids = blocking_open_dependency_ids(file, task, local_ids);
+        let local_ids = contexts[file_index].blocking_open_ids(
+            &provisional_files,
+            file_index,
+            task_index,
+            local_ids,
+        );
         let effective = effective_block_reasons(
             task,
             &local_ids,
@@ -447,19 +452,17 @@ fn derive_blocks(
         .map(ProjectContext::for_note_after_lifecycle)
         .collect::<Vec<_>>();
     let mut project_reasons = Vec::with_capacity(files.len());
-    for (file_index, file) in files.iter().enumerate() {
-        let context = &contexts[file_index];
+    for (file_index, context) in contexts.iter().enumerate() {
         let reasons = context
             .project_task_index()
-            .and_then(|task_index| {
-                let task = file.tasks.get(task_index)?;
+            .map(|task_index| {
                 let open_ids = states
                     .get(&(file_index, task_index))
                     .map(|state| state.open_dependency_ids.as_slice())
                     .unwrap_or(&[]);
-                let open_ids =
-                    blocking_open_dependency_ids(file, task, open_ids);
-                Some(project_block_reasons(context, &open_ids, today))
+                let open_ids = context
+                    .blocking_open_ids(files, file_index, task_index, open_ids);
+                project_block_reasons(context, &open_ids, today)
             })
             .unwrap_or_default();
         project_reasons.push(reasons);
@@ -505,7 +508,8 @@ pub(crate) fn derive_reopened_prj_line(
         .get(&(file_index, task_index))
         .map(|state| state.open_dependency_ids.as_slice())
         .unwrap_or(&[]);
-    let local_ids = blocking_open_dependency_ids(file, task, local_ids);
+    let local_ids =
+        context.blocking_open_ids(files, file_index, task_index, local_ids);
     let effective = effective_block_reasons(
         task,
         &local_ids,

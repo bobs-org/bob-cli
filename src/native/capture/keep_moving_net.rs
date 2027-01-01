@@ -216,10 +216,10 @@ fn group_invalidated(
     else {
         return false;
     };
-    let tasks = crate::native::task_status_hooks::parse_tasks(
-        &contents,
-        tasks_settings,
-    );
+    let parse = |text: &str| {
+        crate::native::task_status_hooks::parse_tasks(text, tasks_settings)
+    };
+    let tasks = parse(&contents);
     let is_open = |task: &crate::native::task_status_hooks::TaskLine| {
         task.status_recognized && task.status_type.is_open()
     };
@@ -234,14 +234,30 @@ fn group_invalidated(
     if !root_open {
         return true;
     }
-    later.iter().any(|(path, block_id)| {
-        *path == project_path
-            && !picks.contains(&(path.clone(), block_id.clone()))
-            && tasks.iter().any(|task| {
-                task.block_id.as_deref() == Some(block_id.as_str())
-                    && is_open(task)
-            })
-    })
+    let parked = super::idea_pairs::idea_note(
+        planner,
+        bob_dir,
+        &project_path,
+        &contents,
+    )
+    .and_then(|note| {
+        let text = planner.current_contents(&bob_dir.join(&note)).ok()??;
+        Some((note, parse(&text)))
+    });
+    let links_open_task_of = |note: &Path, tasks: &[_]| {
+        later.iter().any(|(path, block_id)| {
+            path == note
+                && !picks.contains(&(path.clone(), block_id.clone()))
+                && tasks.iter().any(
+                    |task: &crate::native::task_status_hooks::TaskLine| {
+                        task.block_id.as_deref() == Some(block_id.as_str())
+                            && is_open(task)
+                    },
+                )
+        })
+    };
+    links_open_task_of(&project_path, &tasks)
+        || parked.is_some_and(|(note, tasks)| links_open_task_of(&note, &tasks))
 }
 
 /// Drop relation rows and parked groups a later item invalidated (SA21).

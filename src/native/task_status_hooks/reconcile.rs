@@ -353,17 +353,19 @@ impl<'a> ReconcileWorker<'a> {
             if let Some(project_source) = &project_source
                 && let Some(project_task) = file.tasks.get(project_task_index)
             {
-                sources.push((project_source.clone(), project_task.line_index));
+                sources.push((
+                    project_source.clone(),
+                    file_index,
+                    project_task.line_index,
+                ));
             }
-            for task in &file.tasks {
-                if !self.project_tree.is_resident(file_index, task) {
-                    continue;
-                }
+            for (home, task) in self.project_tree.residents(file_index, files) {
                 let Some(block_id) = &task.block_id else {
                     continue;
                 };
                 sources.push((
-                    (file.relative_path.clone(), block_id.clone()),
+                    (files[home].relative_path.clone(), block_id.clone()),
+                    home,
                     task.line_index,
                 ));
             }
@@ -384,7 +386,7 @@ impl<'a> ReconcileWorker<'a> {
                     })
                     .cloned()
                     .unwrap_or_default();
-                for (source, line_index) in &sources {
+                for (source, home, line_index) in &sources {
                     if owner_index == file_index
                         && project_source.as_ref() == Some(source)
                     {
@@ -400,7 +402,7 @@ impl<'a> ReconcileWorker<'a> {
                     }
                     self.graph_nodes
                         .entry(source.clone())
-                        .or_insert((file_index, *line_index));
+                        .or_insert((*home, *line_index));
                     self.graph
                         .entry(source.clone())
                         .or_default()
@@ -657,6 +659,13 @@ impl ReconcileWorker<'_> {
             return false;
         }
         let same_note = path == view.relative_path;
+        let place = if same_note {
+            "in the project's own note"
+        } else if self.project_tree.is_own_note(view.file_index, path) {
+            "in the project's own idea note"
+        } else {
+            "inside a sub-project"
+        };
         let warning_id = target_id
             .map(str::to_string)
             .or_else(|| task_dependencies::dependency_id(path, block).ok())
@@ -673,34 +682,11 @@ impl ReconcileWorker<'_> {
                 warning_id.clone(),
             );
             if self.warned_project_internal.insert(warning_key) {
+                let target = format!("{}#^{block}", display_path(path));
                 let detail = if warn_unfielded_line_link {
-                    if same_note {
-                        format!(
-                            "Depends-On link to {}#^{} is in the project's own note; kept, not projected",
-                            display_path(path),
-                            block
-                        )
-                    } else {
-                        format!(
-                            "Depends-On link to {}#^{} is inside a sub-project; kept, not projected",
-                            display_path(path),
-                            block
-                        )
-                    }
+                    format!("Depends-On link to {target} is {place}; kept, not projected")
                 } else {
-                    if same_note {
-                        format!(
-                            "field id {warning_id} names {}#^{} in the project's own note; kept, not projected",
-                            display_path(path),
-                            block
-                        )
-                    } else {
-                        format!(
-                            "field id {warning_id} names {}#^{} inside a sub-project; kept, not projected",
-                            display_path(path),
-                            block
-                        )
-                    }
+                    format!("field id {warning_id} names {target} {place}; kept, not projected")
                 };
                 self.warn(view, "project_internal_dependency", &detail);
             }

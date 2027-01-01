@@ -30,6 +30,7 @@ use crate::native::{
         ParsedCaptureText, ParsedDependency, ParsedDependencyTarget,
     },
     freshness::placement::stamp_fresh,
+    idea_notes::{self, PairFacts, PairSource},
     task_answer::leads_managed_links,
     task_dependencies::{
         self, blocks::subtree_end, format as dependency_format,
@@ -40,7 +41,7 @@ use crate::native::{
         ties::{drop_plain_link_entries, DropOutcome},
     },
     task_status_hooks,
-    vault_links::NoteIndex,
+    vault_links::{LinkResolution, NoteIndex},
 };
 
 /// Batch-scoped dependency writer state: the vault catalog, task
@@ -609,6 +610,54 @@ impl DependentsSnapshot {
         }
     }
 
+    /// Keep the owner of every idea note, even one without a marker of its
+    /// own: its `^prj` decides whether the parked tasks may recover.
+    fn add_idea_note_owners(&mut self, bob_dir: &Path, index: &NoteIndex) {
+        struct Pairs<'a> {
+            base: &'a BTreeMap<PathBuf, Arc<str>>,
+            bob_dir: &'a Path,
+            index: &'a NoteIndex,
+        }
+        impl PairSource for Pairs<'_> {
+            fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+                self.index.resolve_detailed(Some(current), target)
+            }
+
+            fn facts(&self, path: &Path) -> Option<PairFacts> {
+                match self.base.get(path) {
+                    Some(text) => Some(PairFacts::parse(text)),
+                    None => std::fs::read_to_string(self.bob_dir.join(path))
+                        .ok()
+                        .map(|text| PairFacts::parse(&text)),
+                }
+            }
+        }
+        let source = Pairs {
+            base: &self.base,
+            bob_dir,
+            index,
+        };
+        let missing: BTreeSet<PathBuf> = self
+            .base
+            .iter()
+            .filter(|(_, text)| {
+                idea_notes::mentions_idea_notes(text.as_bytes())
+            })
+            .filter_map(|(note, text)| {
+                idea_notes::owner_of_text(&source, note, text)
+            })
+            .filter(|owner| !self.base.contains_key(owner))
+            .collect();
+        for owner in missing {
+            match std::fs::read_to_string(bob_dir.join(&owner)) {
+                Ok(text) => {
+                    self.base.insert(owner, Arc::from(text));
+                }
+                Err(_) => self.failed.push(owner),
+            }
+        }
+    }
+
     /// Borrowed disk text for a snapshot member, for narrow target reads.
     pub(super) fn get(&self, relative: &Path) -> Option<&str> {
         self.base.get(relative).map(AsRef::as_ref)
@@ -654,7 +703,8 @@ impl DependentsSnapshot {
                 continue;
             };
             if !under_archive_dir(&relative)
-                && self.kind.contains(text.as_bytes())
+                && (self.base.contains_key(&relative)
+                    || self.kind.contains(text.as_bytes()))
             {
                 snapshot.push((relative, text));
             }
@@ -718,11 +768,14 @@ impl SnapshotKind {
 /// neither `dependsOn` nor `id::` holds no parsed `dependsOn` field and
 /// no `[id::]`/`(id::)` identity (`task_metadata` only recognizes those
 /// exact keys), so recovery and `task_dependency_states` cannot observe
-/// it. Matching is deliberately substring-wide: a prose or fenced-code
+/// it. Both notes of an idea-note pair are kept too: a parked task needs its
+/// owner's `^prj` to know what blocks it, and its tag to be taken off.
+/// Matching is deliberately substring-wide: a prose or fenced-code
 /// match only keeps the note, never changes its parse.
 fn contains_dependency_markers(bytes: &[u8]) -> bool {
     memchr::memmem::find(bytes, b"dependsOn").is_some()
         || memchr::memmem::find(bytes, b"id::").is_some()
+        || idea_notes::mentions_idea_notes(bytes)
 }
 
 fn contains_links_marker(bytes: &[u8]) -> bool {
@@ -988,12 +1041,13 @@ impl SharedNoteBytes {
             relation_tokens,
             reads,
         );
-        let dependency = DependentsSnapshot {
+        let mut dependency = DependentsSnapshot {
             base: output.dependencies.into_iter().collect(),
             failed: output.dep_failed,
             available: true,
             kind: SnapshotKind::Dependencies,
         };
+        dependency.add_idea_note_owners(bob_dir, &catalog.index);
         let relation = if relations_enabled {
             DependentsSnapshot {
                 base: output.relations.into_iter().collect(),
@@ -1180,14 +1234,14 @@ pub(super) fn current_note_text(
 
 /// Split a note into editable lines, preserving the note's line ending
 /// and final-newline state on rejoin.
-struct EditableNote {
-    lines: Vec<String>,
+pub(super) struct EditableNote {
+    pub(super) lines: Vec<String>,
     ending: &'static str,
     final_newline: bool,
 }
 
 impl EditableNote {
-    fn new(contents: &str) -> Self {
+    pub(super) fn new(contents: &str) -> Self {
         Self {
             lines: contents.lines().map(str::to_string).collect(),
             ending: dependency_format::note_line_ending(contents),
@@ -1195,7 +1249,7 @@ impl EditableNote {
         }
     }
 
-    fn join(&self) -> String {
+    pub(super) fn join(&self) -> String {
         let mut joined = self.lines.join(self.ending);
         if self.final_newline && !self.lines.is_empty() {
             joined.push_str(self.ending);
@@ -2027,19 +2081,44 @@ impl DependencyGraph {
                 }
             }
         }
+        let owners = idea_notes::owners_among(
+            notes
+                .iter()
+                .map(|(relative, facts)| (relative.as_path(), facts.text())),
+            Some(index),
+        );
         // Project blocking inputs (§13.3, §13.4): residents inherit
         // `^prj`'s projected links as implicit edges (PDR8), and
         // promotion walks through — but never raises — `^prj` tasks and
-        // the residents of blocked projects (PDB9). A `^prj` same-note
-        // link is internal and never projected (§13.6).
+        // the residents of blocked projects (PDB9). A `^prj` link into the
+        // project's own or idea note is internal and never projected (§13.6).
         for (relative, facts) in &notes {
             let Some(project) = &facts.project else {
                 continue;
             };
             let note = display_relative(relative);
             let prj_identity = (note.clone(), project.block_id.clone());
+            let mut residents: Vec<(String, String)> = facts
+                .residents
+                .iter()
+                .map(|block_id| (note.clone(), block_id.clone()))
+                .collect();
+            let mut own_notes = vec![note];
+            for (idea_note, owner) in &owners {
+                if owner != relative {
+                    continue;
+                }
+                let idea = display_relative(idea_note);
+                residents.extend(
+                    notes[idea_note]
+                        .residents
+                        .iter()
+                        .map(|block_id| (idea.clone(), block_id.clone())),
+                );
+                own_notes.push(idea);
+            }
             if let Some(edges) = graph.edges.get_mut(&prj_identity) {
-                edges.retain(|target| target.0 != note);
+                edges.retain(|target| !own_notes.contains(&target.0));
             }
             graph.never_raise.insert(prj_identity.clone());
             let prj_targets =
@@ -2056,8 +2135,7 @@ impl DependencyGraph {
                     .copied()
                     .flatten()
                     .is_some_and(|date| date > ctx.anchor);
-            for block_id in &project.residents {
-                let resident = (note.clone(), block_id.clone());
+            for resident in residents {
                 graph
                     .project_residents
                     .entry(prj_identity.clone())
@@ -2941,18 +3019,21 @@ pub(super) fn plan_existing_task_dependencies(
     }
     let previous_status = task.status_symbol;
     let previous_status_name = task.status_name.clone();
-    // A `^prj` dependent in a recognised project refuses same-note
-    // targets: a project cannot wait on its own tasks (§13.6).
+    // A `^prj` dependent in a recognised project refuses targets in its own
+    // note and idea note: a project cannot wait on its own tasks (§13.6).
     let prj_project = prj_context_for_dependent(
         ctx,
+        planner,
+        bob_dir,
         &dep_rel,
         &dep_abs,
         &contents,
         dependent_block_id,
     );
-    if prj_project.is_some() {
+    if let Some(prj_project) = &prj_project {
         refuse_internal_prj_targets(
             &dep_rel,
+            prj_project.parked_note(),
             &dep_desc,
             &prereqs,
             &index,
@@ -3028,9 +3109,10 @@ pub(super) fn plan_existing_task_dependencies(
     )?;
     // Hand-authored same-note and descendant links on a `^prj` line stay
     // on the line but are never projected into `[dependsOn::]` (§13.6).
-    if prj_project.is_some() {
+    if let Some(prj_project) = &prj_project {
         let internal = deproject_internal_prj_links(
             &dep_rel,
+            prj_project.parked_note(),
             &mut merged,
             &index,
             ctx.settings(),
@@ -3263,11 +3345,13 @@ pub(super) fn plan_existing_task_dependencies(
     let mut pomodoro_refs = Vec::new();
     let mut blocked_residents = 0usize;
     if status_char == '?' && open_count > 0 {
-        let mut blocked_ids = vec![dependent_block_id.to_string()];
-        if let Some((context, pre_tasks)) = &prj_project {
-            blocked_residents = pre_tasks
-                .iter()
-                .filter(|task| context.is_resident(task) && task.status != '?')
+        let mut identities =
+            BTreeSet::from([(dep_rel.clone(), dependent_block_id.to_string())]);
+        if let Some(prj_project) = &prj_project {
+            let context = &prj_project.context;
+            blocked_residents = prj_project
+                .residents()
+                .filter(|task| task.status != '?')
                 .count();
             let staged = current_note_text(planner, &dep_abs)?;
             let staged_tasks =
@@ -3276,34 +3360,35 @@ pub(super) fn plan_existing_task_dependencies(
                 staged.lines().map(str::to_string).collect();
             let (edits, residents) =
                 plan_resident_block(context, &staged_tasks, &staged_lines);
-            if !edits.is_empty() {
-                let mut residents_note = EditableNote::new(&staged);
-                for edit in &edits {
-                    if let Some(line) = residents_note.lines.get_mut(edit.line)
-                    {
-                        *line = edit.text.clone();
-                    }
-                    if let Some(block_id) = &edit.block_id {
-                        touches.push(TargetTouch {
-                            absolute: dep_abs.clone(),
-                            relative: dep_rel.clone(),
-                            block_id: block_id.clone(),
-                            line: edit.line,
-                        });
-                    }
-                }
-                planner.stage(&dep_abs, residents_note.join())?;
-            }
-            for resident in residents {
-                if !blocked_ids.contains(&resident) {
-                    blocked_ids.push(resident);
-                }
+            stage_resident_edits(
+                planner,
+                &dep_abs,
+                &dep_rel,
+                &staged,
+                &edits,
+                &mut touches,
+            )?;
+            identities
+                .extend(residents.into_iter().map(|id| (dep_rel.clone(), id)));
+            if let Some(parked) = &prj_project.parked {
+                let staged = current_note_text(planner, &parked.absolute)?;
+                let (edits, residents) =
+                    plan_parked_block(&staged, ctx.settings());
+                stage_resident_edits(
+                    planner,
+                    &parked.absolute,
+                    &parked.relative,
+                    &staged,
+                    &edits,
+                    &mut touches,
+                )?;
+                identities.extend(
+                    residents
+                        .into_iter()
+                        .map(|id| (parked.relative.clone(), id)),
+                );
             }
         }
-        let identities = blocked_ids
-            .into_iter()
-            .map(|block_id| (dep_rel.clone(), block_id))
-            .collect::<BTreeSet<_>>();
         let consumption =
             consume_live_links(planner, bob_dir, &identities, now, warnings)?;
         append_consumption_warning(warnings, consumption.removed_links);
@@ -3313,9 +3398,7 @@ pub(super) fn plan_existing_task_dependencies(
     // or, for a `^prj` write, to the strongest lane among `^prj` and its
     // residents (commitment transfer, §13.4; never onto a `^prj` target).
     let transfer_lane = match &prj_project {
-        Some((context, pre_tasks)) => {
-            strongest_project_lane(context, pre_tasks)
-        }
+        Some(prj_project) => strongest_project_lane(prj_project),
         None => dependent_lane,
     };
     let transfer_lane = match (transfer_lane, options.transfer_cap) {
@@ -3325,15 +3408,12 @@ pub(super) fn plan_existing_task_dependencies(
     if let Some(lane) = transfer_lane
         && lane > 0
     {
-        let here = display_relative(&dep_rel);
-        let seeds: Vec<(String, String)> = if prj_project.is_some() {
-            open_promotion_seeds(&graph, &merged_identities)
-                .into_iter()
-                .filter(|identity| identity.0 != here)
-                .collect()
-        } else {
-            open_promotion_seeds(&graph, &merged_identities)
-        };
+        let mut seeds = open_promotion_seeds(&graph, &merged_identities);
+        if let Some(prj_project) = &prj_project {
+            seeds.retain(|identity| {
+                !prj_project.holds(&dep_rel, Path::new(&identity.0))
+            });
+        }
         let promoted = plan_promotions(
             ctx, planner, bob_dir, &graph, &extra, lane, &seeds, &dep_desc,
         )?;

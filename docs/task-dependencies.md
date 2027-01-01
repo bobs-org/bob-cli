@@ -3049,6 +3049,9 @@ For each note N that holds some c ∈ C:
 ⇒ N opens a keep_moving group with PRED(N) as its predecessors (`unblocked_by`)
 ```
 
+N's [idea note](idea-notes.md) counts as part of N here. A task "in N" may
+sit in either note, in `C`, K3, K4, and the offered residents alike.
+
 Two consequences follow from the baseline:
 
 - A link that this same close carries forward (an incomplete task in a
@@ -4539,14 +4542,14 @@ vectors live in [freshness.md §10b](freshness.md#10b-ub-unblocked-vectors).
 
 - **Project dependency:** a dep link on a Project Task's (`^prj`)
   Depends-On line. Project reasons are `^prj`'s own reasons.
-- **Project (`project(T)`):** the note T lives in, when that note is
-  `type: project`, has a non-terminal status, has exactly one open
+- **Project (`project(T)`):** the note T lives in, or the owner of the
+  idea note T lives in, when that note is `type: project`, has a non-terminal status, has exactly one open
   `^prj`, and is not a canonical daily note (`YYYY/YYYYMMDD.md`).
 - **Resident task:** every recognised open `#task` line physically in
-  the project note except `^prj`, including nested and `#ref` tasks.
-  Fenced, blockquoted, and custom-status lines are excluded. Residence
-  is physical; the cascade through `parent:` below is the one
-  exception.
+  the project note or its [idea note](idea-notes.md) except `^prj`,
+  including nested and `#ref` tasks. Fenced, blockquoted, and
+  custom-status lines are excluded. Residence is physical; the cascade
+  through `parent:` below is the one exception.
 - **Parent (`parent(K)`):** the note named by K's frontmatter `parent:`,
   read as one scalar wikilink (alias and heading dropped, any path
   kept) and resolved like the note index (exact vault-relative path,
@@ -4611,8 +4614,8 @@ status: wip
   The hoist is permanent, which also makes it a shim for old nav
   builds and Properties edits. Report it as
   `hoisted_project_schedules`.
-- **Internal targets.** A `^prj` link to a task in its own note is a
-  guaranteed deadlock: pickers refuse it; reconcile keeps the link on
+- **Internal targets.** A `^prj` link to a task in its own note or idea
+  note is a guaranteed deadlock: pickers refuse it; reconcile keeps the link on
   the line but does not project it into `[dependsOn::]`, and warns
   `project_internal_dependency`; JS project tests already ignore the
   project's own ids.
@@ -4622,8 +4625,9 @@ status: wip
 ```text
 own_reasons(T)  = open prerequisites projected from T's Depends-On line   (local_dependency)
                 ∪ { T.scheduled > today }                                 (local_schedule)
-project(T)      = the note T lives in when: type project, non-terminal status, exactly
-                  one open ^prj, not a canonical daily note
+project(T)      = the note T lives in, or the owner of the idea note T lives in, when:
+                  type project, non-terminal status, exactly one open ^prj, not a
+                  canonical daily note
 blocked(P)      = own_reasons(^prj of P) ≠ ∅ OR inherited(P) ≠ ∅
                   (internal targets never projected)
 ^prj of K is Blocked ⇔ own_reasons ≠ ∅ OR inherited(K) ≠ ∅
@@ -4633,14 +4637,14 @@ resident T of K is Blocked ⇔ own_reasons(T) ≠ ∅ OR blocked(K)
 edges(T)        = T's own dep links ∪ (T is a resident ? ^prj's projected links : ∅)
                   ∪ (T is ^prj(K) or a resident of K ? projected links of every
                      ^prj(A), A ∈ ancestors(K) : ∅)
-internal(^prj N)= targets in N's own note OR in any descendant of N: kept on the
-                  line, never projected into [dependsOn::], warn
+internal(^prj N)= targets in N's own note, its idea note, OR any descendant of N
+                  (idea notes included): kept on the line, never projected into [dependsOn::], warn
                   project_internal_dependency, refused by pickers and capture &
 ```
 
 - **Residents** are every recognised open `#task` line physically in
-  the note except `^prj`, nested and `#ref` tasks included. Fenced,
-  blockquoted, and custom-status lines are excluded.
+  the note or its idea note except `^prj`, nested and `#ref` tasks
+  included. Fenced, blockquoted, and custom-status lines are excluded.
 - **The cascade.** A sub-project inherits every ancestor's `^prj`
   reasons through `parent:`, recursively: the inheriting `^prj` and
   every open resident are `[?]` and tagged. Each cycle member inherits
@@ -5076,6 +5080,7 @@ Each vector names the rule under test. `^prj` uses plain R1–R10.
 | --- | --- | --- | --- |
 | PDR4 | R1 | well-formed Depends-On line on open `^prj`, two resolved open targets | `[dependsOn::]` set to both ids in line order; targets stamped; same as DR1 |
 | PDR7 | internal | `^prj` Depends-On link to a task in its own note | kept on the line; not projected into `[dependsOn::]`; warn `project_internal_dependency` |
+| PDR11 | internal | `^prj` Depends-On link to a task in its own idea note | same as PDR7; the warning says the task is in the project's own idea note |
 | PDR8 | R7 | inherited cycle via a resident → `^prj` edge | keep; warn `dependency_cycle` with the path |
 | PDR9 | scope | closed (`[x]`) `^prj` with a stale Depends-On line | untouched (DR18) |
 | PDR10 | idempotence | second run over a reconciled vault | zero changes (except the daily-note exception in §13.5) |
@@ -5094,6 +5099,7 @@ Each vector names the rule under test. `^prj` uses plain R1–R10.
 | PDB7 | `^prj` `[scheduled::]` strictly later than today; no open Depends-On target | `^prj` `[?]` with `local_schedule`; residents `[?]` with `project_schedule` and `#prj_is_blocked` |
 | PDB8 | canonical daily note typed `project` with a `^prj` Depends-On line | ignored; not `project(T)` |
 | PDB9 | ADJ-11: a dependent's open prerequisite is another project's `^prj`, which itself depends on an ordinary task | the `^prj` target is never raised into a lane; the walk continues and raises that project's open Depends-On targets; residents of the depended-on project are not promoted |
+| PDB10 | `^prj` is blocked and its [idea note](idea-notes.md) holds open tasks | those tasks are `[?]` with `#prj_is_blocked`, and their `project_*` reason names the owner; `&` on `^prj` counts them in `blocked_residents` and consumes their links |
 
 ### 13.14 PDL — ledger vectors
 
@@ -5162,6 +5168,7 @@ Outcomes of the successor-offer rule (§12.2) once project reasons exist.
 | PDC4 | dependent D is a resident of K (K's `^prj` tagged); this close removes D's last own prerequisite | D stays `[?]`; `still_blocked{reason: project, project: parent(K)}`; no offer |
 | PDC5 | K's tagged `^prj` loses its last own prerequisite | stays `[?]`; `still_blocked{reason: project}`; no `project_task` recover; no PDC2 / PDC3 for K's residents |
 | PDC6 | a close fully unblocks an untagged N that has tagged descendants | descendants keep their tags until the next reconcile, which recovers them (PDS4 / PDS5 outcomes). PDC2 covers only N's own residents |
+| PDC7 | PDC2 or PDC3, with the resident in the project's idea note | same result; the row's `note_path` is the idea note and its offer names the owner as `project` |
 
 ### 13.17 PDF — Databricks fixtures
 

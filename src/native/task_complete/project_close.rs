@@ -20,7 +20,6 @@ use super::super::capture_dependency_tasks::{
 };
 use super::super::freshness::placement::{mark_unblocked, UnblockScope};
 use super::super::project_dependencies::{
-    blocking_open_dependency_ids, filter_internal_project_ids,
     is_project_task_id, project_block_reasons, resolve_project_parent,
     ProjectBlockReasons, ProjectContext,
 };
@@ -38,6 +37,7 @@ use super::is_recurring_task_line;
 /// `parent(K)` resolved through the vault index, falling back to the
 /// note's own path when the parent is unresolvable, so a tagged
 /// project always reads as still blocked on close paths (PDC4/PDC5).
+/// An idea note carries its owner's reasons and holder.
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectCloseState {
     pub(crate) context: ProjectContext,
@@ -57,20 +57,23 @@ pub(crate) fn project_states_for_files(
     today: NaiveDate,
     index: &NoteIndex,
 ) -> ProjectCloseStates {
-    files
+    let mut project_states: ProjectCloseStates = files
         .iter()
+        .zip(ProjectContext::for_notes(files, index))
         .enumerate()
-        .map(|(file_index, file)| {
-            let context = ProjectContext::for_note(file);
+        .map(|(file_index, (file, context))| {
             let open_ids = context
                 .project_task_index()
-                .and_then(|task_index| {
-                    states
+                .map(|task_index| {
+                    let open_ids = states
                         .get(&(file_index, task_index))
-                        .map(|state| state.open_dependency_ids.clone())
+                        .map(|state| state.open_dependency_ids.as_slice())
+                        .unwrap_or(&[]);
+                    context.blocking_open_ids(
+                        files, file_index, task_index, open_ids,
+                    )
                 })
                 .unwrap_or_default();
-            let open_ids = filter_internal_project_ids(file, &open_ids);
             let reasons = project_block_reasons(&context, &open_ids, today);
             let inherited = context
                 .project_task_index()
@@ -97,7 +100,18 @@ pub(crate) fn project_states_for_files(
                 inherited,
             }
         })
-        .collect()
+        .collect();
+    for file_index in 0..project_states.len() {
+        let owner = project_states[file_index].context.project_file(file_index);
+        if owner != file_index {
+            let ProjectCloseState {
+                reasons, inherited, ..
+            } = project_states[owner].clone();
+            project_states[file_index].reasons = reasons;
+            project_states[file_index].inherited = inherited;
+        }
+    }
+    project_states
 }
 
 /// Whether `task` is a resident whose project still has a reason
@@ -120,7 +134,7 @@ pub(crate) fn project_still_blocks(
             state
                 .inherited
                 .clone()
-                .unwrap_or_else(|| state.context.relative_path.clone()),
+                .unwrap_or_else(|| state.context.project_path().to_path_buf()),
         )
     } else {
         None
@@ -177,7 +191,10 @@ pub(crate) fn recovered_unblocked_project_files(
         // An inherited (tagged) project never recovers its residents on
         // close paths: descendants keep their tags until reconcile
         // (`close_recovers_subprojects = no`, PDC5/PDC6).
-        if state.reasons.is_empty() && state.inherited.is_none() {
+        if state.context.recognised
+            && state.reasons.is_empty()
+            && state.inherited.is_none()
+        {
             files_out.push(verdict.file);
         }
     }
@@ -217,11 +234,37 @@ fn recovering_prj_verdict(
     }
 }
 
+/// Every open resident of the project at `file_index`, as file and task
+/// indices, its own note first and then its idea notes.
+pub(crate) fn resident_tasks(
+    project_states: &ProjectCloseStates,
+    files: &[FileScan],
+    file_index: usize,
+) -> Vec<(usize, usize)> {
+    project_states[file_index]
+        .context
+        .resident_files(file_index)
+        .flat_map(|home| {
+            files[home]
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(move |(_, task)| {
+                    project_states[home].context.is_resident(task)
+                })
+                .map(move |(task_index, _)| (home, task_index))
+        })
+        .collect()
+}
+
 /// One open resident of a recovered project, classified before this
 /// file attaches a destination (`docs/task-dependencies.md` §12.2
 /// PROJECT OFFERS).
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectResidentClass {
+    /// The recovered project's own note.
+    pub(crate) project: usize,
+    /// The note that holds the task: the project's, or its idea note.
     pub(crate) file: usize,
     pub(crate) task: usize,
     pub(crate) preds: Vec<usize>,
@@ -265,26 +308,20 @@ pub(crate) fn classify_project_members(
         };
         // An inherited (tagged) project recovers nothing on close paths
         // (PDC5): its residents keep `[?]` + tag until reconcile.
-        if !state.reasons.is_empty() || state.inherited.is_some() {
+        if !state.context.recognised
+            || !state.reasons.is_empty()
+            || state.inherited.is_some()
+        {
             continue;
         }
-        let context = &state.context;
-        let Some(file) = files.get(file_index) else {
-            continue;
-        };
-        for (task_index, task) in file.tasks.iter().enumerate() {
-            if !context.is_resident(task) {
-                continue;
-            }
-            let open_count = blocking_open_dependency_ids(
-                file,
-                task,
-                states
-                    .get(&(file_index, task_index))
-                    .map(|state| state.open_dependency_ids.as_slice())
-                    .unwrap_or(&[]),
-            )
-            .len();
+        for (home, task_index) in
+            resident_tasks(project_states, files, file_index)
+        {
+            let file = &files[home];
+            let task = &file.tasks[task_index];
+            let open_count = states
+                .get(&(home, task_index))
+                .map_or(0, |state| state.open_dependency_ids.len());
             let kind = if has_own_remaining_reason(task, open_count, today) {
                 if open_count > 0 {
                     ProjectResidentKind::StillBlockedWaitsOn
@@ -304,7 +341,8 @@ pub(crate) fn classify_project_members(
                 ProjectResidentKind::Offerable
             };
             classified.push(ProjectResidentClass {
-                file: file_index,
+                project: file_index,
+                file: home,
                 task: task_index,
                 preds: preds.clone(),
                 open_count,

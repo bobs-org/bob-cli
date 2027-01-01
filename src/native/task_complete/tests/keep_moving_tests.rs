@@ -582,6 +582,64 @@ fn km1_lane_order_unpicked_and_pick() {
     assert!(day_text.contains("[[sase_badges#^a]]"));
 }
 
+// KM1 and KM2 across the project's idea note: a close in either note offers
+// what is left in both, and planned work in either one suppresses the group.
+#[test]
+fn keep_moving_covers_both_notes_of_a_project() {
+    let tree = leaf_tree();
+    let badges = badges_body("- [ ] #task Write badge docs [id:: a] ^a\n");
+    let ideas = concat!(
+        "---\ntype: \"[[idea_note]]\"\nparent: \"[[sase_badges]]\"\n---\n",
+        "- [x] #task Sketch [id:: s] ^s\n",
+        "- [*] #task Parked badge [id:: q] ^q\n",
+    );
+    let mut snapshot = leaf_snapshot(&badges, &tree);
+    snapshot.push(("badge_ideas.md", ideas));
+    let mut paths = leaf_paths().to_vec();
+    paths.push("badge_ideas.md");
+    let run = |closed: (&str, &str, &str), day: &str| {
+        run_km(
+            vec![pred(closed.0, closed.1, closed.1, closed.2)],
+            &snapshot,
+            Some(day),
+            &paths,
+            SuccessorSelection::None,
+        )
+    };
+
+    let main = ("sase_badges.md", "t", "Draft the badge spec");
+    let parked = ("badge_ideas.md", "s", "Sketch");
+    for (closed, link) in [(main, "sase_badges#^t"), (parked, "badge_ideas#^s")]
+    {
+        let plan = run(closed, &day_link(link));
+        let mut shown: Vec<_> = plan
+            .keep_moving
+            .iter()
+            .map(|row| (row.offer.as_ref().expect("offer").n, &row.block_id))
+            .collect();
+        shown.sort();
+        assert_eq!(
+            shown.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(),
+            ["q", "a"],
+            "Next before Ready, whichever note holds it: {link}"
+        );
+        for row in &plan.keep_moving {
+            let offer = row.offer.as_ref().expect("offer");
+            assert_eq!(
+                offer.project.as_deref(),
+                Some(Path::new("sase_badges.md")),
+                "{link}"
+            );
+        }
+    }
+
+    let planned = format!(
+        "{}- [ ] () \u{2014} NEXT\n  - [[badge_ideas#^q]]\n",
+        day_link("sase_badges#^t")
+    );
+    assert!(run(main, &planned).keep_moving.is_empty());
+}
+
 // KM2 / KM10 / KM12: another open N resident live-linked on the baseline.
 #[test]
 fn km2_km10_km12_other_live_link_suppresses() {

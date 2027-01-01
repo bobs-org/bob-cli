@@ -8,7 +8,7 @@ use std::{
 
 use super::super::{
     projects::{frontmatter_value, parse_frontmatter, wikilink_path_target},
-    task_status_hooks::FileScan,
+    task_status_hooks::{FileScan, TaskLine},
     vault_links::NoteIndex,
 };
 use super::blocking::{ProjectBlockReasons, ProjectContext};
@@ -266,11 +266,36 @@ impl ProjectTree {
         }
     }
 
+    /// The note whose `^prj` blocks the tasks in this note: an idea note's
+    /// owner, otherwise the note itself.
+    pub(crate) fn project_file(&self, file_index: usize) -> usize {
+        self.contexts[file_index].project_file(file_index)
+    }
+
+    /// Every open resident of the project at `file_index`, as file and task
+    /// indices, its own note first and then its idea notes.
+    pub(crate) fn residents<'a>(
+        &'a self,
+        file_index: usize,
+        files: &'a [FileScan],
+    ) -> impl Iterator<Item = (usize, &'a TaskLine)> + 'a {
+        self.contexts[file_index]
+            .resident_files(file_index)
+            .flat_map(move |index| {
+                files[index]
+                    .tasks
+                    .iter()
+                    .filter(move |task| self.is_resident(index, task))
+                    .map(move |task| (index, task))
+            })
+    }
+
+    /// The reasons of the project that holds this note's tasks.
     pub(crate) fn own_reasons(
         &self,
         file_index: usize,
     ) -> &ProjectBlockReasons {
-        &self.own_reasons[file_index]
+        &self.own_reasons[self.project_file(file_index)]
     }
 
     /// Owning ancestor plus its reasons, nearest first.
@@ -278,7 +303,7 @@ impl ProjectTree {
         &self,
         file_index: usize,
     ) -> &[(PathBuf, ProjectBlockReasons)] {
-        &self.inherited[file_index]
+        &self.inherited[self.project_file(file_index)]
     }
 
     pub(crate) fn ancestors(&self, file_index: usize) -> &[usize] {
@@ -303,7 +328,7 @@ impl ProjectTree {
     pub(crate) fn is_project_task(
         &self,
         file_index: usize,
-        task: &super::super::task_status_hooks::TaskLine,
+        task: &TaskLine,
     ) -> bool {
         self.contexts[file_index].is_project_task(task)
     }
@@ -311,7 +336,7 @@ impl ProjectTree {
     pub(crate) fn is_resident(
         &self,
         file_index: usize,
-        task: &super::super::task_status_hooks::TaskLine,
+        task: &TaskLine,
     ) -> bool {
         self.contexts[file_index].is_resident(task)
     }
@@ -327,7 +352,8 @@ impl ProjectTree {
     }
 
     /// Whether an open project's `^prj` depends on itself or on any of its
-    /// own descendant notes. Such targets stay on the line but never project.
+    /// own descendant notes, idea notes included. Such targets stay on the
+    /// line but never project.
     pub(crate) fn is_internal_target(
         &self,
         source_file: usize,
@@ -336,11 +362,21 @@ impl ProjectTree {
         let Some(target_file) = self.path_indexes.get(target_path) else {
             return false;
         };
-        *target_file == source_file
-            || self.descendants[source_file].contains(target_file)
+        let target_project = self.project_file(*target_file);
+        target_project == source_file
+            || self.descendants[source_file].contains(&target_project)
     }
 
-    /// Remove dependency ids whose task lives in a descendant note.
+    /// Whether `path` holds tasks of the project at `file_index` itself: its
+    /// note or its idea note.
+    pub(crate) fn is_own_note(&self, file_index: usize, path: &Path) -> bool {
+        self.path_indexes
+            .get(path)
+            .is_some_and(|target| self.project_file(*target) == file_index)
+    }
+
+    /// Remove dependency ids whose task lives in a descendant note or in its
+    /// idea note.
     pub(crate) fn filter_descendant_ids(
         &self,
         file_index: usize,
@@ -353,7 +389,10 @@ impl ProjectTree {
         let internal = self
             .descendants(file_index)
             .iter()
-            .flat_map(|descendant| files[*descendant].tasks.iter())
+            .flat_map(|descendant| {
+                self.contexts[*descendant].resident_files(*descendant)
+            })
+            .flat_map(|index| files[index].tasks.iter())
             .filter_map(|task| task.task_id.as_deref())
             .collect::<BTreeSet<_>>();
         ids.iter()

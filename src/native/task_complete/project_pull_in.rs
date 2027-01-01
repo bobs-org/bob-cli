@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 
 use super::super::capture_task_toggle::set_task_line_status;
+use super::super::idea_notes;
 use super::super::project_dependencies::{
     is_project_task_id, resolve_project_parent,
 };
@@ -142,13 +143,24 @@ pub(crate) fn inspect_pull_ins(
             .iter()
             .any(|dependency| !dependency.is_empty())
     });
+    let owners = idea_notes::owners_among(
+        note_texts
+            .iter()
+            .map(|(path, text)| (path.as_path(), text.as_str())),
+        index,
+    );
     let needs_stale_blocked_cascade = candidates.iter().any(|candidate| {
         let file = &files[candidate.file];
         if file.tasks[candidate.task].status != '?' {
             return false;
         }
-        file.tasks.iter().enumerate().any(|(index, task)| {
-            index != candidate.task
+        // Residents in an idea note recover with the rest.
+        let residents = files.iter().filter(|home| {
+            home.relative_path == file.relative_path
+                || owners.get(&home.relative_path) == Some(&file.relative_path)
+        });
+        residents.flat_map(|home| &home.tasks).any(|task| {
+            !is_project_task_id(task.block_id.as_deref())
                 && task.status_recognized
                 && task.status_type.is_open()
                 && task
@@ -754,7 +766,11 @@ pub(crate) fn emit_rows(plan: &mut SuccessorPlan, ctx: RowEmit<'_>) {
                 // holder (PDC4/PP32); otherwise the project note itself.
                 let project = state
                     .and_then(|state| state.inherited.clone())
-                    .or_else(|| Some(file.relative_path.clone()));
+                    .or_else(|| {
+                        state.map(|state| {
+                            state.context.project_path().to_path_buf()
+                        })
+                    });
                 plan.still_blocked.push(StillBlockedRow {
                     note_path: file.relative_path.clone(),
                     block_id,

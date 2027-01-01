@@ -8,10 +8,10 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 `sase` task.
 
 **What works today.** Bob recognizes idea notes, knows whose tasks they hold,
-and finds a task by its owner's name wherever it sits. Nothing moves a task
-into one yet, no command turns the feature on, and the pickers do not list its
-tasks yet. The sections below marked *Not built yet* fix the rules that work
-will follow.
+finds a task by its owner's name wherever it sits, and blocks and recovers those
+tasks with their project. Nothing moves a task into one yet, no command turns
+the feature on, and the pickers do not list its tasks yet. The sections below
+marked *Not built yet* fix the rules that work will follow.
 
 ## The two links
 
@@ -76,6 +76,33 @@ where that task sits.
 
 The Ready cap is the exception. It counts tasks by file, so it covers the
 owner's main note only, and an idea note has no cap.
+
+## When the project is blocked
+
+Parked tasks wait with their project exactly as the tasks in the main note do.
+[Task dependencies §13](task-dependencies.md#13-project-dependencies) has the
+full rules. For an idea note they mean:
+
+- When the project's `^prj` is blocked, or a parent project is, each open
+  parked task becomes Blocked and gets `#prj_is_blocked`.
+- When the last project reason clears, parked tasks lose the tag. One without a
+  reason of its own recovers, and the close that freed it offers it under the
+  project's name.
+- After a close in either note, Bob can offer what is left in both. Planned
+  work in either note means there is nothing to offer.
+- A `^prj` that depends on one of its own parked tasks never waits on it.
+  Capture refuses to add that link, and reconcile keeps an existing one but
+  warns `project_internal_dependency`.
+
+Reconcile, closes, and links follow the idea note's `parent:`. Adding a
+prerequisite to `^prj` from capture follows the owner's key. If the key is
+missing, the next reconcile blocks the parked tasks.
+
+An area has no `^prj`, so it never blocks its idea note.
+
+*Not built yet in `bob`:* finishing or canceling a project still looks only at
+the main note. Parked tasks do not stop it from offering to finish the project,
+and they are not canceled with it.
 
 ## Pair problems
 

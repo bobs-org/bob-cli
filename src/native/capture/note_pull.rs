@@ -1340,31 +1340,41 @@ fn block_link_line(contents: &str, block_link: &str) -> usize {
 /// text, with unavailable snapshots folding candidates as blocked.
 struct SnapshotProof {
     files: Vec<FileScan>,
+    contexts: Vec<crate::native::project_dependencies::ProjectContext>,
     states: BTreeMap<(usize, usize), task_status_hooks::TaskDependencyState>,
 }
 
 impl SnapshotProof {
+    /// The open prerequisites that block `task`, or `None` without proof.
+    fn blocking_ids(
+        &self,
+        relative: &Path,
+        task: &task_status_hooks::TaskLine,
+    ) -> Option<Vec<String>> {
+        let source = self
+            .files
+            .iter()
+            .position(|file| file.relative_path == relative)?;
+        let state = self.states.get(&(source, task.line_index))?;
+        let task_index = self.files[source]
+            .tasks
+            .iter()
+            .position(|known| known.line_index == task.line_index)?;
+        Some(self.contexts[source].blocking_open_ids(
+            &self.files,
+            source,
+            task_index,
+            &state.open_dependency_ids,
+        ))
+    }
+
     fn is_blocked(
         &self,
         relative: &Path,
         task: &task_status_hooks::TaskLine,
     ) -> bool {
-        let Some(source) = self
-            .files
-            .iter()
-            .position(|file| file.relative_path == relative)
-        else {
-            return true;
-        };
-        let Some(state) = self.states.get(&(source, task.line_index)) else {
-            return true;
-        };
-        !crate::native::project_dependencies::blocking_open_dependency_ids(
-            &self.files[source],
-            task,
-            &state.open_dependency_ids,
-        )
-        .is_empty()
+        self.blocking_ids(relative, task)
+            .is_none_or(|open| !open.is_empty())
     }
 
     fn proven_open_prj_ids(
@@ -1372,18 +1382,7 @@ impl SnapshotProof {
         relative: &Path,
         prj: &task_status_hooks::TaskLine,
     ) -> Option<Vec<String>> {
-        let source = self
-            .files
-            .iter()
-            .position(|file| file.relative_path == relative)?;
-        let state = self.states.get(&(source, prj.line_index))?;
-        Some(
-            crate::native::project_dependencies::blocking_open_dependency_ids(
-                &self.files[source],
-                prj,
-                &state.open_dependency_ids,
-            ),
-        )
+        self.blocking_ids(relative, prj)
     }
 }
 
@@ -1400,6 +1399,7 @@ fn prepare_snapshot_proof(
     if !snapshot.snapshot_complete(&staged) {
         return SnapshotProof {
             files: Vec::new(),
+            contexts: Vec::new(),
             states: BTreeMap::new(),
         };
     }
@@ -1408,9 +1408,12 @@ fn prepare_snapshot_proof(
     // task with one of those ids contains the id substring (its `[id::]`
     // identity), so substring retention keeps every note that can affect
     // the verdict while skipping unrelated dependency-relevant notes.
-    // Staged text supersedes disk via the shared overlay rules.
+    // Idea notes and their owners stay too: a `^prj` never waits on its own
+    // parked tasks. Staged text supersedes disk via the shared overlay rules.
     let overlaid = snapshot.overlaid_matching(&staged, |relative, text| {
-        if relative == source_relative {
+        if relative == source_relative
+            || crate::native::idea_notes::mentions_idea_notes(text.as_bytes())
+        {
             return true;
         }
         needed_ids.iter().any(|id| text.contains(id.as_str()))
@@ -1430,7 +1433,18 @@ fn prepare_snapshot_proof(
         .collect();
     let states =
         task_status_hooks::task_dependency_states(&files, &BTreeSet::new());
-    SnapshotProof { files, states }
+    let note_index = crate::native::vault_links::NoteIndex::from_paths(
+        files.iter().map(|file| file.relative_path.clone()),
+    );
+    SnapshotProof {
+        contexts:
+            crate::native::project_dependencies::ProjectContext::for_notes(
+                &files,
+                &note_index,
+            ),
+        files,
+        states,
+    }
 }
 
 fn pull_note_missing_error(route: &str, note: &str) -> CaptureError {
@@ -2440,6 +2454,7 @@ mod tests {
     fn np22_unavailable_proof_folds_candidate_blocked() {
         let proof = SnapshotProof {
             files: Vec::new(),
+            contexts: Vec::new(),
             states: BTreeMap::new(),
         };
         let task = crate::native::task_status_hooks::TaskLine {

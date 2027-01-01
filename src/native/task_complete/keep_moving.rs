@@ -12,11 +12,12 @@ use chrono::NaiveDate;
 use super::super::capture_dependency_tasks::{
     has_hide_tag, has_prj_is_blocked_tag,
 };
+use super::super::idea_notes;
 use super::super::pomodoro_homes::{
     path_string, DiskHomeSource, HomeKind, HomeResolver, HomeSource,
 };
 use super::super::project_dependencies::{
-    blocking_open_dependency_ids, is_project_task_id, ProjectBlockReasons,
+    is_project_task_id, ProjectBlockReasons,
 };
 use super::super::projects::{
     frontmatter_is_project, frontmatter_value, parse_frontmatter,
@@ -26,7 +27,7 @@ use super::super::task_status_hooks::{
     parse_tasks, FileScan, TaskDependencyState, TaskLine, TasksSettings,
 };
 use super::super::vault_links::{LinkResolution, NoteIndex};
-use super::project_close::ProjectCloseStates;
+use super::project_close::{resident_tasks, ProjectCloseStates};
 use super::successors::{
     is_inbox_note, raw_task_line, CompletedTask, DependentVerdict, OfferGroup,
 };
@@ -72,6 +73,17 @@ pub(crate) struct KeepMovingClassInput<'a> {
     pub snapshot_complete: bool,
     pub link_unblocked: bool,
     pub index: &'a NoteIndex,
+}
+
+impl KeepMovingClassInput<'_> {
+    /// The project whose task list `note` belongs to.
+    fn project_of<'p>(&'p self, note: &'p Path) -> &'p Path {
+        self.project_states
+            .iter()
+            .map(|state| &state.context)
+            .find(|context| context.relative_path == note)
+            .map_or(note, |context| context.project_path())
+    }
 }
 
 /// Staged-first home source: touched notes from the planner snapshot, disk
@@ -184,22 +196,51 @@ pub(crate) fn keep_moving_pre_gate(
     let Some(day_text) = pre_day else {
         return false;
     };
+    let notes = ProjectNotes::among(note_texts);
     completed.iter().any(|task| {
-        g1_predecessor(task, note_texts)
+        g1_predecessor(task, &notes)
             && day_text.contains(&format!("#^{}", task.block_id))
-            && g2_has_candidate(
-                task,
-                completed,
-                note_texts,
-                today,
-                tasks_settings,
-            )
+            && g2_has_candidate(task, completed, &notes, today, tasks_settings)
     })
+}
+
+/// Held note texts, each known by the project whose tasks it holds: an idea
+/// note's tasks are its owner's (`docs/idea-notes.md`).
+struct ProjectNotes<'a> {
+    texts: &'a [(PathBuf, String)],
+    owners: BTreeMap<PathBuf, PathBuf>,
+}
+
+impl<'a> ProjectNotes<'a> {
+    fn among(texts: &'a [(PathBuf, String)]) -> Self {
+        let owners = idea_notes::owners_among(
+            texts
+                .iter()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+            None,
+        );
+        Self { texts, owners }
+    }
+
+    fn project_of<'p>(&'p self, note: &'p Path) -> &'p Path {
+        self.owners.get(note).map_or(note, PathBuf::as_path)
+    }
+
+    /// Every held note of one project.
+    fn of_project<'p>(
+        &'p self,
+        project: &'p Path,
+    ) -> impl Iterator<Item = (&'a Path, &'a str)> + 'p {
+        self.texts
+            .iter()
+            .map(|(path, text)| (path.as_path(), text.as_str()))
+            .filter(move |(path, _)| self.project_of(path) == project)
+    }
 }
 
 /// Whether proving a triggered project safe needs the vault-wide dependents
 /// snapshot (`docs/task-dependencies.md` §12.15 "Prerequisite checks").
-/// Only an open task of a completed task's note that carries a non-empty
+/// Only an open task of a completed task's project that carries a non-empty
 /// `[dependsOn::]` (which the managed Depends-On line mirrors onto `^prj`)
 /// has prerequisites to prove closed; project inheritance reads the
 /// `#prj_is_blocked` tag from held text. Held text only, no I/O, so the
@@ -209,16 +250,18 @@ pub(crate) fn keep_moving_needs_dependents(
     note_texts: &[(PathBuf, String)],
     tasks_settings: &TasksSettings,
 ) -> bool {
+    let notes = ProjectNotes::among(note_texts);
     note_texts.iter().any(|(path, text)| {
-        completed.iter().any(|task| &task.relative_path == path)
-            && parse_tasks(text, tasks_settings).iter().any(|task| {
-                task.status_recognized
-                    && task.status_type.is_open()
-                    && task
-                        .depends_on
-                        .iter()
-                        .any(|dependency| !dependency.is_empty())
-            })
+        completed.iter().any(|task| {
+            notes.project_of(&task.relative_path) == notes.project_of(path)
+        }) && parse_tasks(text, tasks_settings).iter().any(|task| {
+            task.status_recognized
+                && task.status_type.is_open()
+                && task
+                    .depends_on
+                    .iter()
+                    .any(|dependency| !dependency.is_empty())
+        })
     })
 }
 
@@ -259,7 +302,7 @@ pub(crate) fn classify_keep_moving<S: HomeSource>(
     let mut seen_notes = BTreeMap::new();
     for (position, completed) in input.completed.iter().enumerate() {
         seen_notes
-            .entry(completed.relative_path.clone())
+            .entry(input.project_of(&completed.relative_path))
             .or_insert_with(Vec::new)
             .push(position);
     }
@@ -267,7 +310,7 @@ pub(crate) fn classify_keep_moving<S: HomeSource>(
         classify_one_note(
             resolver,
             &input,
-            &path,
+            path,
             &pred_positions,
             &mut classified,
         );
@@ -334,31 +377,31 @@ fn classify_one_note<S: HomeSource>(
     if preds.is_empty() {
         return;
     }
-    if k4_other_open_work(input, file, path) {
+    if k4_other_open_work(input, file_index) {
         return;
     }
     let mut hidden = 0usize;
     let mut blocked = 0usize;
     let mut scheduled = 0usize;
     let mut offers = Vec::new();
-    let context = &input.project_states[file_index].context;
-    for (task_index, task) in file.tasks.iter().enumerate() {
-        if !context.is_resident(task) {
+    for (home, task_index) in
+        resident_tasks(input.project_states, input.files, file_index)
+    {
+        let home_note = &input.files[home];
+        let task = &home_note.tasks[task_index];
+        if pred_in_c(input.completed, &home_note.relative_path, task) {
             continue;
         }
-        if pred_in_c(input.completed, path, task) {
+        if already_classified(input.verdicts, home, task_index) {
             continue;
         }
-        if already_classified(input.verdicts, file_index, task_index) {
-            continue;
-        }
-        match classify_resident(input, file_index, task_index, file, task) {
+        match classify_resident(input, home, task_index, home_note, task) {
             ResidentClass::Ignored => {}
             ResidentClass::Hidden => hidden += 1,
             ResidentClass::Blocked => blocked += 1,
             ResidentClass::Scheduled => scheduled += 1,
             ResidentClass::Offer => offers.push(KeepMovingOffer {
-                file: file_index,
+                file: home,
                 task: task_index,
                 preds: preds.clone(),
                 project: path.to_path_buf(),
@@ -402,17 +445,11 @@ fn classify_resident(
     if !task.depends_on.is_empty() && !input.snapshot_complete {
         return ResidentClass::Blocked;
     }
-    let open_count = blocking_open_dependency_ids(
-        file,
-        task,
-        input
-            .states
-            .get(&(file_index, task_index))
-            .map(|state| state.open_dependency_ids.as_slice())
-            .unwrap_or(&[]),
-    )
-    .len();
-    if open_count > 0 {
+    if input
+        .states
+        .get(&(file_index, task_index))
+        .is_some_and(|state| !state.open_dependency_ids.is_empty())
+    {
         return ResidentClass::Blocked;
     }
     if task.scheduled.is_some_and(|date| date > input.today) {
@@ -469,31 +506,30 @@ fn predecessor_qualifies(
 
 fn k4_other_open_work(
     input: &KeepMovingClassInput<'_>,
-    file: &FileScan,
-    path: &Path,
+    file_index: usize,
 ) -> bool {
-    let c_ids: Vec<&str> = input
-        .completed
-        .iter()
-        .filter(|task| task.relative_path == path)
-        .map(|task| task.block_id.as_str())
-        .collect();
-    input.live.keys().any(|(note, block_id)| {
-        if note != path {
-            return false;
-        }
-        if c_ids.contains(&block_id.as_str()) {
-            return false;
-        }
-        let Some(task) = file
-            .tasks
-            .iter()
-            .find(|task| task.block_id.as_deref() == Some(block_id.as_str()))
-        else {
-            return false;
-        };
-        task.status_recognized && task.status_type.is_open()
-    })
+    input.project_states[file_index]
+        .context
+        .resident_files(file_index)
+        .map(|home| &input.files[home])
+        .any(|file| {
+            file.tasks.iter().any(|task| {
+                let Some(block_id) = task.block_id.as_ref() else {
+                    return false;
+                };
+                let closing = input.completed.iter().any(|completed| {
+                    completed.relative_path == file.relative_path
+                        && completed.block_id == *block_id
+                });
+                task.status_recognized
+                    && task.status_type.is_open()
+                    && !closing
+                    && input.live.contains_key(&(
+                        file.relative_path.clone(),
+                        block_id.clone(),
+                    ))
+            })
+        })
 }
 
 fn pred_in_c(
@@ -540,10 +576,7 @@ fn project_already_grouped(
     })
 }
 
-fn g1_predecessor(
-    task: &CompletedTask,
-    note_texts: &[(PathBuf, String)],
-) -> bool {
+fn g1_predecessor(task: &CompletedTask, notes: &ProjectNotes<'_>) -> bool {
     if task.block_id.is_empty()
         || is_project_task_id(Some(task.block_id.as_str()))
     {
@@ -552,7 +585,8 @@ fn g1_predecessor(
     if crate::native::done_archive::is_archive_path(&task.relative_path) {
         return false;
     }
-    let Some(contents) = note_text(note_texts, &task.relative_path) else {
+    let project = notes.project_of(&task.relative_path);
+    let Some(contents) = note_text(notes.texts, project) else {
         return false;
     };
     g1_project_frontmatter(contents)
@@ -570,20 +604,30 @@ fn g1_project_frontmatter(contents: &str) -> bool {
 fn g2_has_candidate(
     completed: &CompletedTask,
     all: &[CompletedTask],
-    note_texts: &[(PathBuf, String)],
+    notes: &ProjectNotes<'_>,
     today: NaiveDate,
     tasks_settings: &TasksSettings,
 ) -> bool {
-    let Some(contents) = note_text(note_texts, &completed.relative_path) else {
-        return false;
-    };
-    let tasks = parse_tasks(contents, tasks_settings);
+    notes
+        .of_project(notes.project_of(&completed.relative_path))
+        .any(|(path, text)| {
+            note_has_candidate(path, text, all, today, tasks_settings)
+        })
+}
+
+fn note_has_candidate(
+    path: &Path,
+    contents: &str,
+    all: &[CompletedTask],
+    today: NaiveDate,
+    tasks_settings: &TasksSettings,
+) -> bool {
     let c_ids: Vec<&str> = all
         .iter()
-        .filter(|task| task.relative_path == completed.relative_path)
+        .filter(|task| task.relative_path == path)
         .map(|task| task.block_id.as_str())
         .collect();
-    tasks.iter().any(|task| {
+    parse_tasks(contents, tasks_settings).iter().any(|task| {
         if is_project_task_id(task.block_id.as_deref()) {
             return false;
         }
