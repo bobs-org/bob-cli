@@ -38,8 +38,8 @@ alternatives:
 
 - **Keep `@auto` in the note and pick at dispatch.** Every tool that reads recipes would
   have to learn a new word, and no machine would own the request until one picked it.
-- **Highest percentage free alone.** 1 free of 4 beats 0.75 free of 2 on percentage, and
-  only the first can start an agent.
+- **Highest percentage free alone.** 0.75 free of 2 beats 1 free of 4 on percentage, but
+  only the second can start an agent.
 - **Count the queue always.** Queued agents are often held by their own lower limits
   while units sit free, and SASE starts a later agent that fits.
 - **Refuse the capture when capacity is unknown.** A task would be lost, or typed again,
