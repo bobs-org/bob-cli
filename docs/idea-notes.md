@@ -168,6 +168,23 @@ now. The first match wins:
 A task stays where it is when Bob cannot be sure: two priorities, a pair with a
 problem, or a block ID that both notes use.
 
+## In Obsidian
+
+The plugins treat a project and its idea note as one project:
+
+- A change to what `^prj` waits for, or to its date, blocks or frees the parked
+  tasks in the same gesture. The notice counts them as parked tasks.
+- A parked task gets `#prj_is_blocked`, not a copy of the project's date. If it
+  brought a copy from the main note, that copy follows the project's date.
+- The Depends on and Blocks pickers do not let `^prj` wait on a task in its own
+  idea note.
+- After a close in either note, the offers cover both, under the project's name.
+  Planned work in either note means there is nothing to offer. Parked tasks also
+  keep a project from looking finished.
+- A new block ID must be free in both notes, and so must the ID of a task that
+  moves in from elsewhere. The refusal names the note that has it. A task that
+  only crosses between the two notes keeps its ID.
+
 ## Conformance vectors
 
 `tests/fixtures/idea_notes/vectors.json` is shared by the Rust lookup in
@@ -179,4 +196,6 @@ a small vault with three answers:
 - `pairs`: every pair with its problem, or `null` when it is sound. Rows sort by
   owner and then idea note, and a missing path sorts first.
 
-A note that `owners` or `idea_notes` leaves out must have no answer.
+A note that `owners` or `idea_notes` leaves out must have no answer. The
+JavaScript twin checks those two. Only Rust lists pairs, so only Rust checks
+`pairs`.
