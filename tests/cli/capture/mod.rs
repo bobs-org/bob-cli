@@ -57,6 +57,7 @@ mod freshness_stamps;
 mod gap_note;
 mod gmail;
 mod idea_notes;
+mod idea_pickers;
 mod inbox_route;
 mod keep_moving;
 mod lexicon;

@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::native::{
     albums::{parse_album_declaration, AlbumDeclaration},
     projects::{
-        frontmatter_has_type, frontmatter_type_names, frontmatter_value,
-        is_excluded_directory, is_markdown_file, parse_frontmatter,
-        project_name_aliases, ProjectStatus,
+        frontmatter_has_type, frontmatter_is_idea_note, frontmatter_type_names,
+        frontmatter_value, is_excluded_directory, is_markdown_file,
+        parse_frontmatter, project_name_aliases, ProjectStatus,
     },
     records::schema::RecordDiagnostic,
     vault_cache::{self, CacheError, CacheWrite},
@@ -30,8 +30,8 @@ use crate::native::{
 };
 
 pub(crate) const SNAPSHOT_NAMESPACE: &str = "snapshot-facts";
-const SNAPSHOT_SCHEMA: u32 = 2;
-const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v2";
+const SNAPSHOT_SCHEMA: u32 = 3;
+const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v3";
 
 fn snapshot_input_fingerprint() -> Vec<u8> {
     let stem = crate::native::vault_root::stem().as_bytes();
@@ -335,7 +335,8 @@ impl VaultSnapshot {
             .clone()
     }
 
-    /// Original bytes for a retained note (notebook, area, album, or project).
+    /// Original bytes for a retained note (notebook, area, album, project, or
+    /// idea note).
     pub(crate) fn contents(&self, relative: &Path) -> Option<&str> {
         self.files
             .get(relative)
@@ -505,7 +506,8 @@ pub(crate) fn parse_local_fact(
         || (!has_album && has_area)
         || (!has_album && has_project)
         || has_album
-        || (!has_album && has_notebook);
+        || (!has_album && has_notebook)
+        || frontmatter_is_idea_note(&frontmatter);
     SnapshotFileFact {
         header,
         retained_body: retain.then(|| contents.to_string()),

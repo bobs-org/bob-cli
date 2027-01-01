@@ -17,7 +17,7 @@
 //! [`capture_link_tasks::rank_fields`].
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
     fs, io,
     path::{Component, Path, PathBuf},
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     agents::links::strip_agent_links_in,
     block_links, capture_block_ids, capture_link_tasks, capture_tasks,
-    idea_notes::{partner_from_facts, PairFacts},
+    idea_notes::{self, InBothNotes, PairFacts, Parking},
     is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
     task_agent_ids::{self, TaskScore},
@@ -64,9 +64,15 @@ pub(crate) struct DependencyTask {
     /// (`projects/foo.md`), case and Unicode preserved. Never a
     /// lowercased route.
     pub(crate) note_path: String,
-    /// Short human display form: the basename when it is unique in the
-    /// vault, otherwise the full relative path without `.md`.
+    /// Short human display form of the note it is listed under: the
+    /// basename when it is unique in the vault, otherwise the full
+    /// relative path without `.md`.
     pub(crate) locator: String,
+    /// Set for a task in an idea note, which lists under its owner.
+    pub(crate) parked: Option<ParkedTask>,
+    /// Set when the note's idea note uses this block ID too, so the
+    /// note's name cannot say which task is meant.
+    pub(crate) in_both_notes: Option<InBothNotes>,
     pub(crate) block_id: Option<String>,
     pub(crate) block_id_suggestions: Vec<String>,
     pub(crate) status_symbol: char,
@@ -112,6 +118,60 @@ pub(crate) struct DependencyTask {
     pub(crate) agent_ids: Vec<String>,
 }
 
+/// Where the pickers list a parked task, and how they name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParkedTask {
+    /// The owner's path.
+    pub(crate) owner: String,
+    /// The note a typed name should use: the owner when its name reaches
+    /// the task, else the idea note.
+    pub(crate) typed_note: String,
+}
+
+impl DependencyTask {
+    /// The note the pickers list this task under.
+    pub(crate) fn home_note(&self) -> &str {
+        self.parked
+            .as_ref()
+            .map_or(&self.note_path, |parked| &parked.owner)
+    }
+
+    /// The note a typed `note:block-id` should name.
+    pub(crate) fn typed_note(&self) -> &Path {
+        Path::new(
+            self.parked
+                .as_ref()
+                .map_or(&self.note_path, |parked| &parked.typed_note),
+        )
+    }
+
+    /// Whether the task is in `note` or in its idea note.
+    pub(crate) fn is_in(&self, note: &str) -> bool {
+        self.home_note() == note || self.note_path == note
+    }
+
+    /// Picker order within a group: by note, a note's own tasks before its
+    /// parked ones, then by line.
+    pub(crate) fn note_order(&self) -> NoteOrder<'_> {
+        (self.home_note(), self.parked.is_some(), self.line)
+    }
+
+    /// Why no typed `note:block-id` can name this task.
+    pub(crate) fn unusable_id(&self) -> Option<String> {
+        if self.duplicate_id {
+            return Some(format!(
+                "duplicate block ID ^{} in {}",
+                self.block_id.as_deref().unwrap_or_default(),
+                self.note_path
+            ));
+        }
+        self.in_both_notes.as_ref().map(InBothNotes::to_string)
+    }
+}
+
+/// The [`DependencyTask::note_order`] tuple.
+pub(crate) type NoteOrder<'a> = (&'a str, bool, usize);
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct DependencyLinkFact {
     pub(crate) target: String,
@@ -147,8 +207,29 @@ pub(crate) struct DependencyTaskResult {
     /// lines, for the notes that have any. `None` marks a note whose IDs an
     /// unclosed fence may hide.
     pub(crate) quoted_block_ids: HashMap<String, Option<Vec<String>>>,
-    /// The other note of an idea-note pair, by note path.
-    pub(crate) partners: HashMap<String, String>,
+    /// The vault's idea notes and their owners.
+    pub(crate) parking: Parking,
+}
+
+impl DependencyTaskResult {
+    /// The note that shares `note`'s block IDs.
+    pub(crate) fn partner_of(&self, note: &str) -> Option<String> {
+        self.parking.partner_of(Path::new(note)).map(display_path)
+    }
+
+    /// The note that holds `^block_id` when `note` is named: `note` itself
+    /// or its idea note.
+    pub(crate) fn note_with_task<'a>(
+        &'a self,
+        note: &'a Path,
+        block_id: &str,
+    ) -> Result<&'a Path, InBothNotes> {
+        self.parking.note_with_task(note, block_id, |note| {
+            self.used_block_ids
+                .get(&display_path(note))
+                .is_some_and(|ids| ids.iter().any(|id| id == block_id))
+        })
+    }
 }
 
 /// Exact task identity used by dependency completion: vault-relative note
@@ -353,10 +434,10 @@ fn discover_with_archive_policy(
         )));
     }
 
-    let partners = partners(&index, &facts_by_path);
     let mut tasks = Vec::new();
     let mut used_block_ids = HashMap::new();
     let mut quoted_block_ids = HashMap::new();
+    let mut pair_facts = BTreeMap::new();
     for (relative, mut fact_vec) in facts_by_path {
         let Some(file_fact) = fact_vec.pop() else {
             continue;
@@ -364,6 +445,9 @@ fn discover_with_archive_policy(
         let relative = PathBuf::from(relative);
         let note_path = display_path(&relative);
         let locator = locator_for(&index, &relative);
+        if file_fact.pair.can_pair() {
+            pair_facts.insert(relative.clone(), file_fact.pair);
+        }
         used_block_ids.insert(note_path.clone(), file_fact.used_block_ids);
         if file_fact.quoted_block_ids != Some(Vec::new()) {
             quoted_block_ids
@@ -372,6 +456,8 @@ fn discover_with_archive_policy(
         tasks.extend(file_fact.tasks.into_iter().map(|task| DependencyTask {
             note_path: note_path.clone(),
             locator: locator.clone(),
+            parked: None,
+            in_both_notes: None,
             block_id: task.block_id,
             block_id_suggestions: task.block_id_suggestions,
             status_symbol: task.status_symbol,
@@ -397,7 +483,20 @@ fn discover_with_archive_policy(
             agent_ids: Vec::new(),
         }));
     }
-    suggest_around_partners(&mut tasks, &partners, &used_block_ids);
+    let parking = Parking::among(&pair_facts, &index, |note| {
+        used_block_ids
+            .get(&display_path(note))
+            .cloned()
+            .unwrap_or_default()
+    });
+    if !parking.is_empty() {
+        for tasks in tasks.chunk_by_mut(|a, b| a.note_path == b.note_path) {
+            suggest_around_partner(tasks, &parking, &used_block_ids);
+            list_under_owner(tasks, &parking, &index);
+        }
+        // A parked task follows its owner's own tasks.
+        tasks.sort_by(|left, right| left.note_order().cmp(&right.note_order()));
+    }
     let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
     for relative in &relative_paths {
         if let Some(stem) = relative.file_stem().and_then(OsStr::to_str) {
@@ -418,57 +517,68 @@ fn discover_with_archive_policy(
         settings,
         used_block_ids,
         quoted_block_ids,
-        partners,
+        parking,
     }
 }
 
-/// The other note of each note that is in an idea-note pair.
-fn partners(
-    index: &NoteIndex,
-    facts: &std::collections::BTreeMap<String, Vec<DependencyTaskFileFact>>,
-) -> HashMap<String, String> {
-    let pair_of = |note: &str| Some(&facts.get(note)?.first()?.pair);
-    facts
-        .keys()
-        .filter_map(|note| {
-            let found = partner_from_facts(
-                Path::new(note),
-                pair_of(note)?,
-                |from, target| index.resolve_detailed(Some(from), target),
-                |path| Some((pair_of(&display_path(path))?.clone(), ())),
-            );
-            Some((note.clone(), display_path(&found?.0)))
-        })
-        .collect()
-}
-
-/// A cached suggestion knows only its own note. Suggest again for a task whose
-/// partner note uses one of them.
-fn suggest_around_partners(
+/// A cached suggestion knows only its own note. Suggest again for the tasks of
+/// one note whose partner note uses one of them.
+fn suggest_around_partner(
     tasks: &mut [DependencyTask],
-    partners: &HashMap<String, String>,
+    parking: &Parking,
     used_block_ids: &HashMap<String, Vec<String>>,
 ) {
+    let note = tasks[0].note_path.clone();
+    let theirs = parking.partner_ids(Path::new(&note));
+    if theirs.is_empty() {
+        return;
+    }
+    let own = used_block_ids.get(&note).into_iter().flatten();
+    let used: HashSet<&str> = own.chain(&theirs).map(String::as_str).collect();
     for task in tasks {
-        let Some(theirs) = partners
-            .get(&task.note_path)
-            .and_then(|partner| used_block_ids.get(partner))
-        else {
-            continue;
-        };
-        if !task.block_id_suggestions.iter().any(|id| {
-            theirs
-                .iter()
-                .any(|used| block_links::same_block_id(used, id))
-        }) {
-            continue;
+        let is_taken = |id: &String| theirs.contains(id);
+        if task.block_id_suggestions.iter().any(is_taken) {
+            task.block_id_suggestions =
+                capture_block_ids::suggest_ids_with_used(
+                    &task.text, ':', &used,
+                );
         }
-        let own = used_block_ids.get(&task.note_path).into_iter().flatten();
-        let theirs: Vec<String> =
-            theirs.iter().map(|id| id.to_ascii_lowercase()).collect();
-        let used = own.chain(&theirs).map(String::as_str).collect();
-        task.block_id_suggestions =
-            capture_block_ids::suggest_ids_with_used(&task.text, ':', &used);
+    }
+}
+
+/// List the tasks of one note under its owner, when it is an idea note.
+fn list_under_owner(
+    tasks: &mut [DependencyTask],
+    parking: &Parking,
+    index: &NoteIndex,
+) {
+    let note_path = tasks[0].note_path.clone();
+    let note = Path::new(&note_path);
+    let Some(owner) = parking.owner_of(note) else {
+        if parking.idea_note_of(note).is_some() {
+            for task in tasks {
+                let block_id = task.block_id.as_deref();
+                task.in_both_notes =
+                    block_id.and_then(|id| parking.in_both(note, id));
+            }
+        }
+        return;
+    };
+    let locator = locator_for(index, owner);
+    let owner_path = display_path(owner);
+    for task in tasks {
+        let typed_note = parking.typed_note(note, task.block_id.as_deref());
+        task.parked = Some(ParkedTask {
+            owner: owner_path.clone(),
+            typed_note: if typed_note == owner {
+                owner_path.clone()
+            } else {
+                note_path.clone()
+            },
+        });
+        task.locator.clone_from(&locator);
+        task.section =
+            Some(idea_notes::listed_section(task.section.as_deref()));
     }
 }
 
@@ -880,6 +990,19 @@ pub(crate) fn resolve_dependency_note(
     )
 }
 
+/// The task a typed `note:block-id` names, in that note or in its idea
+/// note. `None` when the note does not resolve or both notes use the ID.
+pub(crate) fn resolve_task(
+    bob_dir: &Path,
+    discovered: &DependencyTaskResult,
+    typed: &str,
+    block_id: &str,
+) -> Option<TaskIdentity> {
+    let named = resolve_dependency_note(bob_dir, discovered, typed).ok()?;
+    let note = discovered.note_with_task(&named, block_id).ok()?;
+    Some((display_path(note), block_id.to_string()))
+}
+
 /// [`resolve_dependency_note`] over a walk-only catalog: identical
 /// resolution (exact relative path first, otherwise a unique
 /// case-insensitive basename) without the vault-wide task scan. The
@@ -1047,7 +1170,7 @@ pub(crate) fn group_for(
 ) -> &'static str {
     if !task.open {
         "completed"
-    } else if owner_note.is_some_and(|owner| owner == task.note_path) {
+    } else if owner_note.is_some_and(|owner| task.is_in(owner)) {
         "in_this_note"
     } else if task.status_symbol == '/' {
         "in_progress"
@@ -1071,13 +1194,13 @@ pub(crate) fn is_closed_or_archived(task: &DependencyTask) -> bool {
 /// tasks order last within their section. Stable path/line order
 /// breaks every remaining tie, and ranked queries keep this order for
 /// equal scores.
-fn canonical_key(
-    task: &DependencyTask,
+fn canonical_key<'a>(
+    task: &'a DependencyTask,
     owner_note: Option<&str>,
-) -> (u8, u8, String, usize) {
+) -> (u8, u8, NoteOrder<'a>) {
     let section: u8 = if !task.open {
         4
-    } else if owner_note.is_some_and(|owner| owner == task.note_path) {
+    } else if owner_note.is_some_and(|owner| task.is_in(owner)) {
         0
     } else if task.status_symbol == '/' {
         1
@@ -1087,11 +1210,7 @@ fn canonical_key(
         3
     };
     let hidden = u8::from(task.hidden);
-    if section == 0 {
-        (section, hidden, String::new(), task.line)
-    } else {
-        (section, hidden, task.note_path.clone(), task.line)
-    }
+    (section, hidden, task.note_order())
 }
 
 /// Order catalog tasks for the picker: query matches by score, with
@@ -1189,12 +1308,11 @@ pub(crate) fn already_present_prerequisites(
 ) -> HashSet<(String, String)> {
     let mut present = HashSet::new();
     for (note, block_id) in typed {
-        if let Ok(resolved) = resolve_dependency_note(bob_dir, discovered, note)
-        {
-            present.insert((display_path(&resolved), block_id.clone()));
-        }
+        present.extend(resolve_task(bob_dir, discovered, note, block_id));
     }
-    if let (Some(note), Some(block_id)) = (dependent_note, dependent_block_id) {
+    if let (Some(note), Some(block_id)) = (dependent_note, dependent_block_id)
+        && let Ok(note) = discovered.note_with_task(note, block_id)
+    {
         present.extend(depends_on_prerequisites(
             bob_dir, discovered, note, block_id,
         ));
@@ -1403,6 +1521,49 @@ mod tests {
             }"##,
         );
         temp
+    }
+
+    /// The pair is known from the same cached facts as the rows, so a warm
+    /// picker opens neither note.
+    #[test]
+    fn a_warm_scan_lists_parked_tasks_without_opening_a_note() {
+        let temp = vault_fixture();
+        for (note, text) in [
+            (
+                "sase.md",
+                "---\ntype: \"[[area]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n- [ ] #task Live ^live\n",
+            ),
+            (
+                "sase_ideas.md",
+                "---\ntype: \"[[idea_note]]\"\nparent: \"[[sase]]\"\n---\n- [ ] #task Wash ^wash\n",
+            ),
+        ] {
+            write_file(&temp.path().join(note), text);
+            age_file(&temp.path().join(note));
+        }
+        let cache_home = temp.path().join("cache");
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+
+        let cold = super::discover(temp.path());
+        wait_for_dependency_cache(temp.path(), &cache_home, &cold)
+            .expect("cache file");
+        reset_fact_parse_paths();
+        let warm = super::discover(temp.path());
+        assert_eq!(fact_parse_paths(), Vec::<String>::new());
+        assert_eq!(warm, cold);
+
+        let wash = &warm.tasks[1];
+        assert_eq!(wash.locator, "sase");
+        assert_eq!(wash.section.as_deref(), Some("ideas"));
+        assert_eq!(wash.note_path, "sase_ideas.md");
+        assert_eq!(wash.typed_note(), Path::new("sase.md"));
+        assert_eq!(
+            resolve_task(temp.path(), &warm, "sase", "wash"),
+            Some(("sase_ideas.md".into(), "wash".into()))
+        );
     }
 
     #[test]
@@ -1919,6 +2080,8 @@ mod tests {
                 .strip_suffix(".md")
                 .unwrap_or(note_path)
                 .to_string(),
+            parked: None,
+            in_both_notes: None,
             block_id: None,
             block_id_suggestions: Vec::new(),
             status_symbol: 'x',

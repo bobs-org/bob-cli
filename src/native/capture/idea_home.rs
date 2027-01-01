@@ -35,6 +35,19 @@ pub(super) fn locate_addresses(
     request: &CaptureRequest,
     items: &mut [ParsedCaptureItem],
 ) -> Result<(), CaptureError> {
+    if let Some(SubBulletTarget::Ref { line, digest }) =
+        &request.forced_sub_bullet_target
+    {
+        let disk = Disk::new(&request.bob_dir);
+        for item in items {
+            let route =
+                item.parsed.route.as_deref().unwrap_or(plan::inbox_route());
+            if let Some(found) = disk.route_with_ref(route, *line, digest) {
+                item.parsed.route = Some(found);
+            }
+        }
+        return Ok(());
+    }
     if !items
         .iter()
         .any(|item| addressed_task(request, &item.parsed).is_some())
@@ -159,6 +172,26 @@ impl<'a> Disk<'a> {
             },
         )?;
         Ok((found != note).then(|| idea_notes::route_of(&found)))
+    }
+
+    /// [`Self::route_with`] for a picker row that has no block ID yet.
+    fn route_with_ref(
+        &self,
+        route: &str,
+        line: usize,
+        digest: &str,
+    ) -> Option<String> {
+        let note = plan::relative_target(Some(route));
+        let contents = fs::read_to_string(self.bob_dir.join(&note)).ok()?;
+        let (idea_note, parked) =
+            idea_notes::idea_note_on_disk(self.bob_dir, &note, &contents)?;
+        idea_notes::ref_is_parked(
+            &note_tasks::scan(&contents, &self.settings),
+            &note_tasks::scan(&parked, &self.settings),
+            line,
+            digest,
+        )
+        .then(|| idea_notes::route_of(&idea_note))
     }
 }
 

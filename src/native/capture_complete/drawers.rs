@@ -26,7 +26,7 @@ use crate::native::{
     capture_language::{
         self, place::format_notebook_section_create_title, DrawerBulletTarget,
     },
-    capture_project_note,
+    capture_project_note, idea_notes,
     note_tasks::{self, BlockIdLookup},
 };
 
@@ -282,6 +282,17 @@ fn lookup_target(
     };
 
     let settings = note_tasks::read_settings(bob_dir);
+    let note = capture::route_label(route);
+    let contents = match idea_notes::contents_with_task(
+        bob_dir,
+        Path::new(&note),
+        contents,
+        block_id,
+        &settings,
+    ) {
+        Ok(contents) => contents,
+        Err(both) => return Ok(Lookup::Diagnostic(vec![both.to_string()])),
+    };
     let scan = note_tasks::scan(&contents, &settings);
     let failure = match scan.by_block_id(block_id) {
         BlockIdLookup::Found(parent) => {

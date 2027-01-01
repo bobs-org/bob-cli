@@ -552,6 +552,8 @@ Contract: [Linking and starting existing tasks](../capture.md#linking-and-starti
 
 ## Task pickers
 
+[Parked tasks](../idea-notes.md#in-the-pickers) list under their owner.
+
 ### `:<query>` {#colon-picker}
 
 Incomplete task-link picker (`task_link`). Accepting inserts

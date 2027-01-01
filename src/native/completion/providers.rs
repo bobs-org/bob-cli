@@ -17,7 +17,7 @@ use super::{context::Context, kinds::Kind, protocol};
 use crate::native::records::schema::effective_description;
 use crate::native::{
     capture, capture_drawers, capture_pomodoros, capture_targets, config,
-    note_tasks, pomodoro,
+    idea_notes, note_tasks, pomodoro,
 };
 
 /// Shown when a route-dependent slot has no `--route` yet.
@@ -644,9 +644,19 @@ fn open_tasks(context: &Context, route: &str) -> Vec<note_tasks::NoteTask> {
         Err(_) => return Vec::new(),
     };
     let settings = note_tasks::read_settings(&context.bob_dir);
-    note_tasks::scan(&contents, &settings)
-        .open_tasks()
-        .cloned()
+    let idea_note = idea_notes::idea_note_on_disk(
+        &context.bob_dir,
+        Path::new(&capture::route_label(route)),
+        &contents,
+    );
+    std::iter::once(contents)
+        .chain(idea_note.map(|(_, contents)| contents))
+        .flat_map(|contents| {
+            note_tasks::scan(&contents, &settings)
+                .open_tasks()
+                .cloned()
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -666,6 +676,15 @@ fn drawers(context: &Context) -> Vec<String> {
         Err(_) => return Vec::new(),
     };
     let settings = note_tasks::read_settings(&context.bob_dir);
+    let Ok(contents) = idea_notes::contents_with_task(
+        &context.bob_dir,
+        Path::new(&capture::route_label(route)),
+        contents,
+        task,
+        &settings,
+    ) else {
+        return Vec::new();
+    };
     let scan = note_tasks::scan(&contents, &settings);
     let note_tasks::BlockIdLookup::Found(parent) = scan.by_block_id(task)
     else {

@@ -18,7 +18,9 @@ use serde::Serialize;
 use super::{
     agents::links::strip_agent_links_in,
     capture::line_spans,
-    capture_dependency_tasks::{self, DependencyTaskResult},
+    capture_dependency_tasks::{
+        self, DependencyTaskResult, NoteOrder, ParkedTask,
+    },
     capture_language::claimed_task_complete_tokens,
     capture_link_tasks,
     capture_pomodoro_close::{
@@ -26,7 +28,9 @@ use super::{
         wikilink_tokens,
     },
     capture_pomodoros::{self, PomodoroState},
-    capture_task_toggle, markdown,
+    capture_task_toggle,
+    idea_notes::InBothNotes,
+    markdown,
     note_tasks::TaskStatusType,
     pomodoro,
     task_agent_ids::TaskScore,
@@ -128,6 +132,10 @@ pub(crate) struct CompletableTask {
     /// Short human display form (unique basename or path without
     /// `.md`), shared with the `&` catalog.
     pub(crate) locator: String,
+    /// As in the `&` catalog.
+    pub(crate) parked: Option<ParkedTask>,
+    /// As in the `&` catalog.
+    pub(crate) in_both_notes: Option<InBothNotes>,
     pub(crate) block_id: Option<String>,
     pub(crate) block_id_suggestions: Vec<String>,
     pub(crate) status_symbol: char,
@@ -215,6 +223,8 @@ pub(crate) fn discover(
         tasks.push(CompletableTask {
             note_path: task.note_path.clone(),
             locator: task.locator.clone(),
+            parked: task.parked.clone(),
+            in_both_notes: task.in_both_notes.clone(),
             block_id: task.block_id.clone(),
             block_id_suggestions: task.block_id_suggestions.clone(),
             status_symbol: task.status_symbol,
@@ -239,6 +249,17 @@ pub(crate) fn discover(
         tasks,
         warnings: dep.warnings.clone(),
         index: dep.index.clone(),
+    }
+}
+
+impl CompletableTask {
+    /// The note a typed `!note:block-id` should name.
+    pub(crate) fn typed_note(&self) -> &Path {
+        Path::new(
+            self.parked
+                .as_ref()
+                .map_or(&self.note_path, |parked| &parked.typed_note),
+        )
     }
 }
 
@@ -485,7 +506,7 @@ pub(crate) fn completable_search_fields(task: &CompletableTask) -> Vec<String> {
 /// and line break every remaining tie.
 fn canonical_key(
     task: &CompletableTask,
-) -> (u8, i64, i64, u8, i64, &str, usize) {
+) -> (u8, i64, i64, u8, i64, NoteOrder<'_>) {
     let section: u8 = match task.group {
         CompletableGroup::Today => 0,
         CompletableGroup::InProgress => 1,
@@ -514,8 +535,13 @@ fn canonical_key(
         entry_key,
         u8::from(task.hidden),
         link_key,
-        task.note_path.as_str(),
-        task.line,
+        (
+            task.parked
+                .as_ref()
+                .map_or(&task.note_path, |parked| &parked.owner),
+            task.parked.is_some(),
+            task.line,
+        ),
     )
 }
 
@@ -582,14 +608,9 @@ pub(crate) fn draft_selected(
         if start <= cursor && cursor <= end {
             continue;
         }
-        if let Ok(resolved) = capture_dependency_tasks::resolve_dependency_note(
-            bob_dir, dep, &note,
-        ) {
-            selected.insert((
-                resolved.to_string_lossy().replace('\\', "/"),
-                block_id,
-            ));
-        }
+        selected.extend(capture_dependency_tasks::resolve_task(
+            bob_dir, dep, &note, &block_id,
+        ));
     }
     selected
 }

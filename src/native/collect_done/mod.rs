@@ -23,7 +23,7 @@ mod plan;
 mod report;
 mod reservations;
 pub(crate) use reservations::{
-    partner_ids_on_disk, used_block_ids, BlockIdReservations,
+    partner_ids_in, partner_ids_on_disk, used_block_ids, BlockIdReservations,
 };
 mod snapshot;
 #[cfg(test)]

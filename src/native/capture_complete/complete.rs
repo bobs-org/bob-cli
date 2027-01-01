@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::{
-    cancel::{resolve_source, resolve_target_text},
+    cancel::{resolve_source, resolve_target},
     dependents_estimate,
     model::{RelationComplete, RelationCompleteSource},
 };
@@ -44,13 +44,9 @@ pub(super) fn plan_relation_complete(
         resolve_source(bob_dir, raw_text, separator, direction, editor_item)?;
     let settings = note_tasks::read_settings(bob_dir);
     let verdict = complete_verdict(&source.raw_line, &settings, source.is_new);
-    let target_text = resolve_target_text(
-        bob_dir,
-        raw_text,
-        separator,
-        direction,
-        editor_item,
-    );
+    let target =
+        resolve_target(bob_dir, raw_text, separator, direction, editor_item);
+    let target_text = target.as_ref().map(|target| target.text.as_str());
     // Recurring sources close through the recurrence planner: the
     // cue stays enabled and names Bob's spawn instead of refusing.
     let (verdict_name, mut message, completes) = match verdict {
@@ -93,7 +89,7 @@ pub(super) fn plan_relation_complete(
             format!(
                 "“{}” is new — it would be born done · to finish “{}”, use ~~",
                 source.text,
-                target_text.as_deref().unwrap_or("the other task")
+                target_text.unwrap_or("the other task")
             ),
             false,
         ),
@@ -112,11 +108,12 @@ pub(super) fn plan_relation_complete(
             separator,
             direction,
             editor_item,
+            target.as_ref().and_then(|target| target.note.as_deref()),
         )
         .as_ref(),
-        target_text.as_deref(),
+        target_text,
     );
-    let hint = inverse_hint(query, target_text.as_deref(), policy);
+    let hint = inverse_hint(query, target_text, policy);
     let row_disable = matches!(verdict, CompleteSourceVerdict::NewTask)
         .then_some(message.clone());
     Some(CompletePlan {

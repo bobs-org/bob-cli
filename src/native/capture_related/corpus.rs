@@ -1,7 +1,7 @@
 //! Candidate discovery: open tasks in routable notes plus the closed window.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -13,7 +13,9 @@ use chrono::{DateTime, Duration, Local, NaiveDate};
 use super::super::task_link_marks::picker::current_agents_config;
 use super::super::{
     capture_active_tasks, capture_link_tasks, capture_targets, capture_tasks,
-    collect_done, env as bob_env, is_always_excluded_note_directory_name,
+    collect_done, env as bob_env,
+    idea_notes::{self, Parking},
+    is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
     ref_tasks, task_complete, task_fields, task_instants,
     task_link_marks::TaskAgentFacts,
@@ -115,6 +117,9 @@ pub(super) struct Candidate {
     pub(super) route: String,
     pub(super) locator: String,
     pub(super) note_path: String,
+    /// The note a parked task's replacements name (`docs/idea-notes.md`).
+    /// `None` for a task in any other note.
+    pub(super) typed_note: Option<PathBuf>,
     pub(super) target: PathBuf,
     pub(super) line: usize,
     pub(super) task_ref: String,
@@ -126,6 +131,21 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    /// The note a `note:id` replacement names.
+    pub(super) fn replacement_note(&self) -> &Path {
+        self.typed_note
+            .as_deref()
+            .unwrap_or(Path::new(&self.note_path))
+    }
+
+    /// The `@route+id` that files a note on this task.
+    pub(super) fn parent_replacement(&self, id: &str) -> String {
+        match &self.typed_note {
+            Some(note) => format!("@{}+{id}", idea_notes::route_of(note)),
+            None => format!("@{}+{id}", self.route),
+        }
+    }
+
     pub(super) fn kind_name(&self) -> &'static str {
         self.kind.as_str()
     }
@@ -167,6 +187,12 @@ pub(super) fn discover_in(
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     let mut excluded = Vec::new();
+    let parking = Parking::in_snapshot(&snapshot, |note| {
+        snapshot
+            .contents(note)
+            .map(collect_done::block_ids_in_markdown)
+            .unwrap_or_default()
+    });
 
     for target in &report.targets {
         if matches!(
@@ -180,10 +206,10 @@ pub(super) fn discover_in(
         let path = bob_dir.join(relative);
         if let Some(contents) = snapshot.contents(Path::new(relative)) {
             collect_from_note(
-                bob_dir,
                 relative,
                 &path,
                 contents,
+                &parking.partner_ids(Path::new(relative)),
                 &target.route,
                 &target.route,
                 &settings,
@@ -197,16 +223,50 @@ pub(super) fn discover_in(
                 &mut excluded,
                 &mut warnings,
             );
+            for idea_note in parking.listed_under(Path::new(relative)) {
+                let Some(contents) = snapshot.contents(idea_note) else {
+                    continue;
+                };
+                let (from, left_out) = (candidates.len(), excluded.len());
+                collect_from_note(
+                    &idea_notes::display(idea_note),
+                    &bob_dir.join(idea_note),
+                    contents,
+                    &parking.partner_ids(idea_note),
+                    &target.route,
+                    &target.route,
+                    &settings,
+                    agents_folder,
+                    today,
+                    earliest,
+                    true,
+                    exclude,
+                    &mut seen,
+                    &mut candidates,
+                    &mut excluded,
+                    &mut warnings,
+                );
+                for parked in candidates[from..]
+                    .iter_mut()
+                    .chain(&mut excluded[left_out..])
+                {
+                    parked.typed_note = Some(
+                        parking
+                            .typed_note(idea_note, parked.block_id.as_deref())
+                            .to_path_buf(),
+                    );
+                }
+            }
             continue;
         }
         #[cfg(test)]
         RELATED_BODY_OPENS.bump(bob_dir);
         match fs::read_to_string(&path) {
             Ok(contents) => collect_from_note(
-                bob_dir,
                 relative,
                 &path,
                 &contents,
+                &BTreeSet::new(),
                 &target.route,
                 &target.route,
                 &settings,
@@ -264,10 +324,10 @@ pub(super) fn discover_in(
 
 #[allow(clippy::too_many_arguments)]
 fn collect_from_note(
-    bob_dir: &Path,
     relative: &str,
     absolute: &Path,
     contents: &str,
+    partner_ids: &BTreeSet<String>,
     route: &str,
     locator: &str,
     settings: &note_tasks::NoteTaskSettings,
@@ -289,11 +349,7 @@ fn collect_from_note(
         .tasks()
         .iter()
         .filter_map(|task| task.block_id.clone())
-        .chain(collect_done::partner_ids_on_disk(
-            bob_dir,
-            Path::new(relative),
-            contents,
-        ))
+        .chain(partner_ids.iter().cloned())
         .collect::<Vec<_>>();
     let lines: Vec<&str> = contents.lines().collect();
     let left_out = exclude
@@ -376,6 +432,7 @@ fn collect_from_note(
             route: route.to_string(),
             locator: locator.to_string(),
             note_path: relative.to_string(),
+            typed_note: None,
             target: absolute.to_path_buf(),
             line: task.line_index + 1,
             task_ref: task.task_ref(),
@@ -460,10 +517,10 @@ fn collect_from_archives(
         RELATED_BODY_OPENS.bump(bob_dir);
         match fs::read_to_string(&archive) {
             Ok(contents) => collect_from_note(
-                bob_dir,
                 &relative.to_string_lossy().replace('\\', "/"),
                 &archive,
                 &contents,
+                &BTreeSet::new(),
                 &locator,
                 &locator,
                 settings,

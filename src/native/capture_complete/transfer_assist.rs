@@ -12,6 +12,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::engine::CompleteRequest;
 use super::model::{
@@ -19,7 +20,7 @@ use super::model::{
     SectionMenuRow,
 };
 use crate::native::{
-    capture, capture_language, capture_parse, config, note_tasks,
+    capture, capture_language, capture_parse, config, idea_notes, note_tasks,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     questions,
     ref_residence::wikilink_note,
@@ -59,9 +60,9 @@ pub(super) fn apply(
     let bob_dir = request.bob_dir;
     let filing = || filing(bob_dir, request.raw_text, request.cursor);
     match role {
-        Role::Source { route } => {
+        Role::Source { .. } => {
             if matches!(field.context, CompletionContext::Task) {
-                filter_source_tasks(bob_dir, &route, candidates)?;
+                filter_source_tasks(bob_dir, candidates);
             }
         }
         // The records of an album come from `records::target_menu`.
@@ -142,7 +143,10 @@ fn is_reading(
     settings: &OnceCell<note_tasks::NoteTaskSettings>,
 ) -> bool {
     let path = PathBuf::from(capture::route_label(route));
-    let Ok(contents) = std::fs::read_to_string(bob_dir.join(&path)) else {
+    let settings = settings.get_or_init(|| note_tasks::read_settings(bob_dir));
+    let Some((path, contents)) =
+        read_task_note(bob_dir, &path, block_id, settings)
+    else {
         return false;
     };
     let marker = format!("^{block_id}");
@@ -153,7 +157,6 @@ fn is_reading(
     }) {
         return false;
     }
-    let settings = settings.get_or_init(|| note_tasks::read_settings(bob_dir));
     let scan = note_tasks::scan(&contents, settings);
     let note_tasks::BlockIdLookup::Found(task) = scan.by_block_id(block_id)
     else {
@@ -174,8 +177,21 @@ fn is_reading(
         line: task.line_index + 1,
         task,
     };
-    notes.insert(path, contents);
+    notes.insert(path, contents.to_string());
     task_merge::is_reading(&VaultSnapshot::from_notes(notes), &source)
+}
+
+/// The note that holds `@route+block_id`, which can be the route's idea
+/// note, with its text.
+fn read_task_note(
+    bob_dir: &Path,
+    note: &Path,
+    block_id: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> Option<(PathBuf, Rc<str>)> {
+    idea_notes::read_note_with_task(bob_dir, note, block_id, settings, |path| {
+        std::fs::read_to_string(bob_dir.join(path)).ok()
+    })
 }
 
 /// The notes that `line` links by path. A link by bare name can mean any
@@ -273,7 +289,7 @@ pub(super) fn apply_merge_in(
                     &role.exclude,
                     &adopts,
                     candidates,
-                )?;
+                );
             }
         }
         CompletionContext::TaskParent => {
@@ -360,18 +376,19 @@ impl AnswerAdoption<'_> {
     fn already_answered(&self) -> bool {
         let settings = note_tasks::read_settings(self.bob_dir);
         self.earlier.iter().any(|(route, block_id)| {
-            let path = self.bob_dir.join(route_path(route, self.route_paths));
-            std::fs::read_to_string(path).is_ok_and(|contents| {
-                let scan = note_tasks::scan(&contents, &settings);
-                let note_tasks::BlockIdLookup::Found(task) =
-                    scan.by_block_id(block_id)
-                else {
-                    return false;
-                };
-                scan.open_tasks()
-                    .any(|open| open.line_index == task.line_index)
-                    && answer_count(&contents, task, &settings) > 0
-            })
+            let path = PathBuf::from(route_path(route, self.route_paths));
+            read_task_note(self.bob_dir, &path, block_id, &settings)
+                .is_some_and(|(_, contents)| {
+                    let scan = note_tasks::scan(&contents, &settings);
+                    let note_tasks::BlockIdLookup::Found(task) =
+                        scan.by_block_id(block_id)
+                    else {
+                        return false;
+                    };
+                    scan.open_tasks()
+                        .any(|open| open.line_index == task.line_index)
+                        && answer_count(&contents, task, &settings) > 0
+                })
         })
     }
 }
@@ -396,42 +413,83 @@ fn scope_note_merge_in_sources(
     exclude: &[(String, String)],
     adopts: &AnswerAdoption<'_>,
     candidates: &mut Candidates,
-) -> Result<(), CompleteError> {
+) {
     let Candidates::Task(items) = candidates else {
-        return Ok(());
+        return;
     };
-    let relative = capture::route_label(route);
-    let contents = super::candidates::read_target(bob_dir, route)?;
     let route_paths = adopts.route_paths;
-    let candidate_path = route_paths
-        .get(&route.to_ascii_lowercase())
-        .cloned()
-        .unwrap_or(relative);
+    let candidate_path = route_path(route, route_paths);
     let snapshot = load_merge_snapshot(bob_dir);
-    let details = mergeable_source_details(
-        &contents,
-        Path::new(&candidate_path),
-        bob_dir,
-        snapshot.as_ref(),
-    );
+    let mut details = MergeableByNote::new(bob_dir, snapshot.as_ref());
     items.retain_mut(|item| {
-        let Some(source) = details.get(&item.line).copied() else {
+        let Some(source) = details.get(&item.note_path, item.line) else {
             return false;
         };
-        let excluded = item.block_id.as_deref().is_some_and(|id| {
-            exclude.iter().any(|(source_route, source_id)| {
-                id == source_id
-                    && route_path(source_route, route_paths)
-                        .eq_ignore_ascii_case(&candidate_path)
-            })
-        });
-        if excluded {
+        if is_typed(
+            item.block_id.as_deref(),
+            [&candidate_path, &item.note_path],
+            exclude,
+            route_paths,
+        ) {
             return false;
         }
         item.detail = Some(merge_in_detail(adopts.moved_notes(source)));
         true
     });
-    Ok(())
+}
+
+/// Whether `typed` already names this row. A parked task can be typed with
+/// its owner's name or with its own note's, so `notes` holds both.
+fn is_typed(
+    block_id: Option<&str>,
+    notes: [&str; 2],
+    typed: &[(String, String)],
+    route_paths: &HashMap<String, String>,
+) -> bool {
+    block_id.is_some_and(|id| {
+        typed.iter().any(|(route, typed_id)| {
+            let path = route_path(route, route_paths);
+            id == typed_id
+                && notes.iter().any(|note| note.eq_ignore_ascii_case(&path))
+        })
+    })
+}
+
+/// [`mergeable_source_details`] for each note the rows come from.
+struct MergeableByNote<'a> {
+    bob_dir: &'a Path,
+    snapshot: Option<&'a VaultSnapshot>,
+    notes: HashMap<String, HashMap<usize, MergeableSource>>,
+}
+
+impl<'a> MergeableByNote<'a> {
+    fn new(bob_dir: &'a Path, snapshot: Option<&'a VaultSnapshot>) -> Self {
+        Self {
+            bob_dir,
+            snapshot,
+            notes: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, note: &str, line: usize) -> Option<MergeableSource> {
+        let (bob_dir, snapshot) = (self.bob_dir, self.snapshot);
+        self.notes
+            .entry(note.to_string())
+            .or_insert_with(|| {
+                std::fs::read_to_string(bob_dir.join(note))
+                    .map(|contents| {
+                        mergeable_source_details(
+                            &contents,
+                            Path::new(note),
+                            bob_dir,
+                            snapshot,
+                        )
+                    })
+                    .unwrap_or_default()
+            })
+            .get(&line)
+            .copied()
+    }
 }
 
 fn scope_vault_merge_in_sources(
@@ -445,40 +503,22 @@ fn scope_vault_merge_in_sources(
     };
     let route_paths = adopts.route_paths;
     let snapshot = load_merge_snapshot(bob_dir);
-    let mut note_details =
-        HashMap::<String, HashMap<usize, MergeableSource>>::new();
+    let mut details = MergeableByNote::new(bob_dir, snapshot.as_ref());
     let mut seen = HashSet::<(String, usize)>::new();
     items.retain_mut(|item| {
         let normalized_path = item.note_path.to_ascii_lowercase();
-        let details = note_details
-            .entry(item.note_path.clone())
-            .or_insert_with(|| {
-                let path = bob_dir.join(&item.note_path);
-                std::fs::read_to_string(path)
-                    .map(|contents| {
-                        mergeable_source_details(
-                            &contents,
-                            Path::new(&item.note_path),
-                            bob_dir,
-                            snapshot.as_ref(),
-                        )
-                    })
-                    .unwrap_or_default()
-            });
-        let Some(source) = details.get(&item.line).copied() else {
+        let Some(source) = details.get(&item.note_path, item.line) else {
             return false;
         };
-        if !seen.insert((normalized_path.clone(), item.line)) {
+        if !seen.insert((normalized_path, item.line)) {
             return false;
         }
-        let excluded = item.block_id.as_deref().is_some_and(|id| {
-            exclude.iter().any(|(source_route, source_id)| {
-                id == source_id
-                    && route_path(source_route, route_paths)
-                        .eq_ignore_ascii_case(&normalized_path)
-            })
-        });
-        if excluded {
+        if is_typed(
+            item.block_id.as_deref(),
+            [&route_path(&item.route, route_paths), &item.note_path],
+            exclude,
+            route_paths,
+        ) {
             return false;
         }
         item.detail = Some(merge_in_detail(adopts.moved_notes(source)));
@@ -530,42 +570,47 @@ fn merge_in_detail(moved_notes: usize) -> String {
 /// Keep only tasks the transfer can actually name: tasks that are movable
 /// or mergeable, addressed by block ID. ID-less rows cannot form
 /// `@route+id` sources, so they never survive here.
-fn filter_source_tasks(
-    bob_dir: &Path,
-    route: &str,
-    candidates: &mut Candidates,
-) -> Result<(), CompleteError> {
+fn filter_source_tasks(bob_dir: &Path, candidates: &mut Candidates) {
     let Candidates::Task(items) = candidates else {
-        return Ok(());
+        return;
     };
-    let relative = capture::route_label(route);
-    let path = bob_dir.join(&relative);
-    let contents = match std::fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(_) => {
-            items.clear();
-            return Ok(());
-        }
+    let snapshot = load_merge_snapshot(bob_dir);
+    let mut usable = HashMap::<String, HashSet<usize>>::new();
+    items.retain(|item| {
+        usable
+            .entry(item.note_path.clone())
+            .or_insert_with(|| {
+                usable_source_lines(
+                    bob_dir,
+                    Path::new(&item.note_path),
+                    snapshot.as_ref(),
+                )
+            })
+            .contains(&item.line)
+    });
+}
+
+/// The lines of `note` whose task a transfer can move or merge.
+fn usable_source_lines(
+    bob_dir: &Path,
+    note: &Path,
+    snapshot: Option<&VaultSnapshot>,
+) -> HashSet<usize> {
+    let Ok(contents) = std::fs::read_to_string(bob_dir.join(note)) else {
+        return HashSet::new();
     };
     // Movable roots already expose ID-less rows; their line numbers let
     // completion keep those rows for the explicit Add block ID flow.
-    let movable: HashSet<usize> =
-        task_move::movable_roots(Path::new(&relative), &contents)
-            .into_iter()
-            .filter(|root| root.disabled_reason.is_none())
-            .map(|root| root.line)
-            .collect();
-    let snapshot = load_merge_snapshot(bob_dir);
-    let mergeable = mergeable_source_details(
-        &contents,
-        Path::new(&relative),
-        bob_dir,
-        snapshot.as_ref(),
+    let mut lines: HashSet<usize> = task_move::movable_roots(note, &contents)
+        .into_iter()
+        .filter(|root| root.disabled_reason.is_none())
+        .map(|root| root.line)
+        .collect();
+    lines.extend(
+        mergeable_source_details(&contents, note, bob_dir, snapshot)
+            .into_keys(),
     );
-    items.retain(|item| {
-        movable.contains(&item.line) || mergeable.contains_key(&item.line)
-    });
-    Ok(())
+    lines
 }
 
 /// What merging one row would move.
@@ -727,19 +772,11 @@ fn scope_merge_targets(
     let Candidates::Task(items) = candidates else {
         return;
     };
-    let excluded: HashSet<&str> = exclude
-        .iter()
-        .filter(|(source_route, _)| source_route.eq_ignore_ascii_case(route))
-        .map(|(_, id)| id.as_str())
-        .collect();
     items.retain(|item| {
-        if item.requires_block_id {
-            return false;
-        }
-        let Some(id) = item.block_id.as_deref() else {
-            return false;
-        };
-        !excluded.contains(id)
+        !item.requires_block_id
+            && item.block_id.as_deref().is_some_and(|id| {
+                !is_source(route, &item.note_path, id, exclude)
+            })
     });
     let filing = items
         .iter()
@@ -747,12 +784,12 @@ fn scope_merge_targets(
         .then(filing);
     for item in items.iter_mut() {
         let id = item.block_id.as_deref().unwrap_or_default();
-        item.consequence = match filing {
-            // The row already says why it cannot be chosen.
-            Some(_) if item.disabled_reason.is_some() => None,
-            Some(filing) => Some(format!("{filing} beneath [[{route}#^{id}]]")),
-            None => Some(merge_consequence(route, id)),
-        };
+        // The row already says why it cannot be chosen.
+        item.consequence =
+            item.disabled_reason.is_none().then(|| match filing {
+                Some(filing) => format!("{filing} beneath [[{route}#^{id}]]"),
+                None => merge_consequence(&item.note_path, id),
+            });
     }
 }
 
@@ -766,21 +803,34 @@ fn scope_vault_merge_targets(
         return;
     };
     items.retain(|item| {
-        if item.requires_block_id {
-            return false;
-        }
-        let Some(id) = item.block_id.as_deref() else {
-            return false;
-        };
-        !exclude.iter().any(|(source_route, source_id)| {
-            source_id == id && same_route(source_route, &item.route)
-        })
+        !item.requires_block_id
+            && item.block_id.as_deref().is_some_and(|id| {
+                !is_source(&item.route, &item.note_path, id, exclude)
+            })
     });
     for item in items.iter_mut() {
-        if let Some(id) = item.block_id.as_deref() {
-            item.consequence = Some(merge_consequence(&item.route, id));
+        if let Some(id) = item.block_id.as_deref()
+            && item.disabled_reason.is_none()
+        {
+            item.consequence = Some(merge_consequence(&item.note_path, id));
         }
     }
+}
+
+/// Whether `exclude` holds this row, typed with the route it lists under or
+/// with the name of the note it is in.
+fn is_source(
+    route: &str,
+    note_path: &str,
+    id: &str,
+    exclude: &[(String, String)],
+) -> bool {
+    exclude.iter().any(|(source_route, source_id)| {
+        source_id == id
+            && (same_route(source_route, route)
+                || capture::route_label(source_route)
+                    .eq_ignore_ascii_case(note_path))
+    })
 }
 
 fn same_route(left: &str, right: &str) -> bool {
@@ -789,9 +839,10 @@ fn same_route(left: &str, right: &str) -> bool {
             .eq_ignore_ascii_case(&capture::route_label(right))
 }
 
-fn merge_consequence(route: &str, id: &str) -> String {
+fn merge_consequence(note_path: &str, id: &str) -> String {
+    let note = note_path.strip_suffix(".md").unwrap_or(note_path);
     format!(
-        "⤵ merge into [[{route}#^{id}]] — copies the source notes under this task and retires the source",
+        "⤵ merge into [[{note}#^{id}]] — copies the source notes under this task and retires the source",
     )
 }
 

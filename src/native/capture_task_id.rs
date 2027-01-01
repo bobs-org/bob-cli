@@ -18,7 +18,7 @@ use super::{
     block_ids_in_use::BlockIdsInUse,
     capture, capture_dependency_tasks, capture_language,
     capture_task_wikilinks, capture_tasks, collect_done, env as bob_env,
-    idea_notes::partner_on_disk,
+    idea_notes::{self, partner_on_disk},
     note_tasks::{self, RefLookup, TaskRef},
     style::Styler,
     task_status_hooks,
@@ -426,7 +426,9 @@ fn plan_assignment(
     let discovered = capture_dependency_tasks::discover(&request.bob_dir);
     let (route, relative_target) = match &request.target {
         NoteTarget::Route(route) => {
-            (Some(route.clone()), capture::route_label(route))
+            let note = capture::route_label(route);
+            let parked = parked_row(request, &discovered, &note);
+            (Some(route.clone()), parked.unwrap_or(note))
         }
         NoteTarget::Path(path) => {
             match capture_dependency_tasks::resolve_dependency_note(
@@ -574,35 +576,39 @@ fn plan_assignment(
 
     let assigned = assigned_task(updated_task);
     let target_path = PathBuf::from(&relative_target);
+    // A picker inserts the owner's name. A Task Link names the real note.
+    let typed_note = discovered
+        .parking
+        .typed_note(&target_path, Some(&request.block_id));
     let dependency_replacement = capture_dependency_tasks::replacement_for(
         &discovered.index,
-        &target_path,
+        typed_note,
         &request.block_id,
     );
     let blocked_task_replacement =
         capture_dependency_tasks::replacement_for_sigil(
             &discovered.index,
-            &target_path,
+            typed_note,
             &request.block_id,
             b'*',
         );
     let complete_replacement = capture_dependency_tasks::replacement_for_sigil(
         &discovered.index,
-        &target_path,
+        typed_note,
         &request.block_id,
         b'!',
     );
     let relation_to_replacement =
         capture_dependency_tasks::replacement_for_prefix(
             &discovered.index,
-            &target_path,
+            typed_note,
             &request.block_id,
             "~",
         );
     let relation_from_replacement =
         capture_dependency_tasks::replacement_for_prefix(
             &discovered.index,
-            &target_path,
+            typed_note,
             &request.block_id,
             "~~",
         );
@@ -651,6 +657,27 @@ fn is_notebook_contents(contents: &str) -> bool {
         return crate::native::projects::frontmatter_is_notebook(&frontmatter);
     }
     contents.contains("[[notebook]]")
+}
+
+/// The idea note that holds the picked row, when a picker listed it under
+/// its owner `note`.
+fn parked_row(
+    request: &CaptureTaskIdRequest,
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+    note: &str,
+) -> Option<String> {
+    let idea_note = discovered.parking.idea_note_of(Path::new(note))?;
+    let scan = |note: &Path| {
+        let contents = fs::read_to_string(request.bob_dir.join(note)).ok()?;
+        Some(note_tasks::scan(&contents, &discovered.settings))
+    };
+    idea_notes::ref_is_parked(
+        &scan(Path::new(note))?,
+        &scan(idea_note)?,
+        request.task_ref.line,
+        &request.task_ref.digest,
+    )
+    .then(|| capture_dependency_tasks::display_path(idea_note))
 }
 
 /// Notebook assignment: append the chosen ID to the eligible bullet

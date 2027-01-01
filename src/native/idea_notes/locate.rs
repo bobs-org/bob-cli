@@ -12,11 +12,13 @@ use std::{
 };
 
 use super::{
-    display, frontmatter_is_idea_note, idea_note_of, owner_of, DiskPairs,
-    PairFacts, PairSource,
+    display, frontmatter_is_idea_note, idea_note_of, mentions_idea_notes,
+    owner_of, DiskPairs, PairFacts, PairSource, PROJECT_TASK,
 };
 use crate::native::{
-    note_tasks::{self, BlockIdLookup, NoteTaskSettings},
+    note_tasks::{
+        self, BlockIdLookup, NoteTaskScan, NoteTaskSettings, RefLookup,
+    },
     projects::parse_frontmatter,
     vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
@@ -26,9 +28,6 @@ pub(crate) const TASK_IN_BOTH_NOTES_CODE: &str = "task_in_both_notes";
 
 /// Refusal code for a capture that would add to an idea note.
 pub(crate) const HOLDS_NO_CAPTURES_CODE: &str = "idea_note_holds_no_captures";
-
-/// A project's own task. It never moves, so only the owner can hold it.
-const PROJECT_TASK: &str = "prj";
 
 /// Both notes of a pair use the ID, so nobody can say which task is meant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,25 +72,37 @@ pub(crate) fn note_with_task(
     if block_id == PROJECT_TASK {
         return Ok(note.to_path_buf());
     }
-    let texts = Texts {
+    Texts {
         resolve,
         read,
         seen: RefCell::default(),
-    };
-    let Some(idea_note) = idea_note_of(&texts, note) else {
-        return Ok(note.to_path_buf());
-    };
-    if !texts.has_id(&idea_note, block_id, settings) {
-        return Ok(note.to_path_buf());
     }
-    if texts.has_id(note, block_id, settings) {
-        return Err(InBothNotes {
-            block_id: block_id.to_string(),
-            owner: note.to_path_buf(),
-            idea_note,
-        });
-    }
-    Ok(idea_note)
+    .note_with_task(note, block_id, settings)
+}
+
+/// The text of the note [`note_with_task`] finds, for a completion that
+/// shows one typed task. `None` when that note cannot be read, or when both
+/// notes use the ID. `read` is called as often as there.
+pub(crate) fn read_note_with_task(
+    root: &Path,
+    note: &Path,
+    block_id: &str,
+    settings: &NoteTaskSettings,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Option<(PathBuf, Rc<str>)> {
+    let links = VaultLinkResolver::new(root);
+    let texts = Texts {
+        resolve: |current: &Path, target: &str| links.resolve(current, target),
+        read,
+        seen: RefCell::default(),
+    };
+    let found = if block_id == PROJECT_TASK {
+        note.to_path_buf()
+    } else {
+        texts.note_with_task(note, block_id, settings).ok()?
+    };
+    let text = texts.text(&found)?;
+    Some((found, text))
 }
 
 /// [`note_with_task`] over the notes on disk.
@@ -125,6 +136,80 @@ pub(crate) fn note_with_task_in(
         |current, target| index.resolve_detailed(Some(current), target),
         |path| notes.get(path).cloned(),
     )
+}
+
+/// The text of the note that holds `^block_id`, for a caller that already
+/// read `note`. `contents` comes back when `note` is the answer.
+pub(crate) fn contents_with_task(
+    root: &Path,
+    note: &Path,
+    contents: String,
+    block_id: &str,
+    settings: &NoteTaskSettings,
+) -> Result<String, InBothNotes> {
+    if block_id == PROJECT_TASK {
+        return Ok(contents);
+    }
+    let Some((idea_note, text)) = idea_note_on_disk(root, note, &contents)
+    else {
+        return Ok(contents);
+    };
+    if !has_id(&text, block_id, settings) {
+        return Ok(contents);
+    }
+    if has_id(&contents, block_id, settings) {
+        return Err(InBothNotes {
+            block_id: block_id.to_string(),
+            owner: note.to_path_buf(),
+            idea_note,
+        });
+    }
+    Ok(text)
+}
+
+/// Whether a picker row's `line:digest` ref means a task in the idea note
+/// rather than in its owner. A ref counts lines in its own note, so a task
+/// at that exact line wins over an equal line elsewhere.
+pub(crate) fn ref_is_parked(
+    owner: &NoteTaskScan,
+    idea_note: &NoteTaskScan,
+    line: usize,
+    digest: &str,
+) -> bool {
+    let at_line = |scan: &NoteTaskScan| {
+        line.checked_sub(1)
+            .and_then(|index| scan.task_at(index))
+            .is_some_and(|task| task.digest == digest)
+    };
+    let found = |scan: &NoteTaskScan| {
+        matches!(scan.by_ref(line, digest), RefLookup::Found(_))
+    };
+    !at_line(owner)
+        && (at_line(idea_note) || (!found(owner) && found(idea_note)))
+}
+
+/// The idea note that `owner` names, with its text. `contents` is the
+/// owner's text, so this reads one note, and none when `owner` has no key.
+pub(crate) fn idea_note_on_disk(
+    root: &Path,
+    owner: &Path,
+    contents: &str,
+) -> Option<(PathBuf, String)> {
+    if !mentions_idea_notes(contents.as_bytes()) {
+        return None;
+    }
+    let links = VaultLinkResolver::new(root);
+    let texts = Texts {
+        resolve: |current: &Path, target: &str| links.resolve(current, target),
+        read: |path: &Path| fs::read_to_string(root.join(path)).ok(),
+        seen: RefCell::new(BTreeMap::from([(
+            owner.to_path_buf(),
+            Some(Rc::from(contents)),
+        )])),
+    };
+    let note = idea_note_of(&texts, owner)?;
+    let text = texts.text(&note)?.to_string();
+    Some((note, text))
 }
 
 /// Why `note` takes no captures, when it is an idea note. The owner's route
@@ -205,24 +290,49 @@ where
         text
     }
 
-    /// Whether any line of the note ends in `^block_id`: a task, a
-    /// requirement, or plain text.
+    fn note_with_task(
+        &self,
+        note: &Path,
+        block_id: &str,
+        settings: &NoteTaskSettings,
+    ) -> Result<PathBuf, InBothNotes> {
+        let Some(idea_note) = idea_note_of(self, note) else {
+            return Ok(note.to_path_buf());
+        };
+        if !self.has_id(&idea_note, block_id, settings) {
+            return Ok(note.to_path_buf());
+        }
+        if self.has_id(note, block_id, settings) {
+            return Err(InBothNotes {
+                block_id: block_id.to_string(),
+                owner: note.to_path_buf(),
+                idea_note,
+            });
+        }
+        Ok(idea_note)
+    }
+
     fn has_id(
         &self,
         path: &Path,
         block_id: &str,
         settings: &NoteTaskSettings,
     ) -> bool {
-        self.text(path).is_some_and(|text| {
-            // A scan costs far more than this search, and most IDs are in
-            // only one of the two notes.
-            text.contains(&format!("^{block_id}"))
-                && !matches!(
-                    note_tasks::scan(&text, settings).by_block_id(block_id),
-                    BlockIdLookup::Missing
-                )
-        })
+        self.text(path)
+            .is_some_and(|text| has_id(&text, block_id, settings))
     }
+}
+
+/// Whether any line of a note ends in `^block_id`: a task, a requirement, or
+/// plain text.
+fn has_id(text: &str, block_id: &str, settings: &NoteTaskSettings) -> bool {
+    // A scan costs far more than this search, and most IDs are in only one of
+    // the two notes.
+    text.contains(&format!("^{block_id}"))
+        && !matches!(
+            note_tasks::scan(text, settings).by_block_id(block_id),
+            BlockIdLookup::Missing
+        )
 }
 
 impl<Resolve, Read> PairSource for Texts<Resolve, Read>

@@ -3,14 +3,17 @@
 //! Lands on the unique line whose trailing block ID is exactly `^<block-id>`.
 //! Never writes. Identifiers use `caret_goto` / `CaretGoto`; never "jump".
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
 use super::{
     agents::requests::Lane,
     capture, capture_block_ids, capture_dependency_tasks, capture_targets,
-    capture_tasks, collect_done, markdown, note_tasks,
+    capture_tasks, collect_done, idea_notes, markdown, note_tasks,
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, is_markdown_file, parse_frontmatter, ProjectStatus,
@@ -23,6 +26,7 @@ use super::{
         },
         Mark, TaskAgentFacts,
     },
+    vault_links::VaultLinkResolver,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -147,9 +151,14 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
             rows: Vec::new(),
         };
     };
-    let ((mut living, archive), agents) =
+    let ((mut living, idea_note, archive), agents) =
         task_agent_ids::shared_after(bob_dir, || {
             let settings = note_tasks::read_settings(bob_dir);
+            let idea_note = idea_notes::idea_note_on_disk(
+                bob_dir,
+                Path::new(&note_path),
+                &living_contents,
+            );
             let archive =
                 archive_for_living(bob_dir, &note_path, &living_contents);
             let living = ScannedNote::new(
@@ -159,6 +168,15 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
                 &settings,
                 false,
             );
+            let idea_note = idea_note.map(|(path, contents)| {
+                ScannedNote::new(
+                    bob_dir,
+                    path.to_string_lossy().into_owned(),
+                    contents,
+                    &settings,
+                    false,
+                )
+            });
             let archive = archive
                 .filter(|archive| bob_dir.join(archive).is_file())
                 .and_then(|archive| {
@@ -172,10 +190,14 @@ pub(crate) fn browse(bob_dir: &Path, route: &str) -> CaretBrowse {
                         true,
                     ))
                 });
-            (living, archive)
+            (living, idea_note, archive)
         });
     let agents_config = current_agents_config();
     living.add_agent_ids_and_marks(&agents, &agents_config, false);
+    if let Some(mut idea_note) = idea_note {
+        idea_note.add_agent_ids_and_marks(&agents, &agents_config, false);
+        living.add_parked(idea_note);
+    }
     let mut rows = living.rows;
     let mut archive_path = None;
     if let Some(mut archive) = archive {
@@ -223,6 +245,31 @@ impl ScannedNote {
             scan,
             rows,
         }
+    }
+
+    /// Add the rows of this note's idea note after its own. An ID in both
+    /// notes is left out, like one that a single note uses twice.
+    fn add_parked(&mut self, idea_note: ScannedNote) {
+        let shared = |row: &GotoRow| {
+            row.block_id != "prj"
+                && !self.scan.hits_for(&row.block_id).is_empty()
+                && !idea_note.scan.hits_for(&row.block_id).is_empty()
+        };
+        let mut rows: Vec<GotoRow> = self
+            .rows
+            .iter()
+            .filter(|row| !shared(row))
+            .cloned()
+            .collect();
+        rows.extend(
+            idea_note
+                .rows
+                .iter()
+                .filter(|row| row.block_id != "prj" && !shared(row))
+                .cloned()
+                .map(listed_as_parked),
+        );
+        self.rows = rows;
     }
 
     fn add_agent_ids_and_marks(
@@ -273,6 +320,13 @@ impl ScannedNote {
                 self.rows[idx].marks = marks;
             }
         }
+    }
+}
+
+fn listed_as_parked(row: GotoRow) -> GotoRow {
+    GotoRow {
+        section: Some(idea_notes::listed_section(row.section.as_deref())),
+        ..row
     }
 }
 
@@ -335,7 +389,7 @@ pub(crate) fn resolve(
     let living_contents = fs::read_to_string(&living_abs).unwrap_or_default();
     let living_scan = note_tasks::scan(&living_contents, &settings);
     let living_notebook = is_notebook_contents(&living_contents);
-    let living_hits = rows_for_id(
+    let mut living_hits = rows_for_id(
         &note_path,
         &living_abs,
         &living_contents,
@@ -344,15 +398,35 @@ pub(crate) fn resolve(
         living_notebook,
         false,
     );
+    let idea_note = idea_notes::idea_note_on_disk(
+        bob_dir,
+        Path::new(&note_path),
+        &living_contents,
+    );
+    if let Some((path, contents)) = &idea_note
+        && block_id != "prj"
+        && contents_may_contain_id(contents, block_id)
+    {
+        living_hits.extend(
+            rows_for_id(
+                &path.to_string_lossy(),
+                &bob_dir.join(path),
+                contents,
+                &note_tasks::scan(contents, &settings),
+                block_id,
+                false,
+                false,
+            )
+            .into_iter()
+            .map(listed_as_parked),
+        );
+    }
     match living_hits.len() {
         1 => {
-            return found(
-                route,
-                block_id,
-                &note_path,
-                &living_abs,
-                living_hits,
-            );
+            let landing = &living_hits[0];
+            let (path, abs) =
+                (landing.note_path.clone(), bob_dir.join(&landing.note_path));
+            return found(route, block_id, &path, &abs, living_hits);
         }
         n if n > 1 => {
             return CaretGoto {
@@ -426,6 +500,7 @@ pub(crate) fn resolve(
         &living_abs,
         &living_contents,
         &living_scan,
+        idea_note.as_ref(),
         block_id,
         living_notebook,
         &settings,
@@ -653,10 +728,52 @@ fn suggestions_for(
     abs: &Path,
     contents: &str,
     scan: &note_tasks::NoteTaskScan,
+    idea_note: Option<&(PathBuf, String)>,
     typed: &str,
     notebook: bool,
     settings: &note_tasks::NoteTaskSettings,
 ) -> Vec<GotoSuggestion> {
+    let mut ranked =
+        near_rows(route, note_path, abs, contents, scan, typed, notebook);
+    if let Some((path, contents)) = idea_note {
+        let parked = near_rows(
+            route,
+            &path.to_string_lossy(),
+            &bob_dir.join(path),
+            contents,
+            &note_tasks::scan(contents, settings),
+            typed,
+            false,
+        );
+        ranked.extend(parked.into_iter().map(|(rank, suggestion)| {
+            let row = listed_as_parked(suggestion.row);
+            (rank, GotoSuggestion { row, ..suggestion })
+        }));
+    }
+    ranked.sort_by_key(|(rank, suggestion)| {
+        (*rank, suggestion.row.line, suggestion.row.block_id.clone())
+    });
+    if !ranked.is_empty() {
+        ranked.truncate(3);
+        return ranked
+            .into_iter()
+            .map(|(_, suggestion)| suggestion)
+            .collect();
+    }
+
+    other_note_suggestions(bob_dir, route, typed, settings)
+}
+
+/// The IDs of one note that look like `typed`, each with its rank.
+fn near_rows(
+    route: &str,
+    note_path: &str,
+    abs: &Path,
+    contents: &str,
+    scan: &note_tasks::NoteTaskScan,
+    typed: &str,
+    notebook: bool,
+) -> Vec<(u8, GotoSuggestion)> {
     let mut ranked: Vec<(u8, GotoSuggestion)> = Vec::new();
     for id in scan.all_block_ids() {
         if id == typed {
@@ -703,18 +820,7 @@ fn suggestions_for(
             },
         ));
     }
-    ranked.sort_by_key(|(rank, suggestion)| {
-        (*rank, suggestion.row.line, suggestion.row.block_id.clone())
-    });
-    if !ranked.is_empty() {
-        ranked.truncate(3);
-        return ranked
-            .into_iter()
-            .map(|(_, suggestion)| suggestion)
-            .collect();
-    }
-
-    other_note_suggestions(bob_dir, route, typed, settings)
+    ranked
 }
 
 fn other_note_suggestions(
@@ -754,9 +860,17 @@ fn other_note_suggestions(
         if !contents.contains(&needle) {
             continue;
         }
-        let Some(kind_rank) = catalog_kind_rank(&route, &contents) else {
+        let owner = owner_of_parked(bob_dir, &route, &contents);
+        let (named, kind_rank) = match &owner {
+            Some((owner, kind_rank)) => (owner.as_str(), Some(*kind_rank)),
+            None => (route.as_str(), catalog_kind_rank(&route, &contents)),
+        };
+        let Some(kind_rank) = kind_rank else {
             continue;
         };
+        if named.eq_ignore_ascii_case(current_route) {
+            continue;
+        }
         let scan = note_tasks::scan(&contents, settings);
         let hits = scan.hits_for(typed);
         let Some(hit) = hits.first() else {
@@ -780,11 +894,15 @@ fn other_note_suggestions(
         );
         ranked.push((
             kind_rank,
-            route.clone(),
+            named.to_string(),
             GotoSuggestion {
-                draft: format!("@{route}^{typed}"),
+                draft: format!("@{named}^{typed}"),
                 reason: GotoSuggestionReason::OtherNote,
-                row,
+                row: if owner.is_some() {
+                    listed_as_parked(row)
+                } else {
+                    row
+                },
             },
         ));
     }
@@ -801,6 +919,29 @@ fn other_note_suggestions(
         .into_iter()
         .map(|(_, _, suggestion)| suggestion)
         .collect()
+}
+
+/// The owner whose name reaches the tasks of the idea note `route`, and its
+/// rank. `None` for any other note.
+fn owner_of_parked(
+    bob_dir: &Path,
+    route: &str,
+    contents: &str,
+) -> Option<(String, u8)> {
+    if !idea_notes::mentions_idea_notes(contents.as_bytes()) {
+        return None;
+    }
+    let links = VaultLinkResolver::new(bob_dir);
+    let pairs = idea_notes::DiskPairs::new(bob_dir, &links);
+    let note = PathBuf::from(capture::route_label(route));
+    let owner = idea_notes::owner_of_text(&pairs, &note, contents)?;
+    if idea_notes::idea_note_of(&pairs, &owner)? != note {
+        return None;
+    }
+    let text = fs::read_to_string(bob_dir.join(&owner)).ok()?;
+    let owner = idea_notes::route_of(&owner);
+    let rank = catalog_kind_rank(&owner, &text)?;
+    Some((owner, rank))
 }
 
 fn catalog_kind_rank(route: &str, contents: &str) -> Option<u8> {

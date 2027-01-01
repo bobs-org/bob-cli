@@ -1675,6 +1675,74 @@ run files a note on task 4,000, and ran 15 times in turn:
 20%: `complete-wikilink-note-query`, by 33% over 12 pairs on a busy host. That lane runs none
 of the changed code either. Neither the Mac nor Athena was measured.
 
+## Listing parked tasks {#idea-note-pickers}
+
+Every picker [lists parked tasks under their owner](../idea-notes.md#in-the-pickers).
+
+- **Vault-wide pickers** read idea notes from the same warm caches as every
+  other note. They open no note on a keystroke.
+- **Pickers for one note**, such as `@sase+`, read one more file when the note
+  has an `idea_note:` key.
+- **Relation hints** for a parked task read the owner and then the idea note.
+
+Release A/B, Apollo, 2027-01-01: `a65784419` versus this change on `ac3f16561`, so the
+times also cover that commit. The vault was a clone of the live one, which has no idea
+notes yet. The drafts are those of `bench_capture`, in random order, 10 runs each, with a
+cache per binary. Both binaries printed the same bytes in every lane. `agenda` is the
+exception: it prints the time of the run.
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| `parse-plain` | 15.5 / 20.8 | 15.1 / 21.3 |
+| `parse-typed` | 41.7 / 63.6 | 43.8 / 63.3 |
+| `parse-link` | 15.5 / 17.0 | 15.9 / 23.7 |
+| `parse-transfer` | 15.2 / 17.4 | 17.9 / 24.4 |
+| `parse-long` | 71.7 / 101.4 | 70.6 / 95.1 |
+| `complete-at` | 233.1 / 339.6 | 254.7 / 340.1 |
+| `complete-plus` | 253.0 / 360.7 | 254.1 / 309.6 |
+| `complete-colon` | 247.8 / 289.9 | 249.4 / 271.7 |
+| `complete-slash` | 247.2 / 281.5 | 247.5 / 303.4 |
+| `complete-caret` | 49.9 / 69.4 | 54.8 / 65.3 |
+| `complete-amp` | 263.0 / 321.6 | 289.5 / 317.1 |
+| `complete-star` | 208.7 / 231.3 | 215.7 / 291.5 |
+| `complete-bang` | 197.6 / 206.2 | 204.8 / 304.0 |
+| `complete-tilde` | 275.1 / 321.5 | 273.6 / 286.4 |
+| `complete-wikilink-task` | 267.0 / 319.9 | 259.9 / 307.9 |
+| `complete-transfer-route` | 239.0 / 261.2 | 252.2 / 369.4 |
+| `complete-transfer-section` | 13.6 / 18.8 | 14.8 / 21.1 |
+| `complete-relation-label` | 56.8 / 72.6 | 60.5 / 68.6 |
+| `dry-run-plain` | 23.0 / 32.4 | 23.5 / 25.7 |
+| `dry-run-link` | 58.1 / 82.8 | 64.5 / 83.6 |
+| `dry-run-relation-label` | 556.2 / 618.8 | 589.5 / 827.6 |
+| `capture-related` | 622.9 / 759.9 | 613.8 / 672.8 |
+| `capture-targets` | 259.0 / 327.1 | 258.3 / 327.2 |
+| `agenda` | 226.0 / 280.8 | 227.0 / 258.3 |
+
+**The 20% gate passes on p50.** Over all 47 lanes timed, the largest rise is 18%, on
+`parse-transfer` and `complete-work-log`, which take under 20 ms. Some p95 values rose by
+more: with 10 runs, p95 is the slowest run on a busy host.
+
+A scratch vault shows what a pair costs. It holds 10,000 open tasks, half with an ID, and
+3,000 other notes. The tasks are in one note, or split evenly over a pair. Each p50 is 15
+runs in random order:
+
+| Draft | One note, before (ms) | One note, after (ms) | Pair, after (ms) |
+| --- | ---: | ---: | ---: |
+| `:` | 181.5 | 181.2 | 192.5 |
+| `+` | 173.6 | 178.9 | 210.0 |
+| `&` | 135.1 | 144.0 | 161.4 |
+| `*` | 158.3 | 154.5 | 152.4 |
+| `!` | 154.0 | 155.4 | 160.4 |
+| `~` | 143.2 | 154.0 | 143.8 |
+| `((` | 155.0 | 164.3 | 172.0 |
+| `@sase+`, tasks without an ID too | 923.6 | 1009.3 | 936.5 |
+| `@sase:` | 105.8 | 106.1 | 82.2 |
+| `@sase^` | 125.3 | 128.3 | 112.1 |
+| Go To, query `idea` | 167.6 | 180.7 | 185.0 |
+
+So splitting a note costs little: `+` and `&` rose the most, by about 20%. `&` was within 5%
+in a second run of 30. Neither the Mac nor Athena was measured.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

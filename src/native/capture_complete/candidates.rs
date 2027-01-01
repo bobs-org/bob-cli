@@ -26,8 +26,10 @@ use crate::native::{
         RelationEntry, RouteScopeKind, SpanKind,
     },
     capture_link_tasks, capture_targets, capture_tasks,
-    collect_done::partner_ids_on_disk,
-    config, note_catalog, note_tasks, pomodoro, project_dependencies,
+    collect_done::{self, partner_ids_in, partner_ids_on_disk},
+    config,
+    idea_notes::{self, InBothNotes},
+    note_catalog, note_tasks, pomodoro, project_dependencies,
     relation_labels::{
         label_description, load_prefs, relation_label_key, Catalog,
         HiddenFilter, Standing,
@@ -1398,100 +1400,207 @@ pub(super) fn task_candidates(
     include_missing: bool,
     search: TaskSearch,
 ) -> Result<Candidates, CompleteError> {
-    let contents = read_target(bob_dir, route)?;
     let settings = note_tasks::read_settings(bob_dir);
-    let scan = note_tasks::scan(&contents, &settings);
-    let used_ids: Vec<String> =
-        capture_block_ids::collect_used(&contents, &settings)
-            .into_iter()
-            .map(|entry| entry.id)
-            .chain(partner_ids_on_disk(
-                bob_dir,
-                Path::new(&capture::route_label(route)),
-                &contents,
-            ))
-            .collect();
-    let agents = task_agent_ids::shared(bob_dir);
-    let agents_config = current_agents_config();
-    let mut agent_ids =
-        agents.ids_by_line(&capture::route_label(route), &contents, &scan);
-    let ranked = rank_open_tasks(
-        scan.open_tasks(),
-        &agent_ids,
-        query,
-        include_missing,
-        search,
-    );
-    let lines: Vec<&str> = contents.lines().collect();
-    let facts: Vec<(Lane, TaskAgentFacts)> = ranked
+    let notes = ScopedNote::read_all(bob_dir, route)?;
+    let used_ids: Vec<String> = notes
         .iter()
-        .map(|task| {
-            let raw_line =
-                lines.get(task.line_index).copied().unwrap_or_default();
-            (
-                Lane::of(task.status_symbol, task.status_type),
-                TaskAgentFacts::from_line(
-                    raw_line,
-                    scan.sase_block(task.line_index),
-                    &agents_config.folder,
-                ),
-            )
+        .take(1)
+        .flat_map(|note| {
+            capture_block_ids::collect_used(&note.contents, &settings)
+        })
+        .map(|entry| entry.id)
+        .chain(match &notes[..] {
+            [_, idea_note] => partner_ids_in(&idea_note.contents),
+            // An idea note's own name lists that note alone.
+            _ => partner_ids_on_disk(
+                bob_dir,
+                Path::new(&notes[0].path),
+                &notes[0].contents,
+            ),
         })
         .collect();
-    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> =
-        facts.iter().map(|(lane, fact)| (*lane, fact)).collect();
-    let marks_by_row =
-        resolve_picker_marks_with_index(&agents_config, &agents, &mark_inputs);
+    Ok(Candidates::Task(scoped_rows(
+        bob_dir,
+        route,
+        &notes,
+        &settings,
+        query,
+        search,
+        |task| include_missing || task.block_id.is_some(),
+        |_, task, row| {
+            if row.requires_block_id {
+                let suggestions = capture_block_ids::suggest_ids(
+                    &task.description,
+                    '^',
+                    &used_ids,
+                );
+                row.block_id_suggestions =
+                    (!suggestions.is_empty()).then_some(suggestions);
+            }
+        },
+    )))
+}
 
-    Ok(Candidates::Task(
-        ranked
-            .into_iter()
-            .zip(marks_by_row)
-            .map(|(task, marks)| {
-                let requires_block_id = task.block_id.is_none();
-                TaskCandidate {
-                    replacement: task.block_id.clone().unwrap_or_default(),
-                    task_ref: task.task_ref(),
-                    block_id: task.block_id.clone(),
-                    route: route.to_string(),
-                    requires_block_id,
-                    block_id_suggestions: if requires_block_id {
-                        let suggestions = capture_block_ids::suggest_ids(
-                            &task.description,
-                            '^',
-                            &used_ids,
-                        );
-                        (!suggestions.is_empty()).then_some(suggestions)
-                    } else {
-                        None
-                    },
-                    status_symbol: task.status_symbol,
-                    status_name: task.status_name.clone(),
-                    status_type: capture_tasks::status_type_label(
-                        task.status_type,
-                    ),
-                    text: clean_picker_title(
-                        &task.description,
+/// One note whose tasks a note-scoped picker lists: the routed note, or its
+/// idea note.
+struct ScopedNote {
+    path: String,
+    contents: String,
+    parked: bool,
+}
+
+impl ScopedNote {
+    /// The routed note, then the idea note its key names. Only a note with
+    /// that key costs a second read.
+    fn read_all(
+        bob_dir: &Path,
+        route: &str,
+    ) -> Result<Vec<Self>, CompleteError> {
+        let path = capture::route_label(route);
+        let contents = read_target(bob_dir, route)?;
+        let idea_note =
+            idea_notes::idea_note_on_disk(bob_dir, Path::new(&path), &contents);
+        let mut notes = vec![Self {
+            path,
+            contents,
+            parked: false,
+        }];
+        notes.extend(idea_note.map(|(path, contents)| Self {
+            path: capture_dependency_tasks::display_path(&path),
+            contents,
+            parked: true,
+        }));
+        Ok(notes)
+    }
+}
+
+/// Rows for the open tasks of `notes` that `keep` accepts. Identified tasks
+/// come first and better matches lead, whichever note they are in. Equal
+/// matches keep note order and then document order.
+#[allow(clippy::too_many_arguments)]
+fn scoped_rows(
+    bob_dir: &Path,
+    route: &str,
+    notes: &[ScopedNote],
+    settings: &note_tasks::NoteTaskSettings,
+    query: &str,
+    search: TaskSearch,
+    keep: impl Fn(&note_tasks::NoteTask) -> bool,
+    finish: impl Fn(&ScopedNote, &note_tasks::NoteTask, &mut TaskCandidate),
+) -> Vec<TaskCandidate> {
+    let agents = task_agent_ids::shared(bob_dir);
+    let agents_config = current_agents_config();
+    let in_both = ids_in_both(notes);
+    let mut rows = Vec::new();
+    for note in notes {
+        let contents = &note.contents;
+        let scan = note_tasks::scan(contents, settings);
+        let mut agent_ids = agents.ids_by_line(&note.path, contents, &scan);
+        let matches = rank_matches(
+            scan.open_tasks().filter(|task| keep(task)).collect(),
+            &agent_ids,
+            query,
+            search,
+        );
+        let lines: Vec<&str> = contents.lines().collect();
+        let facts: Vec<(Lane, TaskAgentFacts)> = matches
+            .iter()
+            .map(|(_, task)| {
+                let raw_line =
+                    lines.get(task.line_index).copied().unwrap_or_default();
+                (
+                    Lane::of(task.status_symbol, task.status_type),
+                    TaskAgentFacts::from_line(
+                        raw_line,
+                        scan.sase_block(task.line_index),
                         &agents_config.folder,
                     ),
-                    agent_ids: agent_ids
-                        .remove(&task.line_index)
-                        .unwrap_or_default(),
-                    disabled_reason: None,
-                    consequence: None,
-                    detail: None,
-                    section: task.section.clone(),
-                    depth: capture_tasks::indentation_depth(&task.indentation),
-                    child_count: task.child_count,
-                    line: task.line_index + 1,
-                    pomodoro: None,
-                    task_kind: task.task_kind,
-                    item_kind: None,
-                    marks,
-                }
+                )
             })
-            .collect(),
-    ))
+            .collect();
+        let mark_inputs: Vec<(Lane, &TaskAgentFacts)> =
+            facts.iter().map(|(lane, fact)| (*lane, fact)).collect();
+        let marks_by_row = resolve_picker_marks_with_index(
+            &agents_config,
+            &agents,
+            &mark_inputs,
+        );
+        for ((rank, task), marks) in matches.into_iter().zip(marks_by_row) {
+            let disabled_reason = task
+                .block_id
+                .as_ref()
+                .filter(|id| in_both.contains(*id))
+                .map(|id| {
+                    InBothNotes {
+                        block_id: id.clone(),
+                        owner: PathBuf::from(&notes[0].path),
+                        idea_note: PathBuf::from(&notes[1].path),
+                    }
+                    .to_string()
+                });
+            let mut row = TaskCandidate {
+                replacement: task
+                    .block_id
+                    .clone()
+                    .filter(|_| disabled_reason.is_none())
+                    .unwrap_or_default(),
+                task_ref: task.task_ref(),
+                block_id: task.block_id.clone(),
+                route: route.to_string(),
+                note_path: note.path.clone(),
+                requires_block_id: task.block_id.is_none(),
+                block_id_suggestions: None,
+                status_symbol: task.status_symbol,
+                status_name: task.status_name.clone(),
+                status_type: capture_tasks::status_type_label(task.status_type),
+                text: clean_picker_title(
+                    &task.description,
+                    &agents_config.folder,
+                ),
+                agent_ids: agent_ids
+                    .remove(&task.line_index)
+                    .unwrap_or_default(),
+                disabled_reason,
+                consequence: None,
+                detail: None,
+                section: if note.parked {
+                    Some(idea_notes::listed_section(task.section.as_deref()))
+                } else {
+                    task.section.clone()
+                },
+                depth: capture_tasks::indentation_depth(&task.indentation),
+                child_count: task.child_count,
+                line: task.line_index + 1,
+                pomodoro: None,
+                task_kind: task.task_kind,
+                item_kind: None,
+                marks,
+            };
+            finish(note, task, &mut row);
+            rows.push((rank, row));
+        }
+    }
+    // A task whose agent the query names leads, with or without an ID.
+    rows.sort_by_key(|(rank, row)| {
+        (rank.strong_id, row.requires_block_id, *rank)
+    });
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The IDs that both notes of a pair use, which `@owner+id` cannot tell
+/// apart.
+fn ids_in_both(notes: &[ScopedNote]) -> HashSet<String> {
+    let [owner, idea_note] = notes else {
+        return HashSet::new();
+    };
+    let held: HashSet<String> =
+        collect_done::block_ids_in_markdown(&owner.contents)
+            .into_iter()
+            .collect();
+    collect_done::block_ids_in_markdown(&idea_note.contents)
+        .into_iter()
+        .filter(|id| id != "prj" && held.contains(id))
+        .collect()
 }
 
 /// Notebook note-bullet rows for note-scoped `@nb+`: eligible note
@@ -1571,6 +1680,7 @@ pub(super) fn notebook_note_candidates(
                 task_ref: bullet.task_ref.clone(),
                 block_id: bullet.block_id.clone(),
                 route: route.to_string(),
+                note_path: capture::route_label(route),
                 requires_block_id,
                 block_id_suggestions,
                 status_symbol: '-',
@@ -1955,124 +2065,40 @@ pub(super) fn link_candidates(
     route: &str,
     query: &str,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
-    let contents = read_target(bob_dir, route)?;
     let settings = note_tasks::read_settings(bob_dir);
-    let scan = note_tasks::scan(&contents, &settings);
-    let linkable = scan.open_tasks().filter(|task| {
-        task.block_id.is_some()
-            && capture_link_tasks::is_linkable_status(task.status_symbol)
-    });
-    let agents = task_agent_ids::shared(bob_dir);
-    let agents_config = current_agents_config();
-    let mut agent_ids =
-        agents.ids_by_line(&capture::route_label(route), &contents, &scan);
-    let ranked = rank_task_group(
-        linkable.collect(),
-        &agent_ids,
-        query,
-        TaskSearch::BlockIdOnly,
-    );
+    let notes = ScopedNote::read_all(bob_dir, route)?;
     let day_file = pomodoro::day_file_for(bob_dir);
     let mut warnings = Vec::new();
     let ledger = capture_active_tasks::read_ledger(&day_file, &mut warnings);
-    let lines: Vec<&str> = contents.lines().collect();
-    let facts: Vec<(Lane, TaskAgentFacts)> = ranked
-        .iter()
-        .map(|task| {
-            let raw_line =
-                lines.get(task.line_index).copied().unwrap_or_default();
-            (
-                Lane::of(task.status_symbol, task.status_type),
-                TaskAgentFacts::from_line(
-                    raw_line,
-                    scan.sase_block(task.line_index),
-                    &agents_config.folder,
-                ),
-            )
-        })
-        .collect();
-    let mark_inputs: Vec<(Lane, &TaskAgentFacts)> =
-        facts.iter().map(|(lane, fact)| (*lane, fact)).collect();
-    let marks_by_row =
-        resolve_picker_marks_with_index(&agents_config, &agents, &mark_inputs);
-    let candidates = ranked
-        .into_iter()
-        .zip(marks_by_row)
-        .map(|(task, marks)| {
-            let block_id =
-                task.block_id.clone().expect("filtered to identified tasks");
-            let pomodoro = ledger
-                .owners
-                .get(&(route.to_string(), block_id.clone()))
-                .map(|entry| ActiveTaskPomodoroCandidate {
+    let rows = scoped_rows(
+        bob_dir,
+        route,
+        &notes,
+        &settings,
+        query,
+        TaskSearch::BlockIdOnly,
+        |task| {
+            task.block_id.is_some()
+                && capture_link_tasks::is_linkable_status(task.status_symbol)
+        },
+        |note, _, row| {
+            let linked = if note.parked {
+                task_route(&note.path)
+            } else {
+                route.to_string()
+            };
+            let id = row.block_id.clone().unwrap_or_default();
+            row.pomodoro = ledger.owners.get(&(linked, id)).map(|entry| {
+                ActiveTaskPomodoroCandidate {
                     line: entry.line,
                     name: entry.name.clone(),
                     time_range: entry.time_range.clone(),
                     is_current: entry.is_current,
-                });
-            TaskCandidate {
-                replacement: block_id.clone(),
-                task_ref: task.task_ref(),
-                block_id: Some(block_id),
-                route: route.to_string(),
-                requires_block_id: false,
-                block_id_suggestions: None,
-                status_symbol: task.status_symbol,
-                status_name: task.status_name.clone(),
-                status_type: capture_tasks::status_type_label(task.status_type),
-                text: clean_picker_title(
-                    &task.description,
-                    &agents_config.folder,
-                ),
-                agent_ids: agent_ids
-                    .remove(&task.line_index)
-                    .unwrap_or_default(),
-                disabled_reason: None,
-                consequence: None,
-                detail: None,
-                section: task.section.clone(),
-                depth: capture_tasks::indentation_depth(&task.indentation),
-                child_count: task.child_count,
-                line: task.line_index + 1,
-                pomodoro,
-                task_kind: task.task_kind,
-                item_kind: None,
-                marks,
-            }
-        })
-        .collect();
-    Ok((Candidates::Task(candidates), warnings))
-}
-
-pub(super) fn rank_open_tasks<'a>(
-    tasks: impl Iterator<Item = &'a note_tasks::NoteTask>,
-    agent_ids: &LineAgentIds,
-    query: &str,
-    include_missing: bool,
-    search: TaskSearch,
-) -> Vec<&'a note_tasks::NoteTask> {
-    let (identified, unidentified): (Vec<_>, Vec<_>) =
-        tasks.partition(|task| task.block_id.is_some());
-    let mut ranked = rank_matches(identified, agent_ids, query, search);
-    if include_missing {
-        ranked.extend(rank_matches(unidentified, agent_ids, query, search));
-    }
-    // A task whose agent the query names leads, with or without an ID. The
-    // sort is stable, so every other match keeps its group.
-    ranked.sort_by_key(|(rank, _)| rank.strong_id);
-    ranked.into_iter().map(|(_, task)| task).collect()
-}
-
-pub(super) fn rank_task_group<'a>(
-    tasks: Vec<&'a note_tasks::NoteTask>,
-    agent_ids: &LineAgentIds,
-    query: &str,
-    search: TaskSearch,
-) -> Vec<&'a note_tasks::NoteTask> {
-    rank_matches(tasks, agent_ids, query, search)
-        .into_iter()
-        .map(|(_, task)| task)
-        .collect()
+                }
+            });
+        },
+    );
+    Ok((Candidates::Task(rows), warnings))
 }
 
 /// The tasks that match `query`, prefix matches before substring matches. A
@@ -2142,6 +2168,10 @@ pub(super) fn active_task_candidates(
             status_type: task.status_type,
             text: clean_picker_title(&task.text, &agents_config.folder),
             agent_ids: task.agent_ids.clone(),
+            disabled_reason: task
+                .in_both_notes
+                .as_ref()
+                .map(ToString::to_string),
             section: task.section.clone(),
             pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
                 ActiveTaskPomodoroCandidate {
@@ -2199,6 +2229,10 @@ pub(super) fn task_link_candidates(
             status_type: task.status_type,
             text: clean_picker_title(&task.text, &agents_config.folder),
             agent_ids: task.agent_ids.clone(),
+            disabled_reason: task
+                .in_both_notes
+                .as_ref()
+                .map(ToString::to_string),
             section: task.section.clone(),
             depth: task.depth,
             line: task.line,
@@ -2427,44 +2461,40 @@ pub(super) fn task_parent_candidates(
     let candidates = ranked
         .into_iter()
         .zip(marks_by_row)
-        .map(|(task, marks)| {
-            let replacement = task
-                .block_id
+        .map(|(task, marks)| TaskParentCandidate {
+            replacement: task.parent_replacement(),
+            task_ref: task.task_ref.clone(),
+            route: task.route.clone(),
+            note_path: task.note_path.clone(),
+            note_kind: task.note_kind,
+            block_id: task.block_id.clone(),
+            requires_block_id: task.block_id.is_none(),
+            block_id_suggestions: task.block_id_suggestions.clone(),
+            status_symbol: task.status_symbol,
+            status_name: task.status_name.clone(),
+            status_type: task.status_type,
+            text: clean_picker_title(&task.text, &agents_config.folder),
+            agent_ids: task.agent_ids.clone(),
+            disabled_reason: task
+                .in_both_notes
                 .as_ref()
-                .map(|block_id| format!("@{}+{block_id}", task.route))
-                .unwrap_or_default();
-            TaskParentCandidate {
-                replacement,
-                task_ref: task.task_ref.clone(),
-                route: task.route.clone(),
-                note_path: task.note_path.clone(),
-                note_kind: task.note_kind,
-                block_id: task.block_id.clone(),
-                requires_block_id: task.block_id.is_none(),
-                block_id_suggestions: task.block_id_suggestions.clone(),
-                status_symbol: task.status_symbol,
-                status_name: task.status_name.clone(),
-                status_type: task.status_type,
-                text: clean_picker_title(&task.text, &agents_config.folder),
-                agent_ids: task.agent_ids.clone(),
-                disabled_reason: None,
-                consequence: None,
-                detail: None,
-                section: task.section.clone(),
-                depth: task.depth,
-                line: task.line,
-                group: task.group,
-                pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
-                    ActiveTaskPomodoroCandidate {
-                        line: pomodoro.line,
-                        name: pomodoro.name.clone(),
-                        time_range: pomodoro.time_range.clone(),
-                        is_current: pomodoro.is_current,
-                    }
-                }),
-                task_kind: task.task_kind,
-                marks,
-            }
+                .map(ToString::to_string),
+            consequence: None,
+            detail: None,
+            section: task.section.clone(),
+            depth: task.depth,
+            line: task.line,
+            group: task.group,
+            pomodoro: task.pomodoro.as_ref().map(|pomodoro| {
+                ActiveTaskPomodoroCandidate {
+                    line: pomodoro.line,
+                    name: pomodoro.name.clone(),
+                    time_range: pomodoro.time_range.clone(),
+                    is_current: pomodoro.is_current,
+                }
+            }),
+            task_kind: task.task_kind,
+            marks,
         })
         .collect();
     (Candidates::TaskParent(candidates), discovered.warnings)
@@ -2502,15 +2532,14 @@ pub(super) fn apply_relationship_picker(
         .relations
         .iter()
         .map(|entry| {
-            let text = capture_dependency_tasks::resolve_dependency_note(
+            let text = capture_dependency_tasks::resolve_task(
                 bob_dir,
                 &discovered,
                 &entry.note,
+                &entry.block_id,
             )
-            .ok()
-            .map(|path| capture_dependency_tasks::display_path(&path))
-            .and_then(|note_path| {
-                unique_task(&discovered, &note_path, &entry.block_id)
+            .and_then(|(note_path, block_id)| {
+                unique_task(&discovered, &note_path, &block_id)
                     .map(|task| task.text.clone())
             })
             .unwrap_or_else(|| entry.raw.clone());
@@ -2607,7 +2636,10 @@ fn resolve_relationship_entry(
         &entry.note,
     )
     .ok()
-    .map(|path| capture_dependency_tasks::display_path(&path));
+    .map(|named| {
+        let note = discovered.note_with_task(&named, &entry.block_id);
+        capture_dependency_tasks::display_path(note.unwrap_or(&named))
+    });
     let task = resolved.as_ref().and_then(|note_path| {
         unique_task(discovered, note_path, &entry.block_id)
     });
@@ -2647,13 +2679,11 @@ fn task_identity_for_route(
     block_id: &str,
 ) -> Option<capture_dependency_tasks::TaskIdentity> {
     let typed = capture::route_label(route);
-    let path = capture_dependency_tasks::resolve_dependency_note(
-        bob_dir, discovered, &typed,
-    )
-    .ok()?;
-    let note_path = capture_dependency_tasks::display_path(&path);
-    unique_task(discovered, &note_path, block_id)?;
-    Some((note_path, block_id.to_string()))
+    let identity = capture_dependency_tasks::resolve_task(
+        bob_dir, discovered, &typed, block_id,
+    )?;
+    unique_task(discovered, &identity.0, block_id)?;
+    Some(identity)
 }
 
 fn relationship_disabled_reason(
@@ -2865,6 +2895,9 @@ pub(super) fn dependency_candidates_with_discovered(
         }
     });
     let dependent_note = owner_note.as_deref().map(Path::new);
+    let dependent_task_note = owner_block_id
+        .zip(dependent_note)
+        .and_then(|(id, note)| discovered.note_with_task(note, id).ok());
     let present = capture_dependency_tasks::already_present_prerequisites(
         bob_dir,
         discovered,
@@ -2932,7 +2965,7 @@ pub(super) fn dependency_candidates_with_discovered(
         .zip(marks_by_row)
         .map(|(task, marks)| {
             let is_self = owner_block_id.is_some_and(|id| {
-                Some(task.note_path.as_str()) == owner_note.as_deref()
+                dependent_task_note == Some(Path::new(&task.note_path))
                     && task.block_id.as_deref() == Some(id)
             });
             let already = present.contains(&(
@@ -2941,14 +2974,8 @@ pub(super) fn dependency_candidates_with_discovered(
             )) && task.block_id.is_some();
             let disabled_reason = if is_self {
                 Some("the dependent task itself".to_string())
-            } else if task.duplicate_id {
-                Some(format!(
-                    "duplicate block ID ^{} in {}",
-                    task.block_id.as_deref().unwrap_or_default(),
-                    task.note_path
-                ))
             } else {
-                None
+                task.unusable_id()
             };
             let requires_block_id = task.block_id.is_none();
             let replacement = if requires_block_id || disabled_reason.is_some()
@@ -2957,7 +2984,7 @@ pub(super) fn dependency_candidates_with_discovered(
             } else {
                 capture_dependency_tasks::replacement_for(
                     &discovered.index,
-                    Path::new(&task.note_path),
+                    task.typed_note(),
                     task.block_id.as_deref().expect("identified task"),
                 )
             };
@@ -3058,24 +3085,23 @@ pub(super) fn blocked_task_candidates_with_discovered(
             return None;
         }
         let block_id = target.block_id.as_ref()?;
-        let path = target
+        let named = target
             .route
             .as_deref()
             .map(capture::route_label)
             .unwrap_or_else(|| owner_path_display.clone());
-        Some((path, block_id.clone()))
+        let note = discovered.note_with_task(Path::new(&named), block_id);
+        let note = note.map(capture_dependency_tasks::display_path);
+        Some((note.unwrap_or(named), block_id.clone()))
     });
 
     let mut typed_blocked_identities = HashSet::new();
     for (note, block_id) in typed_blocked {
-        if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
-            bob_dir, discovered, note,
-        ) {
-            typed_blocked_identities.insert((
-                capture_dependency_tasks::display_path(&path),
-                block_id.clone(),
-            ));
-        }
+        typed_blocked_identities.extend(
+            capture_dependency_tasks::resolve_task(
+                bob_dir, discovered, note, block_id,
+            ),
+        );
     }
 
     let mut cycle_roots = Vec::new();
@@ -3083,14 +3109,9 @@ pub(super) fn blocked_task_candidates_with_discovered(
         cycle_roots.push(identity.clone());
     }
     for (note, block_id) in typed_dependencies {
-        if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
-            bob_dir, discovered, note,
-        ) {
-            cycle_roots.push((
-                capture_dependency_tasks::display_path(&path),
-                block_id.clone(),
-            ));
-        }
+        cycle_roots.extend(capture_dependency_tasks::resolve_task(
+            bob_dir, discovered, note, block_id,
+        ));
     }
     cycle_roots.sort();
     cycle_roots.dedup();
@@ -3165,12 +3186,8 @@ pub(super) fn blocked_task_candidates_with_discovered(
             });
             let disabled_reason = if is_self {
                 Some("the owner task itself".to_string())
-            } else if task.duplicate_id {
-                Some(format!(
-                    "duplicate block ID ^{} in {}",
-                    task.block_id.as_deref().unwrap_or_default(),
-                    task.note_path
-                ))
+            } else if let Some(reason) = task.unusable_id() {
+                Some(reason)
             } else if !already
                 && key.as_ref().is_some_and(|key| reachable.contains(key))
             {
@@ -3187,7 +3204,7 @@ pub(super) fn blocked_task_candidates_with_discovered(
             } else {
                 capture_dependency_tasks::replacement_for_sigil(
                     &discovered.index,
-                    Path::new(&task.note_path),
+                    task.typed_note(),
                     task.block_id.as_deref().expect("identified task"),
                     b'*',
                 )
@@ -3292,16 +3309,12 @@ pub(super) fn relation_candidates_with_discovered(
         prerequisites.extend(targets.iter().cloned());
     }
     for entry in typed_dependencies {
-        if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
+        prerequisites.extend(capture_dependency_tasks::resolve_task(
             bob_dir,
             discovered,
             &entry.note,
-        ) {
-            prerequisites.insert((
-                capture_dependency_tasks::display_path(&path),
-                entry.block_id.clone(),
-            ));
-        }
+            &entry.block_id,
+        ));
     }
     // Dependents: vault edges where the candidate waits on the owner,
     // plus the same item's typed `*` blocked tasks (each typed `*`
@@ -3315,16 +3328,12 @@ pub(super) fn relation_candidates_with_discovered(
         }
     }
     for entry in typed_blocked {
-        if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
+        dependents.extend(capture_dependency_tasks::resolve_task(
             bob_dir,
             discovered,
             &entry.note,
-        ) {
-            dependents.insert((
-                capture_dependency_tasks::display_path(&path),
-                entry.block_id.clone(),
-            ));
-        }
+            &entry.block_id,
+        ));
     }
 
     let mut typed = HashMap::new();
@@ -3332,17 +3341,13 @@ pub(super) fn relation_candidates_with_discovered(
         .iter()
         .filter(|entry| entry.direction == direction)
     {
-        if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
+        if let Some(task) = capture_dependency_tasks::resolve_task(
             bob_dir,
             discovered,
             &entry.note,
+            &entry.block_id,
         ) {
-            typed
-                .entry((
-                    capture_dependency_tasks::display_path(&path),
-                    entry.block_id.clone(),
-                ))
-                .or_insert_with(|| entry.label.clone());
+            typed.entry(task).or_insert_with(|| entry.label.clone());
         }
     }
 
@@ -3445,12 +3450,8 @@ pub(super) fn relation_candidates_with_discovered(
                 && candidate_links.is_some_and(|source| source.malformed);
             let disabled_reason = if is_self {
                 Some("the owner task itself".to_string())
-            } else if task.duplicate_id {
-                Some(format!(
-                    "duplicate block ID ^{} in {}",
-                    task.block_id.as_deref().unwrap_or_default(),
-                    task.note_path
-                ))
+            } else if let Some(reason) = task.unusable_id() {
+                Some(reason)
             } else if read_only {
                 Some("read-only note".to_string())
             } else if malformed {
@@ -3467,7 +3468,7 @@ pub(super) fn relation_candidates_with_discovered(
             } else {
                 capture_dependency_tasks::replacement_for_prefix(
                     &discovered.index,
-                    Path::new(&task.note_path),
+                    task.typed_note(),
                     task.block_id.as_deref().expect("identified relation task"),
                     match direction {
                         RelationDirection::To => "~",
@@ -3646,15 +3647,22 @@ fn relation_picker_order<'a>(
     scored.into_iter().map(|(task, _)| task).collect()
 }
 
-fn relation_order_key(
-    task: &capture_dependency_tasks::DependencyTask,
+fn relation_order_key<'a>(
+    task: &'a capture_dependency_tasks::DependencyTask,
     owner_note: Option<&str>,
     direction: RelationDirection,
     ledger: &capture_active_tasks::Ledger,
-) -> (u8, u8, usize, usize, u8, String, usize) {
+) -> (
+    u8,
+    u8,
+    usize,
+    usize,
+    u8,
+    capture_dependency_tasks::NoteOrder<'a>,
+) {
     let hidden = u8::from(task.hidden);
     if direction == RelationDirection::To {
-        let group = if owner_note == Some(task.note_path.as_str()) {
+        let group = if owner_note.is_some_and(|owner| task.is_in(owner)) {
             0
         } else if crate::native::done_archive::is_archive_path(Path::new(
             &task.note_path,
@@ -3669,7 +3677,7 @@ fn relation_order_key(
         } else {
             4
         };
-        return (group, hidden, 0, 0, 0, task.note_path.clone(), task.line);
+        return (group, hidden, 0, 0, 0, task.note_order());
     }
 
     if let Some((entry, link)) = task_ledger_position(task, ledger) {
@@ -3688,20 +3696,19 @@ fn relation_order_key(
             entry,
             link,
             hidden,
-            task.note_path.clone(),
-            task.line,
+            task.note_order(),
         );
     }
     let group = if task.status_symbol == '/' {
         1
     } else if task.status_symbol == '*' {
         2
-    } else if owner_note == Some(task.note_path.as_str()) {
+    } else if owner_note.is_some_and(|owner| task.is_in(owner)) {
         3
     } else {
         4
     };
-    (group, 0, 0, 0, hidden, task.note_path.clone(), task.line)
+    (group, 0, 0, 0, hidden, task.note_order())
 }
 
 #[derive(Default)]
@@ -3995,7 +4002,7 @@ fn blocked_task_group(
         "in_progress"
     } else if task.status_symbol == '*' {
         "next"
-    } else if task.note_path == owner_note {
+    } else if task.is_in(owner_note) {
         "in_this_note"
     } else {
         "open"
@@ -4022,7 +4029,7 @@ fn blocked_task_order_key(
         (2, 0, 0)
     } else if task.status_symbol == '*' {
         (3, 0, 0)
-    } else if task.note_path == owner_note {
+    } else if task.is_in(owner_note) {
         (4, 0, 0)
     } else {
         (5, 0, 0)
@@ -4118,7 +4125,6 @@ pub(super) fn task_complete_candidates(
     raw_text: &str,
     cursor: usize,
 ) -> (Candidates, Vec<String>) {
-    use std::path::Path as StdPath;
     let discovered =
         capture_dependency_tasks::discover_open_only_for_search(bob_dir);
     let day_file = pomodoro::day_file_for(bob_dir);
@@ -4158,7 +4164,7 @@ pub(super) fn task_complete_candidates(
                         .to_string(),
                 )
             } else {
-                None
+                task.in_both_notes.as_ref().map(ToString::to_string)
             };
             let replacement = if requires_block_id || disabled_reason.is_some()
             {
@@ -4166,7 +4172,7 @@ pub(super) fn task_complete_candidates(
             } else {
                 capture_dependency_tasks::replacement_for_sigil(
                     &catalog.index,
-                    StdPath::new(&task.note_path),
+                    task.typed_note(),
                     task.block_id.as_deref().expect("identified task"),
                     b'!',
                 )

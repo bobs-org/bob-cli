@@ -2465,3 +2465,41 @@ fn project_cue_counts_parked_tasks_with_one_more_read() {
         "⊘ Cancels “Solo project” · Todo → Cancelled · takes its 2 open tasks with it"
     );
 }
+
+/// A parked target costs one more read: its owner, then the idea note.
+#[test]
+fn a_parked_target_costs_one_extra_read() {
+    use super::super::cancel::take_cue_note_reads;
+
+    let cache = tempfile::tempdir().unwrap();
+    let vault = cancel_fixture();
+    let config = vault.path().join("config.yml");
+    write_file(
+        &config,
+        "relations: {close_after_labels: [closed after, finished with]}\n",
+    );
+    write_file(
+        &vault.path().join("sase.md"),
+        "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n\
+         - [ ] #task Live ^live\n",
+    );
+    write_file(
+        &vault.path().join("sase_ideas.md"),
+        "---\ntype: \"[[idea_note]]\"\nparent: \"[[sase]]\"\n---\n\
+         - [?] #task Parked ^parked\n",
+    );
+    for (draft, expected) in [
+        ("Read it ~sase_ideas:parked|", 1),
+        ("Read it ~sase:parked|", 2),
+    ] {
+        take_cue_note_reads();
+        let result =
+            complete_result(vault.path(), &config, cache.path(), draft);
+        assert_eq!(take_cue_note_reads(), expected, "{draft}");
+        let json = complete_json(&result);
+        assert_eq!(
+            json["relation_close_after"]["message"],
+            "✓ Completes “Read it” when “Parked” is done"
+        );
+    }
+}

@@ -11,7 +11,7 @@ List the open tasks of a capture note
 ```text title="bob capture-tasks --help"
 List the open Obsidian Tasks entries in one routable Bob note.
 
-The command is read-only and reports tasks in document order with stable refs, status details, sections, nesting depth, and child counts for picker callers. Done and canceled tasks are omitted. Missing notes are not errors; they return an empty list.
+The command is read-only and reports tasks in document order with stable refs, status details, sections, nesting depth, and child counts for picker callers. Done and canceled tasks are omitted. When the note has an idea note, the tasks parked there follow its own. Missing notes are not errors; they return an empty list.
 
 Usage: bob capture-tasks [OPTIONS]
 

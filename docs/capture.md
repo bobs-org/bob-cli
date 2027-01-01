@@ -9347,7 +9347,8 @@ destinations there refuse with `idea_note_holds_no_captures`
 owner's route as the rewrite. Name a task in it by the owner instead:
 `@sase+id`, `@sase:id`, and `note:id` markers
 [find the task in either note](idea-notes.md#finding-a-task), and an ID that
-both notes use refuses with `task_in_both_notes`.
+both notes use refuses with `task_in_both_notes`. Every task picker
+[lists parked tasks under the owner](idea-notes.md#in-the-pickers).
 
 `--dry-run` prints `would create` or `would update` plus the exact Markdown
 that commit writes. Album-backed drafts also print the staged album index
@@ -14679,7 +14680,9 @@ which clients must never insert), `ref`, `route`, `note_kind` (`inbox`,
 `depth`, 1-based `line`, `group` (`queued`, `in_progress`, `next`, or
 `note`), nullable `scheduled`, and nullable `pomodoro` with the exact
 `active_task` shape (`null` unless the task is queued), plus
-`pulls_forward: true` when set (omitted when false). Human rows read
+`pulls_forward: true` when set (omitted when false). Both kinds add
+`disabled_reason`, with an empty `replacement`, when an
+[idea note](idea-notes.md#in-the-pickers) uses the same ID. Human rows read
 `@sase:deep-fix  [*] Fix deep bug  · BUGS`, with the tail naming the queued
 Pomodoro (`Planned` when unnamed), `In Progress`, `Next`, or the note
 label, plus `· needs ID (^suggestion)` on ID-less rows and
@@ -15008,7 +15011,9 @@ nearest ATX heading and shows status, block ID, and status name without emitting
 color escapes when piped. JSON output has `ok`, `route`, `relative_target`,
 `count`, and an ordered `tasks` array. Each task has `ref` (`<line>:<digest>`),
 `line`, nullable `block_id`, `status_symbol`, `status_name`, `status_type`,
-`text`, nullable `section`, indentation `depth`, and `child_count`. The ref is
+`text`, nullable `section`, indentation `depth`, and `child_count`. When the
+note has an [idea note](idea-notes.md#in-the-pickers), its tasks follow with an
+`ideas` section and a `note_path`, which their `ref` and `line` count in. The ref is
 the picker-safe value accepted by `bob capture --task-ref` and
 `bob capture-task-id --task-ref` and can recover when unrelated edits shift
 the task's line.

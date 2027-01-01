@@ -16,8 +16,9 @@ use super::{
     agents::links::strip_agent_links_in,
     capture_active_tasks::{self, ActiveTaskPomodoro},
     capture_block_ids,
-    capture_targets::{self, CaptureTargetKind},
+    capture_targets::{self, CaptureTarget, CaptureTargetKind},
     capture_tasks, collect_done, env as bob_env,
+    idea_notes::{self, InBothNotes, Parking},
     note_tasks::{self, TaskStatusType},
     pomodoro,
     task_agent_ids::{self, TaskScore},
@@ -82,10 +83,22 @@ pub(crate) enum LinkTaskGroup {
 }
 
 /// One linkable task: an open task with a linkable status in a routable
-/// inbox, area, or non-terminal project note.
+/// inbox, area, or non-terminal project note, or in the idea note of one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct LinkTask {
+    /// The note it lists under: a parked task lists under its owner.
     pub(crate) route: String,
+    /// The route that reaches it. It differs from `route` only when the
+    /// owner's name cannot reach a parked task.
+    #[serde(skip)]
+    pub(crate) typed_route: String,
+    /// Set when the note's idea note uses this block ID too, so no route
+    /// says which task is meant.
+    #[serde(skip)]
+    pub(crate) in_both_notes: Option<InBothNotes>,
+    /// Whether it is in an idea note.
+    #[serde(skip)]
+    pub(crate) parked: bool,
     /// Exact vault-relative path with extension (for example `sase.md`).
     /// Skipped in JSON so existing `task_link` output stays byte-identical;
     /// the Go To candidate carries it as `note_path` instead.
@@ -131,9 +144,20 @@ impl LinkTask {
     /// no linkable spelling, so clients must never insert their empty
     /// replacement.
     pub(crate) fn replacement(&self) -> String {
+        self.spelled(':')
+    }
+
+    /// The `+` picker's `@route+id`.
+    pub(crate) fn parent_replacement(&self) -> String {
+        self.spelled('+')
+    }
+
+    fn spelled(&self, separator: char) -> String {
         match &self.block_id {
-            Some(id) => format!("@{}:{id}", self.route),
-            None => String::new(),
+            Some(id) if self.in_both_notes.is_none() => {
+                format!("@{}{separator}{id}", self.typed_route)
+            }
+            _ => String::new(),
         }
     }
 }
@@ -182,7 +206,7 @@ pub(crate) fn discover_at(
         if let Some(contents) =
             snapshot.contents(std::path::Path::new(relative))
         {
-            notes.push((target, contents.to_string()));
+            notes.push(NoteToList::own(target, contents.to_string()));
             continue;
         }
         // Bodies missing from the snapshot (an unretained inbox, or a path
@@ -192,7 +216,7 @@ pub(crate) fn discover_at(
         #[cfg(test)]
         LINK_TASK_FALLBACK_READS.bump(bob_dir);
         match fs::read_to_string(bob_dir.join(relative)) {
-            Ok(contents) => notes.push((target, contents)),
+            Ok(contents) => notes.push(NoteToList::own(target, contents)),
             Err(error)
                 if target.kind == CaptureTargetKind::Inbox
                     && error.kind() == io::ErrorKind::NotFound =>
@@ -213,19 +237,58 @@ pub(crate) fn discover_at(
             }
         }
     }
+    // An idea note is no capture target, so its tasks join its owner's here.
+    // The snapshot holds its body, like the owner's.
+    let parking = Parking::in_snapshot(&snapshot, |note| {
+        snapshot
+            .contents(note)
+            .map(collect_done::block_ids_in_markdown)
+            .unwrap_or_default()
+    });
+    if !parking.is_empty() {
+        notes = notes
+            .into_iter()
+            .flat_map(|note| {
+                let target = note.target;
+                let parked = parking
+                    .listed_under(Path::new(&target.relative_path))
+                    .filter_map(|idea_note| {
+                        Some(NoteToList {
+                            target,
+                            path: idea_notes::display(idea_note),
+                            contents: snapshot.contents(idea_note)?.to_string(),
+                            parked: true,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                std::iter::once(note).chain(parked)
+            })
+            .collect();
+    }
     let ledger = capture_active_tasks::read_ledger(day_file, &mut warnings);
     let agents_folder = current_agents_folder();
     let agents = task_agent_ids::shared(bob_dir);
 
     let mut ordered: Vec<(LinkTask, (u8, usize, usize))> = Vec::new();
-    for (target_index, (target, contents)) in notes.iter().enumerate() {
-        let scan = note_tasks::scan(contents, &settings);
-        let mut used_ids = collect_done::block_ids_in_markdown(contents);
-        used_ids.extend(collect_done::partner_ids_on_disk(
-            bob_dir,
-            Path::new(&target.relative_path),
+    for (target_index, note) in notes.iter().enumerate() {
+        let NoteToList {
+            target,
+            path,
             contents,
-        ));
+            parked,
+        } = note;
+        let relative = Path::new(path);
+        // A Task Link names the note the task is in.
+        let linked_route = idea_notes::route_of(relative);
+        let scan = note_tasks::scan(contents, &settings);
+        let used_ids: Vec<String> = match parking.ids_of(relative) {
+            Some(own) => own
+                .iter()
+                .cloned()
+                .chain(parking.partner_ids(relative))
+                .collect(),
+            None => collect_done::block_ids_in_markdown(contents),
+        };
         // One used-ID set per note: rebuilding it per ID-less task would
         // re-hash the same list hundreds of times on large notes.
         let used: HashSet<&str> = used_ids.iter().map(String::as_str).collect();
@@ -239,7 +302,7 @@ pub(crate) fn discover_at(
             let key = task
                 .block_id
                 .as_ref()
-                .map(|id| (target.route.clone(), id.clone()));
+                .map(|id| (linked_route.clone(), id.clone()));
             let position = key.as_ref().and_then(|key| ledger.position(key));
             let pomodoro =
                 key.as_ref().and_then(|key| ledger.owners.get(key).cloned());
@@ -267,12 +330,8 @@ pub(crate) fn discover_at(
             // date and the pull-forward flag.
             let (scheduled, pulls_forward) = scheduled_facts(raw_line, today);
             let links = task_agent_ids::line_links_in(raw_line, &agents_folder);
-            let agent_ids = agents.ids_for(
-                &target.relative_path,
-                task.block_id.as_deref(),
-                &links,
-                None,
-            );
+            let agent_ids =
+                agents.ids_for(path, task.block_id.as_deref(), &links, None);
             let agent = TaskAgentFacts::from_line_with_links(
                 raw_line,
                 scan.sase_block(task.line_index),
@@ -281,7 +340,15 @@ pub(crate) fn discover_at(
             ordered.push((
                 LinkTask {
                     route: target.route.clone(),
-                    note_path: target.relative_path.clone(),
+                    typed_route: idea_notes::route_of(
+                        parking.typed_note(relative, task.block_id.as_deref()),
+                    ),
+                    in_both_notes: task
+                        .block_id
+                        .as_deref()
+                        .and_then(|id| parking.in_both(relative, id)),
+                    parked: *parked,
+                    note_path: path.clone(),
                     note_kind: target.kind,
                     block_id: task.block_id.clone(),
                     block_id_suggestions: if task.block_id.is_some() {
@@ -302,7 +369,13 @@ pub(crate) fn discover_at(
                     text: task.description.clone(),
                     agent_ids,
                     agent,
-                    section: task.section.clone(),
+                    section: if *parked {
+                        Some(idea_notes::listed_section(
+                            task.section.as_deref(),
+                        ))
+                    } else {
+                        task.section.clone()
+                    },
                     depth: capture_tasks::indentation_depth(&task.indentation),
                     line: task.line_index + 1,
                     task_ref: task.task_ref(),
@@ -328,16 +401,39 @@ pub(crate) fn discover_at(
     }
 }
 
-/// Route then line within the In Progress and Next groups; a constant
+/// Route, then the note's own tasks before its parked ones, then line
+/// within the In Progress and Next groups; a constant
 /// elsewhere so the group sort keeps queued ledger order and note
 /// document order.
 fn secondary_order(
     (task, key): &(LinkTask, (u8, usize, usize)),
-) -> (&str, usize) {
+) -> (&str, bool, usize) {
     if matches!(key.0, 1..=2) {
-        (task.route.as_str(), task.line)
+        (task.route.as_str(), task.parked, task.line)
     } else {
-        ("", 0)
+        ("", false, 0)
+    }
+}
+
+/// One note whose tasks the picker lists.
+struct NoteToList<'a> {
+    /// The target its tasks list under.
+    target: &'a CaptureTarget,
+    /// Its own vault-relative path.
+    path: String,
+    contents: String,
+    /// Whether it is the target's idea note.
+    parked: bool,
+}
+
+impl<'a> NoteToList<'a> {
+    fn own(target: &'a CaptureTarget, contents: String) -> Self {
+        Self {
+            target,
+            path: target.relative_path.clone(),
+            contents,
+            parked: false,
+        }
     }
 }
 
@@ -1030,6 +1126,9 @@ mod tests {
     fn ranker_orders_by_tier_sum_then_canonical_order() {
         let first = LinkTask {
             route: "sase".to_string(),
+            typed_route: "sase".to_string(),
+            in_both_notes: None,
+            parked: false,
             note_path: "sase.md".to_string(),
             note_kind: CaptureTargetKind::Project,
             block_id: None,
@@ -1095,6 +1194,9 @@ mod tests {
         ) -> LinkTask {
             LinkTask {
                 route: route.to_string(),
+                typed_route: route.to_string(),
+                in_both_notes: None,
+                parked: false,
                 note_path: format!("{route}.md"),
                 note_kind: CaptureTargetKind::Project,
                 block_id: block_id.map(str::to_string),
@@ -1196,6 +1298,9 @@ mod tests {
         ) -> LinkTask {
             LinkTask {
                 route: route.to_string(),
+                typed_route: route.to_string(),
+                in_both_notes: None,
+                parked: false,
                 note_path: format!("{route}.md"),
                 note_kind: CaptureTargetKind::Project,
                 block_id: block_id.map(str::to_string),
@@ -1258,7 +1363,11 @@ mod tests {
         );
         write_file(
             &root.join("sase.md"),
-            "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Project job ^proj-1\n",
+            "---\ntype: [[project]]\nstatus: wip\nidea_note: \"[[sase_ideas]]\"\n---\n- [ ] #task Project job ^proj-1\n",
+        );
+        write_file(
+            &root.join("sase_ideas.md"),
+            "---\ntype: [[idea_note]]\nparent: \"[[sase]]\"\n---\n- [ ] #task Parked job ^parked-1\n",
         );
         // Record, notebook, and archive notes carry tasks the lean scan
         // must never open: they are outside the task-bearing inventory.
@@ -1282,6 +1391,7 @@ mod tests {
             "mac_inbox.md",
             "work.md",
             "sase.md",
+            "sase_ideas.md",
             "eat.md",
             "eat/meal.md",
             "notes.md",
@@ -1321,7 +1431,10 @@ mod tests {
             .map(|task| task.text.as_str())
             .collect::<Vec<_>>();
         texts.sort();
-        assert_eq!(texts, vec!["Area job", "Inbox chore", "Project job"]);
+        assert_eq!(
+            texts,
+            vec!["Area job", "Inbox chore", "Parked job", "Project job"]
+        );
 
         LINK_TASK_FALLBACK_READS.reset(root);
         let warm = discover_at(root, &day_file, today());

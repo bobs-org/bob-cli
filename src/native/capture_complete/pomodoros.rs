@@ -632,6 +632,15 @@ pub(super) fn resolve_task_suggestion(
             }
         };
         let settings = crate::native::note_tasks::read_settings(bob_dir);
+        // A parked task's home is its owner too, so only the text differs.
+        let contents = crate::native::idea_notes::contents_with_task(
+            bob_dir,
+            Path::new(&relative),
+            contents,
+            block_id,
+            &settings,
+        )
+        .unwrap_or_default();
         match crate::native::note_tasks::unique_capture_task_line(
             &contents, &settings, block_id,
         ) {

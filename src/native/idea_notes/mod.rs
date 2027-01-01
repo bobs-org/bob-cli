@@ -9,7 +9,8 @@
 //! - [`idea_note_of`]: which idea note does this owner name?
 //! - [`pairs`]: which pairs does the vault have, and is each one sound?
 //!
-//! [`locate`] builds on the second to find a task in either note.
+//! [`locate`] builds on the second to find a task in either note, and
+//! [`parked`] on the first to list parked tasks under their owner.
 //!
 //! Two rules keep a half-broken pair harmless. Reading follows the idea
 //! note's own `type` and `parent:`, so its tasks stay the owner's even when
@@ -35,15 +36,18 @@ use super::{
 };
 
 mod locate;
+mod parked;
 mod partner;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use locate::{
-    note_with_task, note_with_task_in, note_with_task_on_disk, route_of,
+    contents_with_task, idea_note_on_disk, note_with_task, note_with_task_in,
+    note_with_task_on_disk, read_note_with_task, ref_is_parked, route_of,
     InBothNotes, NoCaptures, HOLDS_NO_CAPTURES_CODE,
 };
+pub(crate) use parked::{listed_section, Parking};
 pub(crate) use partner::{
     home_on_disk, partner_from_facts, partner_in_notes, partner_on_disk,
     partner_on_disk_with, Partner,
@@ -51,6 +55,9 @@ pub(crate) use partner::{
 
 /// The owner's frontmatter key, which links to its idea note.
 pub(crate) const PROPERTY: &str = "idea_note";
+
+/// A project's own task. It never moves, so only the owner can hold it.
+const PROJECT_TASK: &str = "prj";
 
 /// What a note is to a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +119,11 @@ impl PairFacts {
             _ => wikilink_path_target(raw).map_or(Key::NotALink, Key::Link),
         };
         Self { side, parent, key }
+    }
+
+    /// Whether the note can be half of a pair.
+    pub(crate) fn can_pair(&self) -> bool {
+        self.side != Side::Neither
     }
 }
 
@@ -433,6 +445,6 @@ fn parent_owner(
 }
 
 /// A vault-relative path as messages and JSON spell it.
-fn display(path: &Path) -> String {
+pub(crate) fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }

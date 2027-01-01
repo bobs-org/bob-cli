@@ -868,6 +868,7 @@ fn cosine_is_symmetric_on_identical_titles() {
         route: "dev".into(),
         locator: "dev".into(),
         note_path: "dev.md".into(),
+        typed_note: None,
         target: PathBuf::from("/tmp/dev.md"),
         line: 1,
         task_ref: "1:abcd1234".into(),

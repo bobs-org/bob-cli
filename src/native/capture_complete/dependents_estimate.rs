@@ -106,18 +106,21 @@ pub(super) fn blocks_dependents(
 
 /// The relation target T for this token: the `~` token's task for `~`,
 /// the item owner for `~~`. `None` for a new owner (it cannot be listed on
-/// any BLOCKS line yet) or an unidentifiable token.
+/// any BLOCKS line yet) or an unidentifiable token. `found_in` is the note
+/// the task was read from, which a BLOCKS link names: for a parked task
+/// that is not the note the person typed.
 pub(super) fn target_identity(
     raw_text: &str,
     separator: usize,
     direction: capture_language::RelationDirection,
     editor_item: Option<&capture_language::EditorItemParse>,
+    found_in: Option<&str>,
 ) -> Option<DependentIdentity> {
     match direction {
         capture_language::RelationDirection::To => {
             let (_, note, block_id) =
                 super::cancel::token_target(raw_text, separator)?;
-            DependentIdentity::new(&note, &block_id)
+            DependentIdentity::new(found_in.unwrap_or(&note), &block_id)
         }
         capture_language::RelationDirection::From => {
             let owner = editor_item?.dependency_target.as_ref()?;
@@ -125,7 +128,7 @@ pub(super) fn target_identity(
                 capture_language::DependencyTargetKind::NewTask => None,
                 capture_language::DependencyTargetKind::ExistingTask => {
                     DependentIdentity::new(
-                        owner.route.as_deref()?,
+                        found_in.or(owner.route.as_deref())?,
                         owner.block_id.as_deref()?,
                     )
                 }

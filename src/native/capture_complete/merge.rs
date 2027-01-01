@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{
-    cancel::{resolve_source, resolve_target_text},
+    cancel::{resolve_source, resolve_target},
     model::{RelationMerge, RelationMergeSource},
 };
 use crate::native::{
@@ -35,20 +35,16 @@ pub(super) fn plan_relation_merge(
         capture_language::relation_label_token_at(raw_text, separator)?;
     let source =
         resolve_source(bob_dir, raw_text, separator, direction, editor_item)?;
-    let target_text = resolve_target_text(
-        bob_dir,
-        raw_text,
-        separator,
-        direction,
-        editor_item,
-    );
+    let target =
+        resolve_target(bob_dir, raw_text, separator, direction, editor_item);
+    let target_text = target.as_ref().map(|target| target.text.as_str());
     let (verdict, message) = if source.is_new {
         (
             "new_task",
             format!(
                 "“{}” is new — it would be born merged · to fold “{}”, use ~~",
                 source.text,
-                target_text.as_deref().unwrap_or("the other task")
+                target_text.unwrap_or("the other task")
             ),
         )
     } else if is_recurring_task_line(&source.raw_line) {
@@ -64,11 +60,11 @@ pub(super) fn plan_relation_merge(
             format!(
                 "⤵ Merges “{}” into “{}” · notes move and the source is cancelled",
                 source.text,
-                target_text.as_deref().unwrap_or("the other task")
+                target_text.unwrap_or("the other task")
             ),
         )
     };
-    let hint = inverse_hint(query, target_text.as_deref(), policy);
+    let hint = inverse_hint(query, target_text, policy);
     let row_disable =
         matches!(verdict, "recurring" | "new_task").then_some(message.clone());
     Some(MergeCuePlan {

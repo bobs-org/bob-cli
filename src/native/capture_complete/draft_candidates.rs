@@ -815,9 +815,8 @@ impl Picker<'_> {
             let own = inventory.used_block_ids.get(&note);
             used.extend(own.into_iter().flatten().cloned());
             let partner = inventory
-                .partners
-                .get(&note)
-                .and_then(|partner| inventory.used_block_ids.get(partner));
+                .partner_of(&note)
+                .and_then(|partner| inventory.used_block_ids.get(&partner));
             used.extend(
                 partner
                     .into_iter()

@@ -2210,9 +2210,16 @@ fn drawer_completion_target(
     }
     // Fall back to reading the parent directly so `target` is present
     // even when the drawer list is empty.
-    let note_path = bob_dir.join(&route_label);
-    let content = std::fs::read_to_string(&note_path).ok()?;
+    let content = std::fs::read_to_string(bob_dir.join(&route_label)).ok()?;
     let settings = crate::native::note_tasks::read_settings(bob_dir);
+    let content = crate::native::idea_notes::contents_with_task(
+        bob_dir,
+        Path::new(&route_label),
+        content,
+        block_id.as_deref().unwrap_or_default(),
+        &settings,
+    )
+    .ok()?;
     let scan = crate::native::note_tasks::scan(&content, &settings);
     let parent =
         block_id
@@ -2414,14 +2421,14 @@ fn completion_owner(
             };
             let discovered = capture_dependency_tasks::discover(bob_dir);
             let note = capture::route_label(route);
-            let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
+            let Some((note_path, _)) = capture_dependency_tasks::resolve_task(
                 bob_dir,
                 &discovered,
                 &note,
+                block_id,
             ) else {
                 return enriched;
             };
-            let note_path = capture_dependency_tasks::display_path(&path);
             let mut matches = discovered.tasks.iter().filter(|task| {
                 task.note_path == note_path
                     && task.block_id.as_deref() == Some(block_id)

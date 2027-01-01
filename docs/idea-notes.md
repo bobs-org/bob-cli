@@ -8,12 +8,12 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 `sase` task.
 
 **What works today.** Bob recognizes idea notes, knows whose tasks they hold,
-finds a task by its owner's name wherever it sits, blocks, cancels, and counts
-those tasks with their project, keeps block IDs unique across the pair, and
-shows the open tasks' counts on the cards of both notes in Obsidian. Nothing
-moves a task into one yet, no command turns the feature on, and the pickers do
-not list its tasks yet. The sections below marked *Not built yet* fix the rules
-that work will follow.
+finds a task by its owner's name wherever it sits, lists those tasks under the
+owner in every picker, blocks, cancels, and counts them with their project, keeps
+block IDs unique across the pair, and shows the open tasks' counts on the cards of
+both notes in Obsidian. Nothing moves a task into one yet, and no command turns
+the feature on. The sections below marked *Not built yet* fix the rules that work
+will follow.
 
 ## The two links
 
@@ -212,6 +212,39 @@ that take a task's address: `bob task merge`, `move`, `split`, `demote`,
 `bob task move SOURCE DEST -b ID` moves from one note at a time. When its IDs
 are in different notes, it refuses with `move_two_sources` and points to
 `bob task move --to`.
+
+## In the pickers
+
+Capture's pickers and completion list a parked task as its owner's. Its section
+starts with `ideas`:
+
+| Typed | Row | Inserted |
+| --- | --- | --- |
+| `:wash` | `sase › ideas › P1` · Wash the car | `@sase:wash-car` |
+| `@sase+wash` | The same | `wash-car`, for `@sase+wash-car` |
+| `+wash` | The same | `@sase+wash-car` |
+| `&wash` | The same | `&sase:wash-car` |
+| `((wash` | The same | `[[sase_ideas#^wash-car]]` |
+
+- **Where:** the `:`, `+`, `&`, `*`, `^`, `!`, `~`, and `((` pickers,
+  `@sase+`, `@sase:`, `>` merge targets and `<` sources, Go To, drawers, related
+  tasks, block ID prompts, and `bob capture-tasks`.
+- **Order:** where a list goes note by note, parked tasks come right after the
+  owner's own. Otherwise they rank like any other task.
+- **Links and paths name the real note.** Go To opens `sase_ideas.md`. In JSON,
+  `note_path` and `target` name it, while `route`, `locator`, and `section` are
+  for display.
+- **No destination:** `@sa` offers `sase` and never `sase_ideas`.
+- **Moves under a project note:** the `- ^` list leaves parked tasks out,
+  because capture cannot move one from there.
+
+Some rows need the idea note's own name, or cannot be picked:
+
+| Case | Row |
+| --- | --- |
+| The owner has no `idea_note:` key | Vault-wide pickers still list the task under its owner, and insert `sase_ideas:wash-car`. Pickers for one note, such as `@sase+`, leave it out |
+| Both notes use the ID | The owner's row is disabled and says to rename one. The parked row inserts `sase_ideas:wash-car`. In `@sase+` both are disabled |
+| `parent:` reaches no owner | Vault-wide `&`, `*`, `!`, and `~` list the task under `sase_ideas`. Lists by area and project leave it out |
 
 ## Capture routes
 

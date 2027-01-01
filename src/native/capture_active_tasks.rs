@@ -6,17 +6,24 @@
 //! `[[route#^id]]` Task Link. The editor-contract phase wires this into
 //! `capture-complete`'s `active_task` context.
 
-use std::{cell::LazyCell, collections::HashMap, fs, io, path::Path};
+use std::{
+    cell::LazyCell,
+    collections::{BTreeMap, HashMap},
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
 use super::{
     agents::links::strip_agent_links_in,
     capture, capture_pomodoros, capture_targets, capture_task_toggle,
-    capture_tasks,
+    capture_tasks, collect_done,
+    idea_notes::{self, InBothNotes, PairFacts, Parking},
     note_tasks::{self, TaskStatusType},
     pomodoro, projects, task_agent_ids,
     task_link_marks::{picker::current_agents_folder, TaskAgentFacts},
+    vault_links::NoteIndex,
 };
 
 /// An open Pomodoro holding a task's dedicated Task Link.
@@ -31,7 +38,18 @@ pub(crate) struct ActiveTaskPomodoro {
 /// One In Progress or Next task with a block ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ActiveTask {
+    /// The note it lists under: a parked task lists under its owner.
     pub(crate) route: String,
+    /// The note it is in, which a Task Link names.
+    #[serde(skip)]
+    pub(crate) linked_route: String,
+    /// The route that reaches it. It differs from `route` only when the
+    /// owner's name cannot reach a parked task.
+    #[serde(skip)]
+    pub(crate) typed_route: String,
+    /// Set when the note's idea note uses this block ID too.
+    #[serde(skip)]
+    pub(crate) in_both_notes: Option<InBothNotes>,
     pub(crate) block_id: String,
     pub(crate) status_symbol: char,
     pub(crate) status_name: String,
@@ -54,9 +72,34 @@ pub(crate) struct ActiveTask {
 }
 
 impl ActiveTask {
-    /// `route:block-id`, the string a `^` accept inserts.
+    /// `route:block-id`, the string a `^` accept inserts. Empty when no
+    /// route reaches the task.
     pub(crate) fn replacement(&self) -> String {
-        format!("{}:{}", self.route, self.block_id)
+        if self.in_both_notes.is_some() {
+            return String::new();
+        }
+        format!("{}:{}", self.typed_route, self.block_id)
+    }
+
+    fn link_key(&self) -> TaskKey {
+        (self.linked_route.clone(), self.block_id.clone())
+    }
+
+    fn is_parked(&self) -> bool {
+        self.linked_route != self.route
+    }
+
+    fn list_under_owner(&mut self, parking: &Parking) {
+        let note = PathBuf::from(capture::route_label(&self.linked_route));
+        self.in_both_notes = parking.in_both(&note, &self.block_id);
+        if let Some(owner) = parking.owner_of(&note) {
+            self.route = idea_notes::route_of(owner);
+            self.typed_route = idea_notes::route_of(
+                parking.typed_note(&note, Some(&self.block_id)),
+            );
+            self.section =
+                Some(idea_notes::listed_section(self.section.as_deref()));
+        }
     }
 }
 
@@ -87,6 +130,8 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
     let agents_folder = current_agents_folder();
     let agents = task_agent_ids::shared(bob_dir);
     let mut tasks = Vec::new();
+    let mut pair_facts = BTreeMap::new();
+    let mut pair_ids = BTreeMap::new();
     for route in &routes {
         let contents =
             match fs::read_to_string(bob_dir.join(capture::route_label(route)))
@@ -100,6 +145,18 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
                     continue;
                 }
             };
+        let facts = PairFacts::parse(&contents);
+        if facts.can_pair() {
+            let note = PathBuf::from(capture::route_label(route));
+            // Without this word the note is no idea note and names none.
+            if idea_notes::mentions_idea_notes(contents.as_bytes()) {
+                pair_ids.insert(
+                    note.clone(),
+                    collect_done::block_ids_in_markdown(&contents),
+                );
+            }
+            pair_facts.insert(note, facts);
+        }
         let scan = note_tasks::scan(&contents, &settings);
         let lines = LazyCell::new(|| contents.lines().collect::<Vec<&str>>());
         let note_path = capture::route_label(route);
@@ -127,6 +184,9 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
                     );
                     ActiveTask {
                         route: route.clone(),
+                        linked_route: route.clone(),
+                        typed_route: route.clone(),
+                        in_both_notes: None,
                         block_id: task
                             .block_id
                             .clone()
@@ -150,10 +210,22 @@ pub(crate) fn discover_at(bob_dir: &Path, day_file: &Path) -> ActiveTaskResult {
         );
     }
 
+    let notes = NoteIndex::from_paths(
+        routes
+            .iter()
+            .map(|route| PathBuf::from(capture::route_label(route))),
+    );
+    let parking = Parking::among(&pair_facts, &notes, |note| {
+        pair_ids.get(note).cloned().unwrap_or_default()
+    });
+    if !parking.is_empty() {
+        for task in &mut tasks {
+            task.list_under_owner(&parking);
+        }
+    }
     let ledger = read_ledger(day_file, &mut warnings);
     for task in &mut tasks {
-        let key = (task.route.clone(), task.block_id.clone());
-        task.pomodoro = ledger.owners.get(&key).cloned();
+        task.pomodoro = ledger.owners.get(&task.link_key()).cloned();
     }
     order_tasks(&mut tasks, &ledger.positions);
     ActiveTaskResult { tasks, warnings }
@@ -358,6 +430,7 @@ fn order_tasks(
         queue_key(left, positions)
             .cmp(&queue_key(right, positions))
             .then_with(|| left.route.cmp(&right.route))
+            .then_with(|| left.is_parked().cmp(&right.is_parked()))
             .then_with(|| left.line.cmp(&right.line))
     });
 }
@@ -366,8 +439,7 @@ fn queue_key(
     task: &ActiveTask,
     positions: &HashMap<TaskKey, (usize, usize)>,
 ) -> (u8, usize, usize) {
-    let key = (task.route.clone(), task.block_id.clone());
-    if let Some((entry, link)) = positions.get(&key) {
+    if let Some((entry, link)) = positions.get(&task.link_key()) {
         return (0, *entry, *link);
     }
     if task.status_symbol == '/' {

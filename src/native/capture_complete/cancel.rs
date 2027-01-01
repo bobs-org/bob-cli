@@ -69,13 +69,9 @@ pub(super) fn plan_relation_cancel(
         resolve_source(bob_dir, raw_text, separator, direction, editor_item)?;
     let raw_line = source.raw_line.clone();
     let verdict = cancel_verdict(&raw_line, &settings, source.is_new);
-    let target_text = resolve_target_text(
-        bob_dir,
-        raw_text,
-        separator,
-        direction,
-        editor_item,
-    );
+    let target =
+        resolve_target(bob_dir, raw_text, separator, direction, editor_item);
+    let target_text = target.as_ref().map(|target| target.text.as_str());
     let (verdict_str, mut message) = match verdict {
         CancelSourceVerdict::Cancels { previous_status, project } => {
             let mut message = format!(
@@ -112,7 +108,7 @@ pub(super) fn plan_relation_cancel(
             format!(
                 "“{}” is new — it would be born cancelled · to retire “{}”, use ~~",
                 source.text,
-                target_text.as_deref().unwrap_or("the other task")
+                target_text.unwrap_or("the other task")
             ),
         ),
     };
@@ -130,11 +126,12 @@ pub(super) fn plan_relation_cancel(
             separator,
             direction,
             editor_item,
+            target.as_ref().and_then(|target| target.note.as_deref()),
         )
         .as_ref(),
-        target_text.as_deref(),
+        target_text,
     );
-    let hint = inverse_hint(query, target_text.as_deref(), policy);
+    let hint = inverse_hint(query, target_text, policy);
     let row_disable = match verdict {
         CancelSourceVerdict::Recurring | CancelSourceVerdict::NewTask => {
             Some(message.clone())
@@ -291,30 +288,39 @@ pub(super) fn resolve_source(
     }
 }
 
-/// Resolve the other end's display text for hints: the `~` token's
-/// target for `~`, the item owner for `~~`. Best effort; callers fall
-/// back to a generic phrase.
-pub(super) fn resolve_target_text(
+/// The task at the other end of a relation.
+pub(super) struct RelationTarget {
+    /// The note it is in. `None` for a task this draft creates.
+    pub(super) note: Option<String>,
+    pub(super) text: String,
+}
+
+/// Resolve the other end for hints: the `~` token's target for `~`, the
+/// item owner for `~~`. Best effort; callers fall back to a generic phrase.
+pub(super) fn resolve_target(
     bob_dir: &Path,
     raw_text: &str,
     separator: usize,
     direction: capture_language::RelationDirection,
     editor_item: Option<&capture_language::EditorItemParse>,
-) -> Option<String> {
+) -> Option<RelationTarget> {
     let item = editor_item?;
     match direction {
         capture_language::RelationDirection::To => {
             let (_, note, block) = token_target(raw_text, separator)?;
-            read_task_text(bob_dir, &note, &block)
+            read_target(bob_dir, &note, &block)
         }
         capture_language::RelationDirection::From => {
             match item.dependency_target.clone()?.kind {
                 capture_language::DependencyTargetKind::NewTask => {
-                    Some(item.body.clone()).filter(|body| !body.is_empty())
+                    (!item.body.is_empty()).then(|| RelationTarget {
+                        note: None,
+                        text: item.body.clone(),
+                    })
                 }
                 capture_language::DependencyTargetKind::ExistingTask => {
                     let owner = item.dependency_target.clone()?;
-                    read_task_text(bob_dir, &owner.route?, &owner.block_id?)
+                    read_target(bob_dir, &owner.route?, &owner.block_id?)
                 }
             }
         }
@@ -348,8 +354,14 @@ pub(super) fn read_task_source(
     is_new: bool,
 ) -> Option<ResolvedSource> {
     let relative = note_relative(route_or_note)?;
-    let contents = read_cue_note(bob_dir, &relative)?;
     let settings = note_tasks::read_settings(bob_dir);
+    let (relative, contents) = idea_notes::read_note_with_task(
+        bob_dir,
+        &relative,
+        block_id,
+        &settings,
+        |path| read_cue_note(bob_dir, path),
+    )?;
     let scan = note_tasks::scan(&contents, &settings);
     let task = task_by_block_id(&scan, block_id)?;
     let raw_line = contents
@@ -420,15 +432,26 @@ fn project_cancel_scope_suffix(source: &ResolvedSource) -> Option<String> {
     .map(|phrase| format!(" · {phrase}"))
 }
 
-fn read_task_text(
+fn read_target(
     bob_dir: &Path,
     route_or_note: &str,
     block_id: &str,
-) -> Option<String> {
+) -> Option<RelationTarget> {
     let relative = note_relative(route_or_note)?;
-    let contents = read_cue_note(bob_dir, &relative)?;
     let settings = note_tasks::read_settings(bob_dir);
-    note_tasks::unique_capture_task_description(&contents, &settings, block_id)
+    let (relative, contents) = idea_notes::read_note_with_task(
+        bob_dir,
+        &relative,
+        block_id,
+        &settings,
+        |path| read_cue_note(bob_dir, path),
+    )?;
+    Some(RelationTarget {
+        note: Some(display_relative(&relative)),
+        text: note_tasks::unique_capture_task_description(
+            &contents, &settings, block_id,
+        )?,
+    })
 }
 
 /// Accept a capture route (`cash`) or a vault-relative note identity

@@ -21,10 +21,15 @@ use crate::native::{
 /// The IDs of the other note of a pair: as spelled for exact checks, and in
 /// lower case because that is how Bob mints.
 fn partner_block_ids(partner: &Partner<'_>) -> BTreeSet<String> {
-    block_ids_in_markdown(&partner.contents)
+    partner_ids_in(&partner.contents)
+}
+
+/// The IDs that the other note of a pair reserves, from that note's text.
+pub(crate) fn partner_ids_in(contents: &str) -> BTreeSet<String> {
+    block_ids_in_markdown(contents)
         .into_iter()
         .chain(
-            BlockIdsInUse::in_note(&partner.contents)
+            BlockIdsInUse::in_note(contents)
                 .folded_ids()
                 .map(str::to_owned),
         )

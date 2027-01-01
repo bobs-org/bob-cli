@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
-    agents, capture, env as bob_env,
+    agents, capture, env as bob_env, idea_notes,
     note_tasks::{self, TaskStatusType},
     style::{display_width, pad_right, Styler},
 };
@@ -65,8 +65,9 @@ pub(crate) fn build_cli() -> ClapCommand {
             "List the open Obsidian Tasks entries in one routable Bob note.\n\n\
 The command is read-only and reports tasks in document order with stable refs, \
 status details, sections, nesting depth, and child counts for picker callers. \
-Done and canceled tasks are omitted. Missing notes are not errors; they return \
-an empty list.",
+Done and canceled tasks are omitted. When the note has an idea note, the tasks \
+parked there follow its own. Missing notes are not errors; they return an \
+empty list.",
         )
         .after_help(
             "Examples:\n  bob capture-tasks --route cash --format json\n  bob capture-tasks --route cash\n  bob capture-tasks -r cash -f json\n  bob capture-tasks -b ~/bob -r project-alpha",
@@ -189,6 +190,10 @@ struct CaptureTask {
     task_ref: String,
     line: usize,
     block_id: Option<String>,
+    /// The idea note the task is in, which `ref` and `line` count in.
+    /// Omitted for the routed note's own tasks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note_path: Option<String>,
     status_symbol: char,
     status_name: String,
     status_type: &'static str,
@@ -210,23 +215,14 @@ fn list_capture_tasks(
         Err(error) => return Err(fs_error("read target", &target, error)),
     };
     let settings = note_tasks::read_settings(bob_dir);
-    let scan = note_tasks::scan(&contents, &settings);
-    let tasks = scan
-        .open_tasks()
-        .map(|task| CaptureTask {
-            task_ref: task.task_ref(),
-            line: task.line_index + 1,
-            block_id: task.block_id.clone(),
-            status_symbol: task.status_symbol,
-            status_name: task.status_name.clone(),
-            status_type: status_type_label(task.status_type),
-            // A bound task's agent link is identity, not title text.
-            text: agents::links::strip_agent_links(&task.description),
-            section: task.section.clone(),
-            depth: indentation_depth(&task.indentation),
-            child_count: task.child_count,
-        })
-        .collect::<Vec<_>>();
+    let mut tasks = capture_tasks_in(&contents, None, &settings);
+    if let Some((idea_note, contents)) = idea_notes::idea_note_on_disk(
+        bob_dir,
+        Path::new(&relative_target),
+        &contents,
+    ) {
+        tasks.extend(capture_tasks_in(&contents, Some(&idea_note), &settings));
+    }
 
     Ok(CaptureTasksResult {
         ok: true,
@@ -235,6 +231,35 @@ fn list_capture_tasks(
         count: tasks.len(),
         tasks,
     })
+}
+
+fn capture_tasks_in(
+    contents: &str,
+    idea_note: Option<&Path>,
+    settings: &note_tasks::NoteTaskSettings,
+) -> Vec<CaptureTask> {
+    note_tasks::scan(contents, settings)
+        .open_tasks()
+        .map(|task| CaptureTask {
+            task_ref: task.task_ref(),
+            line: task.line_index + 1,
+            block_id: task.block_id.clone(),
+            note_path: idea_note.map(idea_notes::display),
+            status_symbol: task.status_symbol,
+            status_name: task.status_name.clone(),
+            status_type: status_type_label(task.status_type),
+            // A bound task's agent link is identity, not title text.
+            text: agents::links::strip_agent_links(&task.description),
+            section: match idea_note {
+                Some(_) => {
+                    Some(idea_notes::listed_section(task.section.as_deref()))
+                }
+                None => task.section.clone(),
+            },
+            depth: indentation_depth(&task.indentation),
+            child_count: task.child_count,
+        })
+        .collect()
 }
 
 pub(crate) fn status_type_label(status_type: TaskStatusType) -> &'static str {
@@ -525,6 +550,7 @@ mod tests {
                 task_ref: "24:1f3a9c2b".to_string(),
                 line: 24,
                 block_id: Some("goog-exit".to_string()),
+                note_path: None,
                 status_symbol: '*',
                 status_name: "Next".to_string(),
                 status_type: "ON_HOLD",

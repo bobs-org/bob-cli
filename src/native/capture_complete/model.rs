@@ -428,6 +428,9 @@ pub(super) struct TaskCandidate {
     pub(super) task_ref: String,
     pub(super) block_id: Option<String>,
     pub(super) route: String,
+    /// The note `line` counts in: the routed note, or its idea note.
+    #[serde(skip)]
+    pub(super) note_path: String,
     pub(super) requires_block_id: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) block_id_suggestions: Option<Vec<String>>,
@@ -949,6 +952,10 @@ pub(super) struct TaskLinkCandidate {
     /// See [`TaskCandidate::agent_ids`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) agent_ids: Vec<String>,
+    /// Set when the note's idea note uses this block ID too. The row then
+    /// has no `replacement`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) disabled_reason: Option<String>,
     pub(super) section: Option<String>,
     pub(super) depth: usize,
     pub(super) line: usize,
@@ -1491,6 +1498,9 @@ pub(super) struct ActiveTaskCandidate {
     /// See [`TaskCandidate::agent_ids`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) agent_ids: Vec<String>,
+    /// See [`TaskLinkCandidate::disabled_reason`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) disabled_reason: Option<String>,
     pub(super) section: Option<String>,
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]

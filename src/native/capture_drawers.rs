@@ -35,7 +35,7 @@ use super::{
             PlaceCatalog, PlaceOutcome, ProjectSection, TaskDrawer,
         },
     },
-    env as bob_env,
+    env as bob_env, idea_notes,
     markdown::{fenced_lines, MarkdownIndex},
     note_tasks::{self, BlockIdLookup, NoteTask, RefLookup, TaskRef},
     style::Styler,
@@ -2224,6 +2224,36 @@ fn list_capture_drawers(
     };
 
     let settings = note_tasks::read_settings(&request.bob_dir);
+    let note = Path::new(&relative_target);
+    let contents = match &request.parent {
+        ParentSelector::BlockId(block_id) => idea_notes::contents_with_task(
+            &request.bob_dir,
+            note,
+            contents,
+            block_id,
+            &settings,
+        )
+        .map_err(|both| CaptureDrawersError::io(both.to_string()))?,
+        ParentSelector::TaskRef(task_ref) => {
+            match idea_notes::idea_note_on_disk(
+                &request.bob_dir,
+                note,
+                &contents,
+            ) {
+                Some((_, parked))
+                    if idea_notes::ref_is_parked(
+                        &note_tasks::scan(&contents, &settings),
+                        &note_tasks::scan(&parked, &settings),
+                        task_ref.line,
+                        &task_ref.digest,
+                    ) =>
+                {
+                    parked
+                }
+                _ => contents,
+            }
+        }
+    };
     let scan = note_tasks::scan(&contents, &settings);
     let parent = resolve_parent(&scan, &request.route, &request.parent)?;
     // On the project note's own `^prj` task, the note's eligible `##`

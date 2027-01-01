@@ -712,12 +712,12 @@ fn replacements(
     id: &str,
     index: &NoteIndex,
 ) -> Replacements {
-    let path = Path::new(&candidate.note_path);
+    let path = candidate.replacement_note();
     Replacements {
         relation_to: capture_dependency_tasks::replacement_for_prefix(
             index, path, id, "~",
         ),
-        parent: format!("@{}+{id}", candidate.route),
+        parent: candidate.parent_replacement(id),
         dependency: capture_dependency_tasks::replacement_for(index, path, id),
         blocked_task: capture_dependency_tasks::replacement_for_sigil(
             index, path, id, b'*',
@@ -781,7 +781,7 @@ fn verify_note_action(
     if item.list.is_some() {
         return false;
     }
-    let parent = format!("@{}+{id}", candidate.route);
+    let parent = candidate.parent_replacement(id);
     let modified = if let Some(range) = route_range {
         replace_range(draft, range, &parent)
     } else {

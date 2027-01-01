@@ -180,6 +180,7 @@ fn to_candidates(
                 route: record_type.dir.clone(),
                 locator: record_type.dir.clone(),
                 note_path: note.relative_path.to_string_lossy().into_owned(),
+                typed_note: None,
                 target: bob_dir.join(&note.relative_path),
                 line: 1,
                 task_ref: String::new(),
