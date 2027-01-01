@@ -4,7 +4,7 @@
 //! needing at least four usable days. It shares the usable-value rule with
 //! rolling medians so the two can never drift apart.
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use chrono::{Days, NaiveDate};
 
@@ -14,6 +14,8 @@ use super::series::{
     format_date_span, format_minutes, format_value, is_usable_value, median,
     DateSpan, DAY_WINDOW, DAY_WINDOW_MIN,
 };
+use super::tally::{compare_percents, Percent};
+use super::value::DailyValue;
 
 /// Add the optional `typical` object to day-grouped count/minutes points.
 ///
@@ -37,6 +39,28 @@ pub(crate) fn add_typical_days(
         .filter(|point| is_usable_value(point))
         .filter_map(|point| Some((point.date, point.value?)))
         .collect();
+    set_typical_days(points, &by_date, unit);
+}
+
+/// The same for a percent tally, whose series keeps the ratio unit. `days`
+/// must reach seven days before the first point.
+pub(crate) fn add_percent_typical_days(
+    points: &mut [SeriesPoint],
+    days: &[DailyValue],
+) {
+    let by_date = days
+        .iter()
+        .filter(|day| !day.provisional)
+        .filter_map(|day| Some((day.date, day.value?)))
+        .collect();
+    set_typical_days(points, &by_date, MetricUnit::Ratio);
+}
+
+fn set_typical_days(
+    points: &mut [SeriesPoint],
+    by_date: &BTreeMap<NaiveDate, i64>,
+    unit: MetricUnit,
+) {
     let computed: Vec<Option<TypicalDay>> = points
         .iter()
         .map(|point| {
@@ -90,7 +114,11 @@ fn build_typical(
         };
     }
     let value = median(usable).expect("ready window has a median");
-    let display = format_value(Some(value), unit);
+    let percent = |value| Percent::of(Some(value), Some(10_000));
+    let display = match unit {
+        MetricUnit::Ratio => percent(value).display,
+        _ => format_value(Some(value), unit),
+    };
     let span_text = format_date_span(span);
     let history = format!("{span_text} ({days} of 7 days with data)");
     if point.provisional {
@@ -119,7 +147,22 @@ fn build_typical(
             detail: format!("Typical day {display}: median of {history}."),
         };
     };
-    if current == value {
+    let (relation, amount) = match unit {
+        MetricUnit::Ratio => {
+            compare_percents(&percent(current), &percent(value))
+                .expect("both percents are known")
+        }
+        _ => {
+            let relation = match current.cmp(&value) {
+                Ordering::Equal => TypicalRelation::Equal,
+                Ordering::Greater => TypicalRelation::Above,
+                Ordering::Less => TypicalRelation::Below,
+            };
+            let gap = current.saturating_sub(value).abs();
+            (relation, format_amount(gap, unit))
+        }
+    };
+    if relation == TypicalRelation::Equal {
         return TypicalDay {
             start,
             end,
@@ -133,11 +176,9 @@ fn build_typical(
             ),
         };
     }
-    let amount = format_amount(current.saturating_sub(value).abs(), unit);
-    let (relation, direction) = if current > value {
-        (TypicalRelation::Above, "above")
-    } else {
-        (TypicalRelation::Below, "below")
+    let direction = match relation {
+        TypicalRelation::Above => "above",
+        _ => "below",
     };
     TypicalDay {
         start,

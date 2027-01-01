@@ -1,4 +1,4 @@
-//! Daily numbers in `bob stats show`, `bob periods show`, and
+//! Daily tallies in `bob stats show`, `bob periods show`, and
 //! `bob periods brief`.
 //!
 //! The fixed clock is Thursday 2026-12-31, so 2026-W52 (Dec 21–27) is
@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::fs;
 
-const NOW: &str = "2026-12-31 09:00:00";
+pub(crate) const NOW: &str = "2026-12-31 09:00:00";
 const MONDAY: &str = "2026-12-28 09:00:00";
 
 const COLLECT: &str = "  collect:
@@ -25,12 +25,12 @@ const NUMBERS: &str = "  numbers:
 
 /// Daily notes for 2026-11-23 through today. Every finished day starts with
 /// 10 commits and 2 plans, and nobody has typed `pages_read`.
-struct Fixture {
+pub(crate) struct Fixture {
     temp: TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let fixture = Self {
             temp: TempDir::new("stats-numbers"),
         };
@@ -54,7 +54,7 @@ impl Fixture {
         fixture
     }
 
-    fn note(&self, day: &str, front: &str) {
+    pub(crate) fn note(&self, day: &str, front: &str) {
         write_file(
             &self.note_path(day),
             &format!("---\ntype: \"[[day]]\"\n{front}---\n\n# {day}\n"),
@@ -69,11 +69,11 @@ impl Fixture {
         ))
     }
 
-    fn config(&self, text: &str) {
+    pub(crate) fn config(&self, text: &str) {
         write_file(&self.temp.path().join("config.yml"), text);
     }
 
-    fn text_at(&self, now: &str, args: &[&str]) -> String {
+    pub(crate) fn text_at(&self, now: &str, args: &[&str]) -> String {
         let output = bob_command()
             .args(args)
             .env("BOB_CONFIG_FILE", self.temp.path().join("config.yml"))
@@ -88,15 +88,15 @@ impl Fixture {
         stdout(&output)
     }
 
-    fn json_at(&self, now: &str, args: &[&str]) -> Value {
+    pub(crate) fn json_at(&self, now: &str, args: &[&str]) -> Value {
         serde_json::from_str(&self.text_at(now, args)).expect("JSON output")
     }
 
-    fn period(&self, id: &str) -> Value {
+    pub(crate) fn period(&self, id: &str) -> Value {
         self.json_at(NOW, &["periods", "show", id, "-f", "json"])
     }
 
-    fn stats(&self, args: &[&str]) -> Value {
+    pub(crate) fn stats(&self, args: &[&str]) -> Value {
         self.json_at(NOW, &[&["stats", "show", "-f", "json"], args].concat())
     }
 }
@@ -106,7 +106,7 @@ fn date(text: &str) -> NaiveDate {
 }
 
 /// The entry for one number in a period report.
-fn number<'a>(report: &'a Value, id: &str) -> &'a Value {
+pub(crate) fn number<'a>(report: &'a Value, id: &str) -> &'a Value {
     report["numbers"]
         .as_array()
         .expect("numbers list")
@@ -124,7 +124,11 @@ fn bar_total(number: &Value) -> i64 {
         .sum()
 }
 
-fn point<'a>(report: &'a Value, metric: &str, day: &str) -> &'a Value {
+pub(crate) fn point<'a>(
+    report: &'a Value,
+    metric: &str,
+    day: &str,
+) -> &'a Value {
     report["metrics"]
         .as_array()
         .expect("metrics")
@@ -243,7 +247,7 @@ fn a_blank_day_shows_in_coverage_and_removes_the_comparison() {
     let human = fixture.text_at(NOW, &["periods", "show", "2026-W52"]);
     assert!(
         human.contains(
-            "Numbers\n  Plans       12  6 of 7 days\n  Commits     50  5 of 7 days\n  Pages read   –  0 of 7 days\n"
+            "Tallies\n  Plans       12  6 of 7 days\n  Commits     50  5 of 7 days\n  Pages read   –  0 of 7 days\n"
         ),
         "{human}"
     );
@@ -440,7 +444,7 @@ fn an_empty_list_leaves_every_report_unchanged() {
     for output in &absent {
         assert!(!output.to_lowercase().contains("\"numbers\""), "{output}");
         assert!(!output.contains("\"pending\":true"), "{output}");
-        assert!(!output.contains("Numbers"), "{output}");
+        assert!(!output.contains("Tallies"), "{output}");
     }
     assert_eq!(absent, outputs("stats:\n  range: 4w\n  numbers: []\n"));
 }
@@ -544,7 +548,7 @@ fn briefs_carry_the_numbers_with_their_gaps() {
     );
     assert!(
         text.contains(
-            "\n- Numbers: Plans 14 (the same as the typical week of 14) · Commits 60 (6 of 7 days) · Pages read – (0 of 7 days)\n"
+            "\n- Tallies: Plans 14 (the same as the typical week of 14) · Commits 60 (6 of 7 days) · Pages read – (0 of 7 days)\n"
         ),
         "{text}"
     );
@@ -552,7 +556,7 @@ fn briefs_carry_the_numbers_with_their_gaps() {
     let (numbers, text) = brief("2026-12-22");
     assert_eq!(numbers["date"], "2026-12-22");
     assert!(
-        text.contains("\n- Numbers: Plans 2 · Commits 10 · Pages read – ("),
+        text.contains("\n- Tallies: Plans 2 · Commits 10 · Pages read – ("),
         "{text}"
     );
     let (_, text) = brief("2026-12-23");
@@ -563,7 +567,7 @@ fn briefs_carry_the_numbers_with_their_gaps() {
     assert_eq!(numbers["date"], "2026-12-30");
     assert!(
         text.contains(
-            "\n- Yesterday's numbers (2026-12-30): Plans 2 · Commits 10 · "
+            "\n- Yesterday's tallies (2026-12-30): Plans 2 · Commits 10 · "
         ),
         "{text}"
     );

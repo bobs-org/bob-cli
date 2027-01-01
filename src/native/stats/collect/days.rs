@@ -1,11 +1,11 @@
-//! Which finished days need which numbers.
+//! Which finished days need which tallies.
 
 use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Duration, NaiveDate};
 
 use super::note::{read_values, NoteRead};
-use crate::native::config::StatsConfig;
+use crate::native::config::{stats_numbers::NumberDef, StatsConfig};
 
 /// Finished days each nightly run looks back over for blanks.
 const WINDOW_DAYS: i64 = 7;
@@ -23,7 +23,7 @@ pub(super) enum Window {
     Replace(NaiveDate),
 }
 
-/// One finished day and the numbers to collect for it.
+/// One finished day and the properties to collect for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DayPlan {
     pub(super) date: NaiveDate,
@@ -31,7 +31,7 @@ pub(super) struct DayPlan {
     pub(super) path: PathBuf,
     /// Whether a value already in the note may be replaced.
     pub(super) recount: bool,
-    /// Number IDs in config order.
+    /// Property IDs in config order: a tally and its details, or none of them.
     pub(super) wanted: Vec<String>,
     /// Why this note cannot be written. No source runs for such a day.
     pub(super) problem: Option<String>,
@@ -95,7 +95,19 @@ fn plan_day(
         NoteRead::Unusable(reason) => problem = Some(reason),
         NoteRead::Values { values, .. } => {
             if !recount {
-                wanted.retain(|id| values[id].is_none());
+                let blank: Vec<&str> = config
+                    .numbers
+                    .numbers
+                    .iter()
+                    .filter(|tally| {
+                        tally
+                            .members()
+                            .any(|number| values.get(&number.id) == Some(&None))
+                    })
+                    .flat_map(NumberDef::members)
+                    .map(|number| number.id.as_str())
+                    .collect();
+                wanted.retain(|id| blank.contains(&id.as_str()));
             }
         }
     }

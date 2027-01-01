@@ -8,6 +8,7 @@ use super::error::StatsError;
 use super::formula::{parse_formula, FormulaExpr};
 use super::report::{JournalTiersJson, MetricParameters, StatsWarning};
 use super::request::MetricSelection;
+use super::tally::metric_unit;
 use crate::native::config::{stats_numbers::NumberDef, StatsConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub(crate) struct MetricDef {
     pub(crate) since: Option<NaiveDate>,
     pub(crate) definition: String,
     pub(crate) limits: Vec<String>,
-    /// The `stats.collect` source of a collected daily number.
+    /// The `stats.collect` source of a collected daily tally.
     pub(crate) collected_from: Option<String>,
 }
 
@@ -793,7 +794,7 @@ pub(crate) fn build_registry(config: &StatsConfig) -> MetricRegistry {
             message: problem.message.clone(),
         });
     }
-    for number in &config.numbers.numbers {
+    for number in config.numbers.properties() {
         order.push(number.id.clone());
         by_id.insert(number.id.clone(), number_metric(number));
     }
@@ -837,8 +838,9 @@ pub(crate) fn build_registry(config: &StatsConfig) -> MetricRegistry {
     }
 }
 
-/// A daily number is an ordinary field metric: a non-negative count read
-/// from the day's frontmatter only.
+/// A daily tally or detail is an ordinary field metric: a whole number of
+/// zero or more read from the day's frontmatter only. Only a percent tally
+/// has the ratio unit, which `stats.metrics` field entries still refuse.
 fn number_metric(number: &NumberDef) -> MetricDef {
     let definition = match &number.origin {
         Some(origin) => format!(
@@ -849,12 +851,12 @@ fn number_metric(number: &NumberDef) -> MetricDef {
     };
     MetricDef {
         id: number.id.clone(),
-        label: number.label.clone(),
+        label: number.property_label(),
         spec: MetricSpec::Field {
             field: number.id.clone(),
             source: FieldSource::Frontmatter,
         },
-        unit: MetricUnit::Count,
+        unit: metric_unit(number.kind),
         direction: Direction::Neutral,
         color: PaletteSlot::Violet,
         source: MetricSource::Recorded,

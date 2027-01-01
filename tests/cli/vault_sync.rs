@@ -1599,7 +1599,7 @@ fn nightly_runs_vault_sync_move_done_tasks_vault_sync_in_order() {
             && out.contains("step 10/11")
             && out.contains("step 11/11")
             && out.contains("vault-sync")
-            && out.contains("daily numbers")
+            && out.contains("daily tallies")
             && out.contains("task archive")
             && out.contains("prose notes")
             && out.contains("period notes")

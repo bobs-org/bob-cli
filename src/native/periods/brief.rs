@@ -196,7 +196,7 @@ struct Ctx {
     index: StatsIndex,
     day_span: Option<Value>,
     hide_gaps: bool,
-    /// The day's or period's daily numbers, when any are configured.
+    /// The day's or period's daily tallies, when any are configured.
     numbers: Option<Value>,
     buffers: HashMap<String, String>,
     /// On-clock linked minutes per task key (`source_path || block_id`),

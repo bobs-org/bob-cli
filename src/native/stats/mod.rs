@@ -20,6 +20,7 @@ pub(crate) mod request;
 pub(crate) mod series;
 mod session_facts;
 pub(crate) mod span;
+pub(crate) mod tally;
 pub(crate) mod typical;
 pub(crate) mod value;
 

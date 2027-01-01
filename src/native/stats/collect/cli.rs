@@ -29,8 +29,8 @@ const NAME: &str = "bob stats collect";
 
 const AFTER_HELP: &str = "\
 Bob runs each source in stats.collect.sources once per day it needs, then
-writes the numbers it could confirm. A number it could not confirm stays
-blank and is never written as zero. Today is never collected, and a missing
+writes the tallies it could confirm. A tally it could not confirm stays
+blank and is never written as zero, and its details stay blank with it. Today is never collected, and a missing
 daily note is never created. `bob nightly` runs the same collection.
 
 Without --range, Bob fills blanks in the last 7 finished days and counts the
@@ -50,17 +50,17 @@ Environment:
   NO_COLOR         Disable colored output
 
 Exit codes:
-  0  every wanted number is present
-  1  some numbers are still blank, or the write failed
+  0  every wanted tally is present
+  1  some tallies are still blank, or the write failed
   2  usage or config error, or the wrong host
 
 See docs/stats.md for the config and the collection rules.";
 
 pub(crate) fn command() -> ClapCommand {
     ClapCommand::new(NAME)
-        .about("Collect daily numbers into finished days' notes")
+        .about("Collect daily tallies into finished days' notes")
         .long_about(
-            "Collect the numbers configured under stats.numbers and write \
+            "Collect the tallies configured under stats.numbers and write \
             them as properties in each finished day's note. Only the host \
             named by stats.collect.host may write.",
         )
@@ -165,7 +165,7 @@ fn execute(
             println!("{} {warning}", styler.yellow("!"));
         }
         if !configured {
-            println!("no collected numbers are configured");
+            println!("no collected tallies are configured");
             return Ok(0);
         }
     }

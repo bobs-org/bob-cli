@@ -917,12 +917,12 @@ and reverting the data commit rolls the jobs back.
 athena's `bob-nightly` job, in the same chezmoi `cron:` data, runs `bob nightly` at
 03:30 through cronrun; read its last run with
 `cronctl logs bob-nightly --machine athena`. When
-[daily numbers](stats.md#daily-numbers) are configured for the host, `bob nightly`
+[daily tallies](stats.md#daily-tallies) are configured for the host, `bob nightly`
 first runs their source commands, before it takes the lock. It then runs:
 
 1. `bob vault-sync`
-2. `daily numbers` (it writes the collected values into finished days' notes and
-   makes one `stats: collect daily numbers (N notes)` commit only when a note
+2. `daily tallies` (it writes the collected values into finished days' notes and
+   makes one `stats: collect daily tallies (N notes)` commit only when a note
    changed; a failure here never stops the final sync)
 3. `bob task archive`
 4. `bob prose format --all --check` (report-only; pass unless bob fails)

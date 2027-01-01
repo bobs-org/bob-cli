@@ -34,8 +34,11 @@ use super::{
         ResolvedRange,
     },
     span::{self, SpanCache},
+    tally,
 };
-use crate::native::config::{load_stats_config, load_theme_sources_from};
+use crate::native::config::{
+    load_stats_config, load_theme_sources_from, stats_numbers::NumberKind,
+};
 use crate::native::{
     config::themes::ThemeSources,
     plan_budget::normalize_component,
@@ -218,6 +221,42 @@ pub(crate) fn compute(
         ) {
             span::clamp_metric_series(&mut series);
         }
+        if let Some(number) =
+            config.numbers.numbers.iter().find(|n| n.id == def.id)
+        {
+            // Details count even when they were not asked for themselves.
+            let extra: BTreeMap<&str, MetricEvaluation> = number
+                .detail
+                .iter()
+                .filter(|detail| !display.contains_key(&detail.id))
+                .filter_map(|detail| {
+                    let evaluation = evaluate_one(
+                        registry.get(&detail.id)?,
+                        &index,
+                        &dates,
+                        today,
+                        config.since,
+                        range_start,
+                        &evaluations,
+                        &homes,
+                        StatsClock::default(),
+                        &theme_sources,
+                        &span_cache,
+                    )?;
+                    Some((detail.id.as_str(), evaluation))
+                })
+                .collect();
+            let days = number
+                .members()
+                .filter_map(|member| {
+                    let id = member.id.as_str();
+                    let evaluation =
+                        display.get(id).or_else(|| extra.get(id))?;
+                    Some((id, evaluation.values.as_slice()))
+                })
+                .collect();
+            tally::decorate(&mut series, number, &days, &resolved);
+        }
         let mut parts_summary = series.parts_summary;
         label_parts(&mut parts_summary, &catalog);
         let effective = def.effective_clock(request.clock);
@@ -307,6 +346,7 @@ pub(crate) fn compute(
                 id: number.id.clone(),
                 label: number.label.clone(),
                 collected: number.origin.is_some(),
+                kind: (number.kind == NumberKind::Percent).then_some("percent"),
             })
             .collect(),
         metrics,

@@ -32,7 +32,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob snooze list`](snooze.md#bob-snooze-list) | List today's Snoozed queue (default) |
 | [`bob snooze wake`](snooze.md#bob-snooze-wake) | Wake due tasks, or selected tasks now |
 | [`bob stats`](stats.md) | Show derived daily metrics as a glance, detail chart, or catalog |
-| [`bob stats collect`](stats.md#bob-stats-collect) | Collect daily numbers into finished days' notes |
+| [`bob stats collect`](stats.md#bob-stats-collect) | Collect daily tallies into finished days' notes |
 | [`bob stats metrics`](stats.md#bob-stats-metrics) | List metric ids, kinds, and definitions |
 | [`bob stats overview`](stats.md#bob-stats-overview) | Show the weekly glance (default) |
 | [`bob stats show`](stats.md#bob-stats-show) | Show one or more metrics in detail |
@@ -123,7 +123,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob conflicts list`](conflicts.md#bob-conflicts-list) | List changes that sync set aside (default) |
 | [`bob conflicts resolve`](conflicts.md#bob-conflicts-resolve) | Answer conflicts: put a change back, or keep the note as it is |
 | [`bob conflicts undo`](conflicts.md#bob-conflicts-undo) | Take back the last answer given on this machine |
-| [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, daily numbers, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
+| [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, daily tallies, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
 | [`bob notebooks`](notebooks.md) | Inspect or maintain notebook notes |
 | [`bob notebooks check`](notebooks.md#bob-notebooks-check) | Check notebooks against the contract |
 | [`bob notebooks create`](notebooks.md#bob-notebooks-create) | Create a notebook and its catalog rows |
@@ -256,7 +256,7 @@ Vault:
   areas        Inspect or maintain area notes
   attachments  Copy files into the vault and show where copies came from
   conflicts    List changes that vault sync set aside and tasks that got lost
-  nightly      Run nightly maintenance: vault-sync, daily numbers, task archive,
+  nightly      Run nightly maintenance: vault-sync, daily tallies, task archive,
                prose notes, period notes, areas, projects, notebooks, albums,
                records, vault-sync
   notebooks    Inspect or maintain notebook notes

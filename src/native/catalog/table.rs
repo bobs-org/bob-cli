@@ -1360,7 +1360,7 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         confirm: Some(
-            "Run nightly maintenance (vault-sync, daily numbers, task archive, prose notes, \
+            "Run nightly maintenance (vault-sync, daily tallies, task archive, prose notes, \
              period notes, areas, projects, notebooks, albums, vault-sync). Athena's timer already runs this.",
         ),
         invalidates: &["tasks"],

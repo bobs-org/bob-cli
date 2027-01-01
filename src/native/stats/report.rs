@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde::Serialize;
 
+use super::tally::TallyPoint;
 use super::value::{ChecklistState, DataQuality};
 use crate::native::{
     pomodoro_homes::{HomeHueSource, HomeKind, Homes, Hue},
@@ -21,7 +22,7 @@ pub(crate) struct StatsReport {
     pub(crate) range: RangeReport,
     pub(crate) clock: ClockReport,
     pub(crate) metrics: Vec<MetricReport>,
-    /// The daily numbers among `metrics`, in `stats.numbers` order. Omitted
+    /// The daily tallies among `metrics`, in `stats.numbers` order. Omitted
     /// when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) numbers: Vec<NumberReport>,
@@ -47,13 +48,16 @@ pub(crate) struct StatsReport {
     pub(crate) day_spans_truncated: bool,
 }
 
-/// One configured daily number. Its values are in the metric of the same ID.
+/// One configured daily tally. Its values are in the metric of the same ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct NumberReport {
     pub(crate) id: String,
     pub(crate) label: String,
-    /// False for a number typed by hand.
+    /// False for a tally typed by hand.
     pub(crate) collected: bool,
+    /// `percent` for an average drawn as a chip. Omitted for a count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -182,7 +186,7 @@ pub(crate) struct MetricParameters {
     pub(crate) tiers: Option<JournalTiersJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<String>,
-    /// The `stats.collect` source of a collected daily number.
+    /// The `stats.collect` source of a collected daily tally.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) collected_from: Option<String>,
 }
@@ -313,7 +317,7 @@ pub(crate) struct SeriesPoint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
     pub(crate) provisional: bool,
-    /// A collected daily number that is blank only because its night has not
+    /// A collected daily tally that is blank only because its night has not
     /// run yet. `quality` stays `missing`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) pending: bool,
@@ -344,6 +348,9 @@ pub(crate) struct SeriesPoint {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) parts_clock_breakdown:
         BTreeMap<String, BTreeMap<String, ClockBreakdown>>,
+    /// The chip and details of a daily tally that has them.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub(crate) tally: Option<TallyPoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -870,6 +877,7 @@ mod tests {
                         reason: Some("no daily note".to_string()),
                         provisional: false,
                         pending: false,
+                        tally: None,
                         rolling_median: Some(255),
                         typical: None,
                         num: None,
@@ -892,6 +900,7 @@ mod tests {
                         reason: None,
                         provisional: true,
                         pending: false,
+                        tally: None,
                         rolling_median: None,
                         typical: None,
                         num: None,
@@ -1003,6 +1012,7 @@ mod tests {
             reason: None,
             provisional: false,
             pending: false,
+            tally: None,
             rolling_median: Some(1000),
             typical: None,
             num: Some(1),

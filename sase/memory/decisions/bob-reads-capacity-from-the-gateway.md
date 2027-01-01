@@ -8,8 +8,10 @@ aliases:
   - capacity route
   - gateway capacity login
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-28
+  superseded_by:
+    - decisions:capacity-days-are-measured-by-sase
 ---
 
 **Applies to.** `bob agents capacity` and its cache, SASE's capacity publisher, the
@@ -64,3 +66,7 @@ and "Capacity" in `docs/agents.md`.
 
 What clients show is [[decisions:capacity-glance-shows-room]]. Machine names follow
 [[decisions:machine-is-known-by-its-row]].
+
+Clause 4's "A login opens this one route" now covers two capacity routes,
+`/api/v1/capacity` and `/api/v1/capacity/days`; see
+[[decisions:capacity-days-are-measured-by-sase]].

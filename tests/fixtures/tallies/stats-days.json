@@ -1,0 +1,1981 @@
+{
+  "clock": {
+    "label": "Worked",
+    "options": [
+      {
+        "description": "Closed Pomodoro minutes on the work clock.",
+        "display": "0m",
+        "label": "Worked",
+        "minutes": 0,
+        "value": "worked"
+      },
+      {
+        "description": "Closed Pomodoro minutes off the clock.",
+        "display": "0m",
+        "label": "Off-clock",
+        "minutes": 0,
+        "value": "off-clock"
+      },
+      {
+        "description": "Closed session minutes on both clocks. The total sums session minutes and is not occupied or free time.",
+        "display": "0m",
+        "label": "Total",
+        "minutes": 0,
+        "value": "total"
+      }
+    ],
+    "since": null,
+    "value": "worked"
+  },
+  "day_spans": [
+    {
+      "as_of": "2026-12-31T09:00:00+00:00",
+      "coverage_bp": null,
+      "date": "2026-12-31",
+      "display": {
+        "coverage": "–",
+        "gaps": "–",
+        "open": "–",
+        "span": "–",
+        "summary": "No timed Pomodoros yet on 2026-12-31.",
+        "tracked": "–"
+      },
+      "gaps": {
+        "count": 0,
+        "minutes": 0,
+        "numbered": 0
+      },
+      "quality": "ok",
+      "segments": [],
+      "span": null,
+      "state": "not_started",
+      "tracked": {
+        "minutes": 0,
+        "off_clock": 0,
+        "overlap": 0,
+        "worked": 0
+      },
+      "version": 1,
+      "warnings": []
+    }
+  ],
+  "gap_time": {
+    "by_hour": [
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 0,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 1,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 2,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 3,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 4,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 5,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 6,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 7,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 8,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 9,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 10,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 11,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 12,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 13,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 14,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 15,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 16,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 17,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 18,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 19,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 20,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 21,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 22,
+        "tracked": 0
+      },
+      {
+        "coverage_bp": null,
+        "display": {
+          "coverage": "–",
+          "gaps": "0m",
+          "tracked": "0m"
+        },
+        "gaps": 0,
+        "hour": 23,
+        "tracked": 0
+      }
+    ],
+    "by_note": [
+      {
+        "count": 0,
+        "minutes": 0,
+        "phrase": "unnoted"
+      }
+    ],
+    "by_size": [
+      {
+        "count": 0,
+        "display": "0m",
+        "key": "under_15m",
+        "label": "Under 15m",
+        "minutes": 0
+      },
+      {
+        "count": 0,
+        "display": "0m",
+        "key": "15m_to_1h",
+        "label": "15m–1h",
+        "minutes": 0
+      },
+      {
+        "count": 0,
+        "display": "0m",
+        "key": "1h_to_3h",
+        "label": "1–3h",
+        "minutes": 0
+      },
+      {
+        "count": 0,
+        "display": "0m",
+        "key": "3h_plus",
+        "label": "3h+",
+        "minutes": 0
+      }
+    ],
+    "top_gaps": []
+  },
+  "health": {
+    "homes": {
+      "ambiguous_links": 0,
+      "unfiled_links": 0,
+      "unlinked_minutes": 0,
+      "unlinked_sessions": 0,
+      "unresolved_links": 0
+    },
+    "journal": {
+      "hosts": [],
+      "malformed_lines": 0
+    },
+    "tasks": {
+      "closed_without_date": 0,
+      "invalid_dates": 0
+    }
+  },
+  "metrics": [
+    {
+      "chart": {
+        "group": "day",
+        "p25": 10,
+        "p75": 10
+      },
+      "color": "violet",
+      "definition": "Collected from sase (/commits) into the finished day's note.",
+      "direction": "neutral",
+      "id": "commits",
+      "kind": "field",
+      "label": "Commits",
+      "limits": [],
+      "origin": "custom",
+      "parameters": {
+        "collected_from": "sase",
+        "field": "commits",
+        "field_source": "frontmatter"
+      },
+      "points": [
+        {
+          "date": "2026-12-18",
+          "display": "10",
+          "end": "2026-12-18",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 11 – Dec 17 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-17",
+            "relation": "equal",
+            "start": "2026-12-11",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-19",
+          "display": "10",
+          "end": "2026-12-19",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 12 – Dec 18 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-18",
+            "relation": "equal",
+            "start": "2026-12-12",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-20",
+          "display": "10",
+          "end": "2026-12-20",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 13 – Dec 19 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-19",
+            "relation": "equal",
+            "start": "2026-12-13",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-21",
+          "display": "10",
+          "end": "2026-12-21",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 14 – Dec 20 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-20",
+            "relation": "equal",
+            "start": "2026-12-14",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-22",
+          "display": "10",
+          "end": "2026-12-22",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 15 – Dec 21 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-21",
+            "relation": "equal",
+            "start": "2026-12-15",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-23",
+          "display": "10",
+          "end": "2026-12-23",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 16 – Dec 22 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-22",
+            "relation": "equal",
+            "start": "2026-12-16",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-24",
+          "display": "10",
+          "end": "2026-12-24",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 17 – Dec 23 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-23",
+            "relation": "equal",
+            "start": "2026-12-17",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-25",
+          "display": "10",
+          "end": "2026-12-25",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 18 – Dec 24 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-24",
+            "relation": "equal",
+            "start": "2026-12-18",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-26",
+          "display": "10",
+          "end": "2026-12-26",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 19 – Dec 25 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-25",
+            "relation": "equal",
+            "start": "2026-12-19",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-27",
+          "display": "10",
+          "end": "2026-12-27",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 20 – Dec 26 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-26",
+            "relation": "equal",
+            "start": "2026-12-20",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-28",
+          "display": "10",
+          "end": "2026-12-28",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 21 – Dec 27 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-27",
+            "relation": "equal",
+            "start": "2026-12-21",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-29",
+          "display": "10",
+          "end": "2026-12-29",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 22 – Dec 28 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-28",
+            "relation": "equal",
+            "start": "2026-12-22",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-30",
+          "display": "10",
+          "end": "2026-12-30",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 10,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 10: median of Dec 23 – Dec 29 (7 of 7 days with data). This day matches it.",
+            "display": "10",
+            "end": "2026-12-29",
+            "relation": "equal",
+            "start": "2026-12-23",
+            "value": 10,
+            "words": "the same as the typical day of 10"
+          },
+          "value": 10
+        },
+        {
+          "date": "2026-12-31",
+          "display": "–",
+          "end": "2026-12-31",
+          "pending": true,
+          "provisional": true,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": null,
+          "typical": {
+            "days": 7,
+            "detail": "Typical full day 10: median of Dec 24 – Dec 30 (7 of 7 days with data). Today is still in progress, so this is context, not a pace.",
+            "display": "10",
+            "end": "2026-12-30",
+            "relation": null,
+            "start": "2026-12-24",
+            "value": 10,
+            "words": "typical full day 10"
+          },
+          "value": null
+        }
+      ],
+      "prior_points": [],
+      "since": "2026-11-23",
+      "source": "recorded",
+      "summary": {
+        "days_met": null,
+        "days_with_data": 13,
+        "delta": {
+          "display": "≈ same",
+          "sign": 0,
+          "words": "about the same as the prior selected period"
+        },
+        "headline": {
+          "display": "10",
+          "stat": "median",
+          "suffix": "/day",
+          "value": 10
+        },
+        "mean": 10,
+        "p25": 10,
+        "p75": 10,
+        "prior": {
+          "headline": {
+            "display": "10",
+            "stat": "median",
+            "suffix": "/day",
+            "value": 10
+          }
+        },
+        "total": {
+          "display": "130",
+          "value": 130
+        }
+      },
+      "unit": "count",
+      "warnings": []
+    },
+    {
+      "chart": {
+        "group": "day",
+        "p25": 6600,
+        "p75": 8150
+      },
+      "color": "violet",
+      "definition": "Collected from capacity (/percent) into the finished day's note.",
+      "direction": "neutral",
+      "id": "capacity",
+      "kind": "field",
+      "label": "Capacity",
+      "limits": [],
+      "origin": "custom",
+      "parameters": {
+        "collected_from": "capacity",
+        "field": "capacity",
+        "field_source": "frontmatter"
+      },
+      "points": [
+        {
+          "date": "2026-12-18",
+          "den": 100,
+          "detail": [
+            {
+              "display": "4",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 4
+            },
+            {
+              "display": "13m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 13
+            }
+          ],
+          "display": "68%",
+          "end": "2026-12-18",
+          "gauge": {
+            "fill": 0.68,
+            "step": 3
+          },
+          "num": 68,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6500,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 64%: median of Dec 11 – Dec 17 (7 of 7 days with data). This day is 4 points above.",
+            "display": "64%",
+            "end": "2026-12-17",
+            "relation": "above",
+            "start": "2026-12-11",
+            "value": 6400,
+            "words": "4 points above the typical day of 64%"
+          },
+          "value": 6800
+        },
+        {
+          "date": "2026-12-19",
+          "den": 100,
+          "detail": [
+            {
+              "display": "4",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 4
+            },
+            {
+              "display": "13m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 13
+            }
+          ],
+          "display": "69%",
+          "end": "2026-12-19",
+          "gauge": {
+            "fill": 0.69,
+            "step": 3
+          },
+          "num": 69,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6600,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 65%: median of Dec 12 – Dec 18 (7 of 7 days with data). This day is 4 points above.",
+            "display": "65%",
+            "end": "2026-12-18",
+            "relation": "above",
+            "start": "2026-12-12",
+            "value": 6500,
+            "words": "4 points above the typical day of 65%"
+          },
+          "value": 6900
+        },
+        {
+          "date": "2026-12-20",
+          "den": 100,
+          "detail": [
+            {
+              "display": "4",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 4
+            },
+            {
+              "display": "13m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 13
+            }
+          ],
+          "display": "70%",
+          "end": "2026-12-20",
+          "gauge": {
+            "fill": 0.7,
+            "step": 2
+          },
+          "num": 70,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6700,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 66%: median of Dec 13 – Dec 19 (7 of 7 days with data). This day is 4 points above.",
+            "display": "66%",
+            "end": "2026-12-19",
+            "relation": "above",
+            "start": "2026-12-13",
+            "value": 6600,
+            "words": "4 points above the typical day of 66%"
+          },
+          "value": 7000
+        },
+        {
+          "date": "2026-12-21",
+          "den": 100,
+          "detail": [
+            {
+              "display": "9",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 9
+            },
+            {
+              "display": "2m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 2
+            }
+          ],
+          "display": "60%",
+          "end": "2026-12-21",
+          "gauge": {
+            "fill": 0.6,
+            "step": 3
+          },
+          "num": 60,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6700,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 67%: median of Dec 14 – Dec 20 (7 of 7 days with data). This day is 7 points below.",
+            "display": "67%",
+            "end": "2026-12-20",
+            "relation": "below",
+            "start": "2026-12-14",
+            "value": 6700,
+            "words": "7 points below the typical day of 67%"
+          },
+          "value": 6000
+        },
+        {
+          "date": "2026-12-22",
+          "den": 100,
+          "detail": [
+            {
+              "display": "1",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 1
+            },
+            {
+              "display": "1h 40m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 100
+            }
+          ],
+          "display": "70%",
+          "end": "2026-12-22",
+          "gauge": {
+            "fill": 0.7,
+            "step": 2
+          },
+          "num": 70,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6800,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 67%: median of Dec 15 – Dec 21 (7 of 7 days with data). This day is 3 points above.",
+            "display": "67%",
+            "end": "2026-12-21",
+            "relation": "above",
+            "start": "2026-12-15",
+            "value": 6700,
+            "words": "3 points above the typical day of 67%"
+          },
+          "value": 7000
+        },
+        {
+          "date": "2026-12-23",
+          "den": 100,
+          "detail": [
+            {
+              "display": "0",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 0
+            }
+          ],
+          "display": "0%",
+          "end": "2026-12-23",
+          "gauge": {
+            "fill": 0.0,
+            "step": 9
+          },
+          "num": 0,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6800,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 68%: median of Dec 16 – Dec 22 (7 of 7 days with data). This day is 68 points below.",
+            "display": "68%",
+            "end": "2026-12-22",
+            "relation": "below",
+            "start": "2026-12-16",
+            "value": 6800,
+            "words": "68 points below the typical day of 68%"
+          },
+          "value": 0
+        },
+        {
+          "date": "2026-12-24",
+          "den": 100,
+          "detail": [
+            {
+              "display": "12",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 12
+            },
+            {
+              "display": "50m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 50
+            }
+          ],
+          "display": "100%",
+          "end": "2026-12-24",
+          "gauge": {
+            "fill": 1.0,
+            "step": "full"
+          },
+          "num": 100,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6900,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 68%: median of Dec 17 – Dec 23 (7 of 7 days with data). This day is 32 points above.",
+            "display": "68%",
+            "end": "2026-12-23",
+            "relation": "above",
+            "start": "2026-12-17",
+            "value": 6800,
+            "words": "32 points above the typical day of 68%"
+          },
+          "value": 10000
+        },
+        {
+          "date": "2026-12-25",
+          "detail": [
+            {
+              "display": "–",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "missing",
+              "value": null
+            }
+          ],
+          "display": "–",
+          "end": "2026-12-25",
+          "gauge": null,
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected",
+          "rolling_median": 6950,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 69%: median of Dec 18 – Dec 24 (7 of 7 days with data).",
+            "display": "69%",
+            "end": "2026-12-24",
+            "relation": null,
+            "start": "2026-12-18",
+            "value": 6900,
+            "words": "typical day 69%"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-26",
+          "den": 100,
+          "detail": [
+            {
+              "display": "50",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 50
+            },
+            {
+              "display": "6h 40m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 400
+            }
+          ],
+          "display": "104%",
+          "end": "2026-12-26",
+          "gauge": {
+            "fill": 1.0,
+            "step": "full"
+          },
+          "num": 104,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 7000,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 70%: median of Dec 19 – Dec 25 (6 of 7 days with data). This day is 34 points above.",
+            "display": "70%",
+            "end": "2026-12-25",
+            "relation": "above",
+            "start": "2026-12-19",
+            "value": 6950,
+            "words": "34 points above the typical day of 70%"
+          },
+          "value": 10400
+        },
+        {
+          "date": "2026-12-27",
+          "den": 100,
+          "detail": [
+            {
+              "display": "3",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 3
+            },
+            {
+              "display": "–",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "missing",
+              "value": null
+            }
+          ],
+          "display": "93%",
+          "end": "2026-12-27",
+          "gauge": {
+            "fill": 0.93,
+            "step": 0
+          },
+          "num": 93,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 8150,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 70%: median of Dec 20 – Dec 26 (6 of 7 days with data). This day is 23 points above.",
+            "display": "70%",
+            "end": "2026-12-26",
+            "relation": "above",
+            "start": "2026-12-20",
+            "value": 7000,
+            "words": "23 points above the typical day of 70%"
+          },
+          "value": 9300
+        },
+        {
+          "date": "2026-12-28",
+          "den": 100,
+          "detail": [
+            {
+              "display": "0",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 0
+            }
+          ],
+          "display": "66%",
+          "end": "2026-12-28",
+          "gauge": {
+            "fill": 0.66,
+            "step": 3
+          },
+          "num": 66,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 8150,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 82%: median of Dec 21 – Dec 27 (6 of 7 days with data). This day is 16 points below.",
+            "display": "82%",
+            "end": "2026-12-27",
+            "relation": "below",
+            "start": "2026-12-21",
+            "value": 8150,
+            "words": "16 points below the typical day of 82%"
+          },
+          "value": 6600
+        },
+        {
+          "date": "2026-12-29",
+          "den": 100,
+          "detail": [
+            {
+              "display": "44",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "ok",
+              "value": 44
+            },
+            {
+              "display": "2h 55m",
+              "id": "queue_minutes",
+              "label": "avg wait",
+              "quality": "ok",
+              "value": 175
+            }
+          ],
+          "display": "66%",
+          "end": "2026-12-29",
+          "gauge": {
+            "fill": 0.66,
+            "step": 3
+          },
+          "num": 66,
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 7950,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 82%: median of Dec 22 – Dec 28 (6 of 7 days with data). This day is 16 points below.",
+            "display": "82%",
+            "end": "2026-12-28",
+            "relation": "below",
+            "start": "2026-12-22",
+            "value": 8150,
+            "words": "16 points below the typical day of 82%"
+          },
+          "value": 6600
+        },
+        {
+          "date": "2026-12-30",
+          "detail": [
+            {
+              "display": "–",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "missing",
+              "value": null
+            }
+          ],
+          "display": "–",
+          "end": "2026-12-30",
+          "gauge": null,
+          "pending": true,
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": 9300,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 80%: median of Dec 23 – Dec 29 (6 of 7 days with data).",
+            "display": "80%",
+            "end": "2026-12-29",
+            "relation": null,
+            "start": "2026-12-23",
+            "value": 7950,
+            "words": "typical day 80%"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-31",
+          "detail": [
+            {
+              "display": "–",
+              "id": "agents_queued",
+              "label": "queued",
+              "quality": "missing",
+              "value": null
+            }
+          ],
+          "display": "–",
+          "end": "2026-12-31",
+          "gauge": null,
+          "pending": true,
+          "provisional": true,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": null,
+          "typical": {
+            "days": 5,
+            "detail": "Typical full day 93%: median of Dec 24 – Dec 30 (5 of 7 days with data). Today is still in progress, so this is context, not a pace.",
+            "display": "93%",
+            "end": "2026-12-30",
+            "relation": null,
+            "start": "2026-12-24",
+            "value": 9300,
+            "words": "typical full day 93%"
+          },
+          "value": null
+        }
+      ],
+      "prior_points": [],
+      "since": "2026-11-30",
+      "source": "recorded",
+      "summary": {
+        "days_met": null,
+        "days_with_data": 11,
+        "delta": {
+          "display": "▲ 8.6 pts",
+          "sign": 1,
+          "words": "up 8.6 percentage points vs the prior selected period"
+        },
+        "headline": {
+          "display": "70%",
+          "stat": "pooled",
+          "value": 6964
+        },
+        "mean": 6964,
+        "p25": 6600,
+        "p75": 8150,
+        "prior": {
+          "headline": {
+            "display": "61%",
+            "stat": "pooled",
+            "value": 6100
+          }
+        },
+        "total": null
+      },
+      "unit": "ratio",
+      "warnings": []
+    },
+    {
+      "chart": {
+        "group": "day",
+        "p25": 2,
+        "p75": 11
+      },
+      "color": "violet",
+      "definition": "Collected from capacity (/queued) into the finished day's note.",
+      "direction": "neutral",
+      "id": "agents_queued",
+      "kind": "field",
+      "label": "Agents queued",
+      "limits": [],
+      "origin": "custom",
+      "parameters": {
+        "collected_from": "capacity",
+        "field": "agents_queued",
+        "field_source": "frontmatter"
+      },
+      "points": [
+        {
+          "date": "2026-12-18",
+          "display": "4",
+          "end": "2026-12-18",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 11 – Dec 17 (7 of 7 days with data). This day matches it.",
+            "display": "4",
+            "end": "2026-12-17",
+            "relation": "equal",
+            "start": "2026-12-11",
+            "value": 4,
+            "words": "the same as the typical day of 4"
+          },
+          "value": 4
+        },
+        {
+          "date": "2026-12-19",
+          "display": "4",
+          "end": "2026-12-19",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 12 – Dec 18 (7 of 7 days with data). This day matches it.",
+            "display": "4",
+            "end": "2026-12-18",
+            "relation": "equal",
+            "start": "2026-12-12",
+            "value": 4,
+            "words": "the same as the typical day of 4"
+          },
+          "value": 4
+        },
+        {
+          "date": "2026-12-20",
+          "display": "4",
+          "end": "2026-12-20",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 13 – Dec 19 (7 of 7 days with data). This day matches it.",
+            "display": "4",
+            "end": "2026-12-19",
+            "relation": "equal",
+            "start": "2026-12-13",
+            "value": 4,
+            "words": "the same as the typical day of 4"
+          },
+          "value": 4
+        },
+        {
+          "date": "2026-12-21",
+          "display": "9",
+          "end": "2026-12-21",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 14 – Dec 20 (7 of 7 days with data). This day is 5 above.",
+            "display": "4",
+            "end": "2026-12-20",
+            "relation": "above",
+            "start": "2026-12-14",
+            "value": 4,
+            "words": "5 above the typical day of 4"
+          },
+          "value": 9
+        },
+        {
+          "date": "2026-12-22",
+          "display": "1",
+          "end": "2026-12-22",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 15 – Dec 21 (7 of 7 days with data). This day is 3 below.",
+            "display": "4",
+            "end": "2026-12-21",
+            "relation": "below",
+            "start": "2026-12-15",
+            "value": 4,
+            "words": "3 below the typical day of 4"
+          },
+          "value": 1
+        },
+        {
+          "date": "2026-12-23",
+          "display": "0",
+          "end": "2026-12-23",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 16 – Dec 22 (7 of 7 days with data). This day is 4 below.",
+            "display": "4",
+            "end": "2026-12-22",
+            "relation": "below",
+            "start": "2026-12-16",
+            "value": 4,
+            "words": "4 below the typical day of 4"
+          },
+          "value": 0
+        },
+        {
+          "date": "2026-12-24",
+          "display": "12",
+          "end": "2026-12-24",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 17 – Dec 23 (7 of 7 days with data). This day is 8 above.",
+            "display": "4",
+            "end": "2026-12-23",
+            "relation": "above",
+            "start": "2026-12-17",
+            "value": 4,
+            "words": "8 above the typical day of 4"
+          },
+          "value": 12
+        },
+        {
+          "date": "2026-12-25",
+          "display": "–",
+          "end": "2026-12-25",
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected",
+          "rolling_median": 4,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 4: median of Dec 18 – Dec 24 (7 of 7 days with data).",
+            "display": "4",
+            "end": "2026-12-24",
+            "relation": null,
+            "start": "2026-12-18",
+            "value": 4,
+            "words": "typical day 4"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-26",
+          "display": "50",
+          "end": "2026-12-26",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 7,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 4: median of Dec 19 – Dec 25 (6 of 7 days with data). This day is 46 above.",
+            "display": "4",
+            "end": "2026-12-25",
+            "relation": "above",
+            "start": "2026-12-19",
+            "value": 4,
+            "words": "46 above the typical day of 4"
+          },
+          "value": 50
+        },
+        {
+          "date": "2026-12-27",
+          "display": "3",
+          "end": "2026-12-27",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 6,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 7: median of Dec 20 – Dec 26 (6 of 7 days with data). This day is 4 below.",
+            "display": "7",
+            "end": "2026-12-26",
+            "relation": "below",
+            "start": "2026-12-20",
+            "value": 7,
+            "words": "4 below the typical day of 7"
+          },
+          "value": 3
+        },
+        {
+          "date": "2026-12-28",
+          "display": "0",
+          "end": "2026-12-28",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 2,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 6: median of Dec 21 – Dec 27 (6 of 7 days with data). This day is 6 below.",
+            "display": "6",
+            "end": "2026-12-27",
+            "relation": "below",
+            "start": "2026-12-21",
+            "value": 6,
+            "words": "6 below the typical day of 6"
+          },
+          "value": 0
+        },
+        {
+          "date": "2026-12-29",
+          "display": "44",
+          "end": "2026-12-29",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 8,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 2: median of Dec 22 – Dec 28 (6 of 7 days with data). This day is 42 above.",
+            "display": "2",
+            "end": "2026-12-28",
+            "relation": "above",
+            "start": "2026-12-22",
+            "value": 2,
+            "words": "42 above the typical day of 2"
+          },
+          "value": 44
+        },
+        {
+          "date": "2026-12-30",
+          "display": "–",
+          "end": "2026-12-30",
+          "pending": true,
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": 12,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 8: median of Dec 23 – Dec 29 (6 of 7 days with data).",
+            "display": "8",
+            "end": "2026-12-29",
+            "relation": null,
+            "start": "2026-12-23",
+            "value": 8,
+            "words": "typical day 8"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-31",
+          "display": "–",
+          "end": "2026-12-31",
+          "pending": true,
+          "provisional": true,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": null,
+          "typical": {
+            "days": 5,
+            "detail": "Typical full day 12: median of Dec 24 – Dec 30 (5 of 7 days with data). Today is still in progress, so this is context, not a pace.",
+            "display": "12",
+            "end": "2026-12-30",
+            "relation": null,
+            "start": "2026-12-24",
+            "value": 12,
+            "words": "typical full day 12"
+          },
+          "value": null
+        }
+      ],
+      "prior_points": [],
+      "since": "2026-11-30",
+      "source": "recorded",
+      "summary": {
+        "days_met": null,
+        "days_with_data": 11,
+        "delta": {
+          "display": "≈ same",
+          "sign": 0,
+          "words": "about the same as the prior selected period"
+        },
+        "headline": {
+          "display": "4",
+          "stat": "median",
+          "suffix": "/day",
+          "value": 4
+        },
+        "mean": 12,
+        "p25": 2,
+        "p75": 11,
+        "prior": {
+          "headline": {
+            "display": "4",
+            "stat": "median",
+            "suffix": "/day",
+            "value": 4
+          }
+        },
+        "total": {
+          "display": "131",
+          "value": 131
+        }
+      },
+      "unit": "count",
+      "warnings": []
+    },
+    {
+      "chart": {
+        "group": "day",
+        "p25": 28,
+        "p75": 475
+      },
+      "color": "violet",
+      "definition": "Collected from capacity (/queue_minutes) into the finished day's note.",
+      "direction": "neutral",
+      "id": "queue_minutes",
+      "kind": "field",
+      "label": "Queue minutes",
+      "limits": [],
+      "origin": "custom",
+      "parameters": {
+        "collected_from": "capacity",
+        "field": "queue_minutes",
+        "field_source": "frontmatter"
+      },
+      "points": [
+        {
+          "date": "2026-12-18",
+          "display": "50m",
+          "end": "2026-12-18",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 11 – Dec 17 (7 of 7 days with data). This day matches it.",
+            "display": "50m",
+            "end": "2026-12-17",
+            "relation": "equal",
+            "start": "2026-12-11",
+            "value": 50,
+            "words": "the same as the typical day of 50m"
+          },
+          "value": 50
+        },
+        {
+          "date": "2026-12-19",
+          "display": "50m",
+          "end": "2026-12-19",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 12 – Dec 18 (7 of 7 days with data). This day matches it.",
+            "display": "50m",
+            "end": "2026-12-18",
+            "relation": "equal",
+            "start": "2026-12-12",
+            "value": 50,
+            "words": "the same as the typical day of 50m"
+          },
+          "value": 50
+        },
+        {
+          "date": "2026-12-20",
+          "display": "50m",
+          "end": "2026-12-20",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 13 – Dec 19 (7 of 7 days with data). This day matches it.",
+            "display": "50m",
+            "end": "2026-12-19",
+            "relation": "equal",
+            "start": "2026-12-13",
+            "value": 50,
+            "words": "the same as the typical day of 50m"
+          },
+          "value": 50
+        },
+        {
+          "date": "2026-12-21",
+          "display": "20m",
+          "end": "2026-12-21",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 14 – Dec 20 (7 of 7 days with data). This day is 30m below.",
+            "display": "50m",
+            "end": "2026-12-20",
+            "relation": "below",
+            "start": "2026-12-14",
+            "value": 50,
+            "words": "30m below the typical day of 50m"
+          },
+          "value": 20
+        },
+        {
+          "date": "2026-12-22",
+          "display": "1h 40m",
+          "end": "2026-12-22",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 15 – Dec 21 (7 of 7 days with data). This day is 50m above.",
+            "display": "50m",
+            "end": "2026-12-21",
+            "relation": "above",
+            "start": "2026-12-15",
+            "value": 50,
+            "words": "50m above the typical day of 50m"
+          },
+          "value": 100
+        },
+        {
+          "date": "2026-12-23",
+          "display": "0m",
+          "end": "2026-12-23",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 16 – Dec 22 (7 of 7 days with data). This day is 50m below.",
+            "display": "50m",
+            "end": "2026-12-22",
+            "relation": "below",
+            "start": "2026-12-16",
+            "value": 50,
+            "words": "50m below the typical day of 50m"
+          },
+          "value": 0
+        },
+        {
+          "date": "2026-12-24",
+          "display": "10h 00m",
+          "end": "2026-12-24",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 17 – Dec 23 (7 of 7 days with data). This day is 9h 10m above.",
+            "display": "50m",
+            "end": "2026-12-23",
+            "relation": "above",
+            "start": "2026-12-17",
+            "value": 50,
+            "words": "9h 10m above the typical day of 50m"
+          },
+          "value": 600
+        },
+        {
+          "date": "2026-12-25",
+          "display": "–",
+          "end": "2026-12-25",
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected",
+          "rolling_median": 50,
+          "typical": {
+            "days": 7,
+            "detail": "Typical day 50m: median of Dec 18 – Dec 24 (7 of 7 days with data).",
+            "display": "50m",
+            "end": "2026-12-24",
+            "relation": null,
+            "start": "2026-12-18",
+            "value": 50,
+            "words": "typical day 50m"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-26",
+          "display": "333h 20m",
+          "end": "2026-12-26",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 75,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 50m: median of Dec 19 – Dec 25 (6 of 7 days with data). This day is 332h 30m above.",
+            "display": "50m",
+            "end": "2026-12-25",
+            "relation": "above",
+            "start": "2026-12-19",
+            "value": 50,
+            "words": "332h 30m above the typical day of 50m"
+          },
+          "value": 20000
+        },
+        {
+          "date": "2026-12-27",
+          "display": "–",
+          "end": "2026-12-27",
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected",
+          "rolling_median": 100,
+          "typical": {
+            "days": 6,
+            "detail": "Typical day 1h 15m: median of Dec 20 – Dec 26 (6 of 7 days with data).",
+            "display": "1h 15m",
+            "end": "2026-12-26",
+            "relation": null,
+            "start": "2026-12-20",
+            "value": 75,
+            "words": "typical day 1h 15m"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-28",
+          "display": "0m",
+          "end": "2026-12-28",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 100,
+          "typical": {
+            "days": 5,
+            "detail": "Typical day 1h 40m: median of Dec 21 – Dec 27 (5 of 7 days with data). This day is 1h 40m below.",
+            "display": "1h 40m",
+            "end": "2026-12-27",
+            "relation": "below",
+            "start": "2026-12-21",
+            "value": 100,
+            "words": "1h 40m below the typical day of 1h 40m"
+          },
+          "value": 0
+        },
+        {
+          "date": "2026-12-29",
+          "display": "128h 00m",
+          "end": "2026-12-29",
+          "provisional": false,
+          "quality": "ok",
+          "rolling_median": 600,
+          "typical": {
+            "days": 5,
+            "detail": "Typical day 1h 40m: median of Dec 22 – Dec 28 (5 of 7 days with data). This day is 126h 20m above.",
+            "display": "1h 40m",
+            "end": "2026-12-28",
+            "relation": "above",
+            "start": "2026-12-22",
+            "value": 100,
+            "words": "126h 20m above the typical day of 1h 40m"
+          },
+          "value": 7680
+        },
+        {
+          "date": "2026-12-30",
+          "display": "–",
+          "end": "2026-12-30",
+          "pending": true,
+          "provisional": false,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": 4140,
+          "typical": {
+            "days": 5,
+            "detail": "Typical day 10h 00m: median of Dec 23 – Dec 29 (5 of 7 days with data).",
+            "display": "10h 00m",
+            "end": "2026-12-29",
+            "relation": null,
+            "start": "2026-12-23",
+            "value": 600,
+            "words": "typical day 10h 00m"
+          },
+          "value": null
+        },
+        {
+          "date": "2026-12-31",
+          "display": "–",
+          "end": "2026-12-31",
+          "pending": true,
+          "provisional": true,
+          "quality": "missing",
+          "reason": "not collected yet",
+          "rolling_median": null,
+          "typical": {
+            "days": 4,
+            "detail": "Typical full day 69h 00m: median of Dec 24 – Dec 30 (4 of 7 days with data). Today is still in progress, so this is context, not a pace.",
+            "display": "69h 00m",
+            "end": "2026-12-30",
+            "relation": null,
+            "start": "2026-12-24",
+            "value": 4140,
+            "words": "typical full day 69h 00m"
+          },
+          "value": null
+        }
+      ],
+      "prior_points": [],
+      "since": "2026-11-30",
+      "source": "recorded",
+      "summary": {
+        "days_met": null,
+        "days_with_data": 10,
+        "delta": {
+          "display": "≈ same",
+          "sign": 0,
+          "words": "about the same as the prior selected period"
+        },
+        "headline": {
+          "display": "50m",
+          "stat": "median",
+          "suffix": "/day",
+          "value": 50
+        },
+        "mean": 2855,
+        "p25": 28,
+        "p75": 475,
+        "prior": {
+          "headline": {
+            "display": "50m",
+            "stat": "median",
+            "suffix": "/day",
+            "value": 50
+          }
+        },
+        "total": {
+          "display": "475h 50m",
+          "value": 28550
+        }
+      },
+      "unit": "minutes",
+      "warnings": []
+    }
+  ],
+  "numbers": [
+    {
+      "collected": true,
+      "id": "commits",
+      "label": "Commits"
+    },
+    {
+      "collected": true,
+      "id": "capacity",
+      "kind": "percent",
+      "label": "Capacity"
+    }
+  ],
+  "ok": true,
+  "range": {
+    "days": 13,
+    "end": "2026-12-30",
+    "group": "day",
+    "includes_today": true,
+    "label": "Dec 18 – Dec 30",
+    "offset": 0,
+    "prior": {
+      "end": "2026-12-17",
+      "label": "Dec 5 – Dec 17",
+      "start": "2026-12-05"
+    },
+    "start": "2026-12-18"
+  },
+  "schema_version": 1,
+  "today": "2026-12-31",
+  "warnings": []
+}

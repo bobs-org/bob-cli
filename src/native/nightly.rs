@@ -23,7 +23,7 @@ use super::{
 /// What every step may use.
 struct StepInput {
     child_env: ChildEnv,
-    /// What the daily-number sources said before the lock was taken.
+    /// What the daily-tally sources said before the lock was taken.
     numbers: PreparedNumbers,
 }
 
@@ -42,8 +42,8 @@ const STEPS: &[Step] = &[
         run: run_vault_sync_step,
     },
     Step {
-        name: "daily numbers",
-        blurb: "Write collected numbers into finished days' notes",
+        name: "daily tallies",
+        blurb: "Write collected tallies into finished days' notes",
         run: run_daily_numbers_step,
     },
     Step {
@@ -186,14 +186,14 @@ pub(crate) fn help_text() -> String {
     "\
 usage: bob nightly
 
-Run the nightly Bob maintenance path. The command runs the daily-number
-sources, acquires the shared lock, and then runs `vault-sync`, `daily numbers`, `task archive`, `prose notes`, `period notes`, `areas`, `projects`, `notebooks`, `albums`, `records`, and `vault-sync` in order.
+Run the nightly Bob maintenance path. The command runs the daily-tally
+sources, acquires the shared lock, and then runs `vault-sync`, `daily tallies`, `task archive`, `prose notes`, `period notes`, `areas`, `projects`, `notebooks`, `albums`, `records`, and `vault-sync` in order.
 
 workflow:
-  1. run the sources that supply daily numbers (when configured on this host)
+  1. run the sources that supply daily tallies (when configured on this host)
   2. acquire the shared Bob maintenance lock
   3. run vault-sync against the vault
-  4. write collected numbers into finished days' notes (one scoped commit when any changed)
+  4. write collected tallies into finished days' notes (one scoped commit when any changed)
   5. run task archive against the vault
   6. report prose notes that need formatting (write nothing)
   7. report period-note problems (write nothing)
@@ -205,7 +205,7 @@ workflow:
   13. run vault-sync against the vault
 
 environment:
-  BOB_CONFIG_FILE                exact Bob config file, which names the daily numbers
+  BOB_CONFIG_FILE                exact Bob config file, which names the daily tallies
   BOB_DIR                        Bob vault root; defaults to ~/bob
   BOB_NOW                        override the date used by wrapped commands
   BOB_VAULT_SYNC_LOCK_FILE       override the shared lock path

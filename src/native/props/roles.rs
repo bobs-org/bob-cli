@@ -109,14 +109,14 @@ pub(crate) struct PropertyRole {
     pub(crate) diagnostic: Option<String>,
 }
 
-/// Why a collected number is read-only on one day note.
+/// Why a collected tally is read-only on one day note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CollectedNumber {
     pub(crate) source: String,
     pub(crate) day: NaiveDate,
 }
 
-/// Whether `key` already has a meaning on a daily note, so a daily number may
+/// Whether `key` already has a meaning on a daily note, so a daily tally may
 /// not take it as its property name: keys Bob owns there, the keys the daily
 /// template and Obsidian write, and keys Bob reads from any note.
 pub(crate) fn day_property_has_meaning(key: &str) -> bool {
@@ -158,7 +158,7 @@ pub(crate) struct RoleContext {
     /// Reference task ownership is local evidence from the managed embed or
     /// legacy `^ref` tracker; this deliberately does not trigger a library walk.
     pub(crate) reference_has_task: bool,
-    /// Daily numbers `bob stats collect` owns on this day note, by property.
+    /// Daily tallies `bob stats collect` owns on this day note, by property.
     pub(crate) collected_numbers: BTreeMap<String, CollectedNumber>,
     /// Any nonempty diagnostic makes writes unsafe until discovery succeeds.
     pub(crate) diagnostics: Vec<String>,

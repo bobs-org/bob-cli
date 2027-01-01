@@ -24,39 +24,39 @@ machine, %sase:auto); Capture; Capture Alias (sigil alias); Capture Panel; Chapt
 (chapter); Command Chip (run chip, bob-run); Command Mode (Bob Command Mode, command
 sheet); Conflict (sync conflict, set-aside change, set aside); Conflict Card
 (bob-conflicts, conflicts card); Copy Chip (chip, copy card fence, bob-copy); Daily
-Headline (day headline) [superseded]; Day and Period Card (intentions card, intention
-card, day card, period card); Day Strip (day stats); Event Ack (ack, unacked, event
-acknowledgement, gcal ack); Event Task (event row, calendar task); Gap Note (noted gap,
-gap annotation); Gap Time (untracked time); Gmail Task (gmail task, email task); Inbox
-File (inbox note); Intention (daily intentions, weekly intentions); Keep Streak (keeps);
-Leaf Project; Link Walk (n walk, links walk, sibling walk); Mac Menu Bar Pomodoro
-Indicator (mac pom); Merged Pomodoro (merged pomodoro, composite pomodoro, base type);
-Morning GTD Review Footer (review footer); Nested Block ID (local block ID, req ID, note
-ID); Note Bullet (task note, loose note, drawer note); Note Queue (queued change,
-enrolled machine); Notebook (notebook note); Notebook Card (notebook title card);
-Occurrence Chain (recurring chain); Off-Clock Pomodoro (off-clock session, untracked
-pomodoro, untracked session); Period Note (weekly note, quarterly note, yearly note,
-all\_time); Pomodoro; Project Card; Project Note (prj note); Project Note Capture
-(project capture, project-note capture); Project Task (prj task); Property Card (card
-family); Prose Album (zettel album, zettel record, beat); Prose Card (prose title card);
-Prose Note (prose note, article note); Prose Snapshot (prose version, reading copy);
-Question Task (question, answer bullet); Recipe (recurring recipe); Record (recurring
-occurrence record); Record Card (record sheet); Record Link; Record Note; Ref Card
-(reference card, ref title card); Ref Panel (Bob Refs, refs panel); Reference Note (ref
-note); Reference Task (ref task); Root Album (root album); Root Card (vault root card,
-vault root); Root Note; Root Parent; Rotten Log (keep log); Route Scope (capture type
-filter, digit scope, scope digit); SASE Block (sase block, sase fence, sase code block);
-Schedule Log; Snoozed Task (snooze, snoozed row, later-today task); Standing Task
-(standing bug, standing bead); Stats Dash (dash\_stats); Stats Strip (period strip, week
-strip, quarter strip, year strip); Successor Offer; Task Chip (add chip); Task Decay
-(decay, decay ladder, decay card, step down); Task Dependency Link (task dep link, dep
-link); Task Drawer (drawer); Task Freshness (freshness); Task Link (task block link);
-Task Mention (mention, text mention); Task Merge; Task Relation (relation, LINKS line,
-LINKED FROM line); Task Requirement (req, task req); Task Split; Task Successor
-(successor); Task Template (named template); Task TODO (TODO marker, TODO pill,
-unfinished TODO); Task Type (type, theme, pomodoro theme, pomodoro-theme); Today Walk (t
-walk, today bracket walk); Took Panel (Took card); Top-Level Project (top project);
-Track Card (track title card); Walker Footer (walk footer, lane footer, links footer,
-bank footer); Work Log
+Headline (day headline) [superseded]; Daily Tally (tally, custom daily stat); Day and
+Period Card (intentions card, intention card, day card, period card); Day Strip (day
+stats); Event Ack (ack, unacked, event acknowledgement, gcal ack); Event Task (event
+row, calendar task); Gap Note (noted gap, gap annotation); Gap Time (untracked time);
+Gmail Task (gmail task, email task); Inbox File (inbox note); Intention (daily
+intentions, weekly intentions); Keep Streak (keeps); Leaf Project; Link Walk (n walk,
+links walk, sibling walk); Mac Menu Bar Pomodoro Indicator (mac pom); Merged Pomodoro
+(merged pomodoro, composite pomodoro, base type); Morning GTD Review Footer (review
+footer); Nested Block ID (local block ID, req ID, note ID); Note Bullet (task note,
+loose note, drawer note); Note Queue (queued change, enrolled machine); Notebook
+(notebook note); Notebook Card (notebook title card); Occurrence Chain (recurring
+chain); Off-Clock Pomodoro (off-clock session, untracked pomodoro, untracked session);
+Period Note (weekly note, quarterly note, yearly note, all\_time); Pomodoro; Project
+Card; Project Note (prj note); Project Note Capture (project capture, project-note
+capture); Project Task (prj task); Property Card (card family); Prose Album (zettel
+album, zettel record, beat); Prose Card (prose title card); Prose Note (prose note,
+article note); Prose Snapshot (prose version, reading copy); Question Task (question,
+answer bullet); Recipe (recurring recipe); Record (recurring occurrence record); Record
+Card (record sheet); Record Link; Record Note; Ref Card (reference card, ref title
+card); Ref Panel (Bob Refs, refs panel); Reference Note (ref note); Reference Task (ref
+task); Root Album (root album); Root Card (vault root card, vault root); Root Note; Root
+Parent; Rotten Log (keep log); Route Scope (capture type filter, digit scope, scope
+digit); SASE Block (sase block, sase fence, sase code block); Schedule Log; Snoozed Task
+(snooze, snoozed row, later-today task); Standing Task (standing bug, standing bead);
+Stats Dash (dash\_stats); Stats Strip (period strip, week strip, quarter strip, year
+strip); Successor Offer; Task Chip (add chip); Task Decay (decay, decay ladder, decay
+card, step down); Task Dependency Link (task dep link, dep link); Task Drawer (drawer);
+Task Freshness (freshness); Task Link (task block link); Task Mention (mention, text
+mention); Task Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task
+Requirement (req, task req); Task Split; Task Successor (successor); Task Template
+(named template); Task TODO (TODO marker, TODO pill, unfinished TODO); Task Type (type,
+theme, pomodoro theme, pomodoro-theme); Today Walk (t walk, today bracket walk); Took
+Panel (Took card); Top-Level Project (top project); Track Card (track title card);
+Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
 
 <!-- /sase:strands -->

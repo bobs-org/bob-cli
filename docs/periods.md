@@ -587,7 +587,7 @@ The schema-1 JSON object has these top-level members:
 | `note` | Period-note path, existence, instruction version, review state, intentions, summary, summary state, reflection lead, and legacy-compatible Headline |
 | `links` | Parent, previous, and next note ids, paths, and labels |
 | `facts` | Visible Day-strip facts in `worked`, `reviewed`, `done`, `created`, `review_closed`, `gaps` order |
-| `numbers` | [Daily numbers](#daily-numbers-in-a-period) added up over the period; left out when none are configured |
+| `numbers` | [Daily tallies](#daily-tallies-in-a-period) over the period; left out when none are configured |
 | `lanes` | Worked root-parent and type parts, with labels, minutes, displays, shares, and a type-fold flag |
 | `charts` | Schema-1 Roots and Types series plus Gap Time's `when` payload |
 | `columns` | Render-ready strip columns: seven days for a week, weeks for a quarter/year, and quarters for all time; rows add `intentions`, `summary`, `summary_state`, `reflection_lead`, and projected `headline` |
@@ -621,12 +621,14 @@ lengths differ. Both `words` and `detail` say when scaling occurs. The
 for current periods. All time has no typical value. `review_closed` has no
 typical line.
 
-### Daily numbers in a period
+<a id="daily-numbers-in-a-period"></a>
 
-`numbers` adds up each [daily number](stats.md#daily-numbers) over the period, in
-`stats.numbers` order. Bob works the totals out on every read and never writes
-one into a note. The six facts do not change. The list is left out when no
-number is configured, when `stats.hide` hides them all, and for a future period.
+### Daily tallies in a period
+
+`numbers` gives each [daily tally](stats.md#daily-tallies) over the period, in
+`stats.numbers` order. A count is the sum of its days and a percent is their
+mean. Bob works both out on every read and never writes one into a note. The
+six facts do not change. The list is left out when no tally is configured, when `stats.hide` hides them all, and for a future period.
 
 ```json
 {
@@ -647,8 +649,8 @@ number is configured, when `stats.hide` hides them all, and for a future period.
 
 | Member | Meaning |
 | --- | --- |
-| `value`, `display` | The sum of the finished days that have a value. Null and `–` when none do, never `0`. |
-| `coverage` | `want` counts finished days since tracking began, without a [pending](stats.md#numbers-in-reports) day. `have` counts those with a value. A finished day without a note is wanted and not present. |
+| `value`, `display` | The sum of the finished days that have a value, or their mean for a percent. Null and `–` when none do, never `0`. |
+| `coverage` | `want` counts finished days since tracking began, without a [pending](stats.md#tallies-in-reports) day. `have` counts those with a value. A finished day without a note is wanted and not present. |
 | `quality` | `ok` when every wanted day is present, `partial` when some are, `missing` when none are, and `not_tracked` before tracking began. |
 | `through` | The last day counted, while the period is open or its last day is pending. |
 | `since` | The day tracking began, when that is after the period started. |
@@ -656,20 +658,47 @@ number is configured, when `stats.hide` hides them all, and for a future period.
 | `typical` | The same shape as a fact's, or null without a fair comparison. |
 | `bars` | One entry per day of a week, week of a quarter, quarter of a year, or year of all time. A bar whose only tracked days are pending has `pending: true`. A future bar has `quality: "not_tracked"`. |
 
-Today is never added up, even when a number typed by hand is already there.
+Today never counts, even when a tally typed by hand is already there.
 
-Numbers are compared more strictly than facts. An earlier period counts only
+A percent tally adds three members. A count with details adds only `detail`.
+
+```json
+{
+  "id": "capacity",
+  "value": 66,
+  "display": "66%",
+  "kind": "percent",
+  "gauge": { "fill": 0.66, "step": 3 },
+  "detail": [
+    { "id": "agents_queued", "label": "queued", "value": 44, "display": "44", "quality": "ok" },
+    { "id": "queue_minutes", "label": "avg wait", "value": 175, "display": "2h 55m", "quality": "ok" }
+  ]
+}
+```
+
+- `value` is the displayed whole percent, here and on each bar. Every bar has its
+  own `gauge`. A bar is the mean of its own days, and the period is the mean of all
+  its days, never of its bars.
+- `gauge` is the same as on a [Stats point](stats.md#tallies-in-reports), drawn
+  from the unrounded mean.
+- `detail` totals the line over the period. A [`per`](stats.md#tally-details)
+  entry divides two totals over the days that have both, and its `quality` is
+  `partial` when a day is missing one.
+
+Tallies are compared more strictly than facts. An earlier period counts only
 when every one of its days has a value, and at least two must count. A closed
 period gets a `typical` only when it is complete too. An open period gets one
-without a `relation` while none of its days are blank.
+without a `relation` while none of its days are blank. Percents are compared as
+displayed, in points, and are not scaled to another period's length.
 
-Human output prints one Numbers group under the facts, with any gap beside the
-value:
+Human output prints one Tallies group under the facts, with any details and any
+gap beside the value:
 
 ```text { .no-copy }
-Numbers
-  Commits  612  6 of 7 days
-  Plans    204  12 above the typical week of 192
+Tallies
+  Commits   612  6 of 7 days
+  Plans     204  12 above the typical week of 192
+  Capacity  66%  44 queued · 2h 55m avg wait
 ```
 
 ### Lanes, charts, and rows
@@ -926,11 +955,11 @@ order:
   `show`; the Coverage row follows Gaps and uses its pooled `coverage`
   hint. The existing top-level `facts.coverage` remains logged-day/range
   coverage. Hiding Gaps omits both new rows and the `top_gaps` evidence.
-  Configured daily numbers add one `Numbers` line with any gap in
-  parentheses, such as `Commits 612 (6 of 7 days)`. Today's brief gives
-  yesterday's numbers instead, labeled with that date. JSON: `facts.numbers`
+  Configured daily tallies add one `Tallies` line with any details and gap
+  in parentheses, such as `Commits 612 (6 of 7 days)`. Today's brief gives
+  yesterday's tallies instead, labeled with that date. JSON: `facts.numbers`
   with `label`, `rows` (`label`, `display`, `notes`), and a day's `date`.
-  Numbers that were not tracked yet are left out.
+  Tallies that were not tracked yet are left out.
 5. **Time**: for a day, time by root parent with top tasks and
    correctly split linked minutes over the one-day span. For a
    week, each root parent at or above 5% of Worked with its display

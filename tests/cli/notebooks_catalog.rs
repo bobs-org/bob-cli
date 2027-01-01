@@ -1151,7 +1151,7 @@ fn nightly_has_eleven_ordered_steps_and_syncs_catalogs_once() {
         &out,
         &[
             "step 1/11 · vault-sync",
-            "step 2/11 · daily numbers — Write collected numbers into finished days' notes",
+            "step 2/11 · daily tallies — Write collected tallies into finished days' notes",
             "step 3/11 · task archive",
             "step 4/11 · prose notes",
             "step 5/11 · period notes",

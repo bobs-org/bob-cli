@@ -549,7 +549,7 @@ Run 'bob pomodoro <command> --help' for more information on a command.";
 const STATS_MEMBERS: &[Member] = &[
     Member {
         name: "collect",
-        about: "Collect daily numbers into finished days' notes",
+        about: "Collect daily tallies into finished days' notes",
         leaf: Leaf {
             native_command: NativeCommand::StatsCollect,
             script_command: None,
@@ -591,7 +591,7 @@ Examples:
   bob stats show worked -c     Detail chart for Worked, with prior ticks
   bob stats show -a -f json    Every visible metric as one JSON object
   bob stats metrics            The metric catalog
-  bob stats collect -n         Preview collecting the daily numbers
+  bob stats collect -n         Preview collecting the daily tallies
 
 See docs/stats.md for the catalog, JSON contract, and display rules.
 Run 'bob stats <command> --help' for more information on a command.";
@@ -1901,7 +1901,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "nightly",
-        about: "Run nightly maintenance: vault-sync, daily numbers, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync",
+        about: "Run nightly maintenance: vault-sync, daily tallies, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync",
         section: Section::Vault,
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Nightly,

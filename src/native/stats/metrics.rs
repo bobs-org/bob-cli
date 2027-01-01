@@ -1385,7 +1385,15 @@ fn evaluate_fields(
             let note = index.daily_notes.get(date);
             let raw =
                 note.and_then(|note| selected_field(note, field, *source));
-            let value = raw.and_then(|raw| parse_field_value(raw, metric.unit));
+            // A percent is kept as a share of 100, so days pool to a mean.
+            let percent = raw
+                .filter(|_| metric.unit == MetricUnit::Ratio)
+                .and_then(|raw| parse_nonnegative_integer(raw.trim()))
+                .filter(|percent| percent.checked_mul(100).is_some());
+            let value = match percent {
+                Some(percent) => Some(percent * 100),
+                None => raw.and_then(|raw| parse_field_value(raw, metric.unit)),
+            };
             let collected = metric.collected_from.is_some();
             // A day is collected the night after it ends, and only when it
             // has a note.
@@ -1398,7 +1406,10 @@ fn evaluate_fields(
                 _ if pending => Some("not collected yet".to_string()),
                 (None, Some(raw), _) => Some(format!(
                     "field {field:?} has invalid {} value {raw:?}",
-                    unit_name(metric.unit)
+                    match metric.unit {
+                        MetricUnit::Ratio => "percent",
+                        unit => unit_name(unit),
+                    }
                 )),
                 (None, None, None) => Some("no daily note".to_string()),
                 (None, None, Some(_)) if collected => {
@@ -1418,8 +1429,8 @@ fn evaluate_fields(
                 ..daily(
                     *date,
                     value,
-                    None,
-                    None,
+                    percent,
+                    percent.map(|_| 100),
                     quality,
                     reason,
                     provisional,

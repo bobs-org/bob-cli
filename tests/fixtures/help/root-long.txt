@@ -37,7 +37,7 @@ Vault:
   areas        Inspect or maintain area notes
   attachments  Copy files into the vault and show where copies came from
   conflicts    List changes that vault sync set aside and tasks that got lost
-  nightly      Run nightly maintenance: vault-sync, daily numbers, task archive,
+  nightly      Run nightly maintenance: vault-sync, daily tallies, task archive,
                prose notes, period notes, areas, projects, notebooks, albums,
                records, vault-sync
   notebooks    Inspect or maintain notebook notes

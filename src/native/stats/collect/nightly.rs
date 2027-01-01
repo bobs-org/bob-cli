@@ -1,4 +1,4 @@
-//! The two halves of the nightly `daily numbers` step: sources run before
+//! The two halves of the nightly `daily tallies` step: sources run before
 //! `bob nightly` takes the maintenance lock, and the write runs under it.
 
 use std::path::Path;
@@ -58,14 +58,14 @@ pub(crate) fn prepare_nightly(vault: &Path) -> PreparedNumbers {
     }
     if config.numbers.collected().next().is_none() {
         return PreparedNumbers::Skip(
-            "no collected numbers are configured".to_string(),
+            "no collected tallies are configured".to_string(),
         );
     }
     let today = bob_env::current_datetime().date();
     let plans = days::choose(vault, &config, Window::Nightly, today);
     if !plans.is_empty() {
         println!();
-        println!("Collecting daily numbers before taking the lock");
+        println!("Collecting daily tallies before taking the lock");
     }
     let collected = collect(&config, &plans, |source, date| {
         println!("  {date} from {source}");
@@ -165,17 +165,17 @@ fn late_days(
                 .numbers
                 .collected()
                 .filter(|(number, _)| day.wanted.contains(&number.id))
-                .map(|(number, origin)| NumberOutcome {
-                    id: number.id.clone(),
-                    label: number.label.clone(),
-                    source: origin.source.clone(),
-                    before: None,
-                    after: None,
-                    status: Status::TooLate,
-                    reason: Some(
-                        "the note arrived after the sources ran; the next run fills it"
-                            .to_string(),
-                    ),
+                .map(|(number, origin)| {
+                    NumberOutcome::new(
+                        number,
+                        &origin.source,
+                        (None, None),
+                        Status::TooLate,
+                        Some(
+                            "the note arrived after the sources ran; the next run fills it"
+                                .to_string(),
+                        ),
+                    )
                 })
                 .collect(),
         })

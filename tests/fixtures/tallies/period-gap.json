@@ -1,0 +1,1025 @@
+{
+  "charts": {
+    "roots": {
+      "dimension": "root_parent",
+      "limit": 5,
+      "series": []
+    },
+    "types": {
+      "policy": "components",
+      "series": []
+    },
+    "version": 1,
+    "when": {
+      "axis": {
+        "end": 840,
+        "start": 480
+      },
+      "kind": "weave",
+      "rows": [
+        {
+          "date": "2026-12-21",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Mon Dec 21",
+          "path": "2026/20261221.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-22",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Tue 22",
+          "path": "2026/20261222.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-23",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Wed 23",
+          "path": "2026/20261223.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-24",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Thu 24",
+          "path": "2026/20261224.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-25",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Fri 25",
+          "path": "2026/20261225.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-26",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Sat 26",
+          "path": "2026/20261226.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-27",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Sun 27",
+          "path": "2026/20261227.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        }
+      ]
+    }
+  },
+  "children": [
+    {
+      "caption": "Mon 21",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-21",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-21",
+      "intentions": [],
+      "kind": "day",
+      "label": "Mon Dec 21",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261221.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-21",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Tue 22",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-22",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-22",
+      "intentions": [],
+      "kind": "day",
+      "label": "Tue 22",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261222.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-22",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Wed 23",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-23",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-23",
+      "intentions": [],
+      "kind": "day",
+      "label": "Wed 23",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261223.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-23",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Thu 24",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-24",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-24",
+      "intentions": [],
+      "kind": "day",
+      "label": "Thu 24",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261224.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-24",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Fri 25",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-25",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-25",
+      "intentions": [],
+      "kind": "day",
+      "label": "Fri 25",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261225.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-25",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Sat 26",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-26",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-26",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sat 26",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261226.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-26",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Sun 27",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-27",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-27",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sun 27",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261227.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-27",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    }
+  ],
+  "columns": [
+    {
+      "caption": "Mon 21",
+      "end": "2026-12-21",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-21",
+      "intentions": [],
+      "kind": "day",
+      "label": "Mon Dec 21",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261221.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-21",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Tue 22",
+      "end": "2026-12-22",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-22",
+      "intentions": [],
+      "kind": "day",
+      "label": "Tue 22",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261222.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-22",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Wed 23",
+      "end": "2026-12-23",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-23",
+      "intentions": [],
+      "kind": "day",
+      "label": "Wed 23",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261223.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-23",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Thu 24",
+      "end": "2026-12-24",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-24",
+      "intentions": [],
+      "kind": "day",
+      "label": "Thu 24",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261224.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-24",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Fri 25",
+      "end": "2026-12-25",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-25",
+      "intentions": [],
+      "kind": "day",
+      "label": "Fri 25",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261225.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-25",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Sat 26",
+      "end": "2026-12-26",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-26",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sat 26",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261226.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-26",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Sun 27",
+      "end": "2026-12-27",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-27",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sun 27",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261227.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-27",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    }
+  ],
+  "facts": [
+    {
+      "display": "–",
+      "label": "Worked",
+      "metric": "worked",
+      "quality": "missing",
+      "so_far": false,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "minutes",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Reviewed",
+      "metric": "reviewed",
+      "quality": "not_tracked",
+      "so_far": false,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Done",
+      "metric": "done",
+      "quality": "missing",
+      "so_far": false,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Created",
+      "metric": "created",
+      "quality": "missing",
+      "so_far": false,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Review closed",
+      "metric": "review_closed",
+      "of": 0,
+      "quality": "missing",
+      "so_far": false,
+      "typical": null,
+      "unit": "days",
+      "value": null
+    },
+    {
+      "coverage": {
+        "display": "–",
+        "value_bp": null
+      },
+      "display": "–",
+      "label": "Gaps",
+      "metric": "gaps",
+      "quality": "missing",
+      "so_far": false,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "minutes",
+      "value": null
+    }
+  ],
+  "generated_at": "2026-12-31T09:00:00",
+  "groups": [],
+  "homes": {},
+  "lanes": {
+    "root_parent": [],
+    "theme": [],
+    "types_folded": false
+  },
+  "links": {
+    "next": {
+      "exists": false,
+      "id": "2026-W53",
+      "label": "W53 ›",
+      "path": "2026/2026-W53.md"
+    },
+    "parent": {
+      "exists": false,
+      "id": "2026-Q4",
+      "label": "↑ 2026-Q4",
+      "path": "2026/2026-Q4.md"
+    },
+    "prev": {
+      "exists": false,
+      "id": "2026-W51",
+      "label": "‹ W51",
+      "path": "2026/2026-W51.md"
+    }
+  },
+  "note": {
+    "exists": false,
+    "instructions_version": null,
+    "path": "2026/2026-W52.md",
+    "review": {
+      "headline": null,
+      "intentions": [],
+      "reflection_lead": null,
+      "state": "empty",
+      "summary": null,
+      "summary_state": "empty"
+    }
+  },
+  "numbers": [
+    {
+      "bars": [
+        {
+          "caption": "Mon 21",
+          "display": "10",
+          "id": "2026-12-21",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Tue 22",
+          "display": "10",
+          "id": "2026-12-22",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Wed 23",
+          "display": "10",
+          "id": "2026-12-23",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Thu 24",
+          "display": "10",
+          "id": "2026-12-24",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Fri 25",
+          "display": "10",
+          "id": "2026-12-25",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Sat 26",
+          "display": "10",
+          "id": "2026-12-26",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Sun 27",
+          "display": "10",
+          "id": "2026-12-27",
+          "quality": "ok",
+          "value": 10
+        }
+      ],
+      "coverage": {
+        "have": 7,
+        "want": 7
+      },
+      "display": "70",
+      "id": "commits",
+      "label": "Commits",
+      "quality": "ok",
+      "since": null,
+      "through": null,
+      "typical": {
+        "detail": "Typical week 70: median of W48–W51 (4 of 4 weeks complete). This week is within 1% of typical.",
+        "display": "70",
+        "relation": "equal",
+        "value": 70,
+        "window": {
+          "end": "2026-12-20",
+          "periods": 4,
+          "start": "2026-11-23",
+          "usable": 4
+        },
+        "words": "the same as the typical week of 70"
+      },
+      "value": 70
+    },
+    {
+      "bars": [
+        {
+          "caption": "Mon 21",
+          "display": "60%",
+          "gauge": {
+            "fill": 0.6,
+            "step": 3
+          },
+          "id": "2026-12-21",
+          "quality": "ok",
+          "value": 60
+        },
+        {
+          "caption": "Tue 22",
+          "display": "70%",
+          "gauge": {
+            "fill": 0.7,
+            "step": 2
+          },
+          "id": "2026-12-22",
+          "quality": "ok",
+          "value": 70
+        },
+        {
+          "caption": "Wed 23",
+          "display": "0%",
+          "gauge": {
+            "fill": 0.0,
+            "step": 9
+          },
+          "id": "2026-12-23",
+          "quality": "ok",
+          "value": 0
+        },
+        {
+          "caption": "Thu 24",
+          "display": "100%",
+          "gauge": {
+            "fill": 1.0,
+            "step": "full"
+          },
+          "id": "2026-12-24",
+          "quality": "ok",
+          "value": 100
+        },
+        {
+          "caption": "Fri 25",
+          "display": "–",
+          "gauge": null,
+          "id": "2026-12-25",
+          "quality": "missing",
+          "value": null
+        },
+        {
+          "caption": "Sat 26",
+          "display": "104%",
+          "gauge": {
+            "fill": 1.0,
+            "step": "full"
+          },
+          "id": "2026-12-26",
+          "quality": "ok",
+          "value": 104
+        },
+        {
+          "caption": "Sun 27",
+          "display": "93%",
+          "gauge": {
+            "fill": 0.93,
+            "step": 0
+          },
+          "id": "2026-12-27",
+          "quality": "ok",
+          "value": 93
+        }
+      ],
+      "coverage": {
+        "have": 6,
+        "want": 7
+      },
+      "detail": [
+        {
+          "display": "75",
+          "id": "agents_queued",
+          "label": "queued",
+          "quality": "partial",
+          "value": 75
+        },
+        {
+          "display": "4h 48m",
+          "id": "queue_minutes",
+          "label": "avg wait",
+          "quality": "partial",
+          "value": 288
+        }
+      ],
+      "display": "71%",
+      "gauge": {
+        "fill": 0.7116666666666667,
+        "step": 2
+      },
+      "id": "capacity",
+      "kind": "percent",
+      "label": "Capacity",
+      "quality": "partial",
+      "since": null,
+      "through": null,
+      "typical": null,
+      "value": 71
+    }
+  ],
+  "ok": true,
+  "period": {
+    "coverage": {
+      "display": "0 of 7 days logged",
+      "elapsed_days": 7,
+      "total_days": 7,
+      "tracked_days": 0
+    },
+    "days": 7,
+    "end": "2026-12-27",
+    "id": "2026-W52",
+    "kind": "week",
+    "observed_through": "2026-12-27",
+    "range_label": "Dec 21 – 27",
+    "short_label": "W52",
+    "start": "2026-12-21",
+    "state": "closed",
+    "title": "2026-W52 · Dec 21 – 27",
+    "weeks": 1
+  },
+  "schema_version": 1,
+  "theme_hues": {},
+  "today": "2026-12-31",
+  "warnings": []
+}

@@ -1,4 +1,4 @@
-//! `bob stats collect`, the nightly `daily numbers` step, and ownership of
+//! `bob stats collect`, the nightly `daily tallies` step, and ownership of
 //! collected properties.
 
 use crate::support::*;
@@ -144,7 +144,7 @@ impl Fixture {
     fn collect_commits(&self) -> usize {
         stdout(&git_in(&self.vault, ["log", "--format=%s"]))
             .lines()
-            .filter(|line| line.starts_with("stats: collect daily numbers"))
+            .filter(|line| line.starts_with("stats: collect daily tallies"))
             .count()
     }
 }
@@ -197,7 +197,7 @@ fn two_skipped_nights_are_filled_once_and_a_second_run_changes_nothing() {
     let head = fixture.head();
     let output = fixture.collect(&[]);
     assert_success(&output);
-    assert!(stdout(&output).contains("daily numbers are current"));
+    assert!(stdout(&output).contains("daily tallies are current"));
     assert_eq!(fixture.head(), head);
 }
 
@@ -421,7 +421,7 @@ fn an_empty_list_changes_nothing_and_a_bad_config_stops_the_run() {
     fixture.config("stats:\n  numbers: []\n");
     let output = fixture.collect(&[]);
     assert_success(&output);
-    assert!(stdout(&output).contains("no collected numbers"));
+    assert!(stdout(&output).contains("no collected tallies"));
     assert_success(&fixture.collect(&["-f", "json"]));
 
     let config = fixture.standard_config() + "    - { id: worked }\n    - 7\n";
@@ -589,9 +589,9 @@ fn nightly_collects_before_the_lock_and_writes_after_the_first_sync() {
             "before taking the lock",
             "2026-12-29 from sase",
             "step 1/11 · vault-sync",
-            "step 2/11 · daily numbers",
+            "step 2/11 · daily tallies",
             "Commits 5",
-            "stats: collect daily numbers (2 notes)",
+            "stats: collect daily tallies (2 notes)",
             "step 3/11 · task archive",
             "step 11/11 · vault-sync",
             "All steps passed",
@@ -640,7 +640,7 @@ fn nightly_skips_an_unconfigured_vault_and_another_host() {
     fixture.config("stats:\n");
     let output = fixture.run(&["nightly"]);
     assert_success(&output);
-    assert!(stdout(&output).contains("no collected numbers are configured"));
+    assert!(stdout(&output).contains("no collected tallies are configured"));
     assert!(fixture.calls().is_empty());
 }
 
@@ -658,4 +658,165 @@ fn nightly_leaves_a_note_that_arrives_late_for_the_next_run() {
     assert_success(&output);
     assert!(stdout(&output).contains("arrived after the sources ran"));
     assert_eq!(fixture.note("2026-12-27"), note("2026-12-27", ""));
+}
+
+/// The standard tallies, then a percent tally with its two details.
+fn capacity_config(fixture: &Fixture) -> String {
+    let config = fixture.standard_config();
+    let source = fixture.path("source");
+    let capacity = format!(
+        "      capacity:
+        command: \"{} capacity {{date}}\"
+        require: {{ /status: complete }}
+  numbers:
+",
+        source.display()
+    );
+    config.replace("  numbers:\n", &capacity)
+        + "    - id: capacity
+      from: capacity
+      percent: /percent
+      detail:
+        - { id: agents_queued, label: queued, value: /queued }
+        - { id: queue_minutes, label: avg wait, minutes: /queue_minutes, per: agents_queued }
+"
+}
+
+fn capacity(percent: &str, queued: &str, minutes: &str) -> String {
+    format!(
+        r#"{{"status":"complete","percent":{percent},"queued":{queued},"queue_minutes":{minutes}}}"#
+    )
+}
+
+const COUNTS: &str = "commits: 84\nplans: 9\nbeads_opened: 7\n";
+
+fn capacity_fixture(front: &str, output: &str) -> Fixture {
+    let front = format!("{COUNTS}{front}");
+    let fixture = Fixture::new(&[("2026-12-30", &front)]);
+    fixture.config(&capacity_config(&fixture));
+    fixture.sase("2026-12-30", "84", "9");
+    fixture.beads("2026-12-30", "7");
+    fixture.says("capacity", "2026-12-30", output);
+    fixture
+}
+
+fn statuses(report: &Value) -> Vec<String> {
+    report["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|day| day["date"] == "2026-12-30")
+        .expect("the day")["numbers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|number| number["source"] == "capacity")
+        .map(|number| number["status"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_percent_and_its_details_come_from_one_run_and_land_together() {
+    // More than the limit is a real percent.
+    let fixture = capacity_fixture("", &capacity("104", "44", "7680"));
+    let output = fixture.collect(&["-r", "2026-12-30"]);
+    assert_success(&output);
+    assert!(
+        stdout(&output)
+            .contains("Capacity 104% · Agents queued 44 · Queue minutes 7680"),
+        "{}",
+        stdout(&output)
+    );
+    let group = "capacity: 104\nagents_queued: 44\nqueue_minutes: 7680\n";
+    assert_eq!(
+        fixture.note("2026-12-30"),
+        note("2026-12-30", &format!("{COUNTS}{group}"))
+    );
+    assert_eq!(fixture.calls(), ["capacity 2026-12-30"]);
+
+    for key in ["capacity", "agents_queued", "queue_minutes"] {
+        let output =
+            fixture.run(&["props", "show", "2026/20261230", "-f", "json"]);
+        let report = json(&output);
+        let row = report["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == key)
+            .expect("property");
+        assert_eq!(row["role"], "derived", "{key}");
+        assert!(row["reason"].as_str().unwrap().contains("`capacity`"));
+    }
+}
+
+#[test]
+fn one_unusable_value_leaves_all_three_untouched() {
+    for (output, reason) in [
+        (capacity("66", "44", "null"), "/queue_minutes is null"),
+        (capacity("66", "-1", "7680"), "/queued is -1"),
+        (capacity("66.5", "44", "7680"), "/percent is 66.5"),
+        (
+            capacity("9223372036854775807", "44", "7680"),
+            "too large for a percent",
+        ),
+        (
+            r#"{"status":"complete","percent":66}"#.to_string(),
+            "/queued is absent",
+        ),
+        (
+            capacity("66", "44", "7680").replace("complete", "partial"),
+            "partial",
+        ),
+    ] {
+        for (front, status) in [
+            ("", "blank"),
+            ("capacity: 50\nagents_queued: 1\nqueue_minutes: 2\n", "kept"),
+        ] {
+            let fixture = capacity_fixture(front, &output);
+            let before = fixture.note("2026-12-30");
+            let result =
+                fixture.collect(&["-r", "2026-12-30", "-R", "-f", "json"]);
+            assert_eq!(fixture.note("2026-12-30"), before, "{output}");
+            let report = json(&result);
+            assert_eq!(statuses(&report), [status; 3], "{report}");
+            assert!(report.to_string().contains(reason), "{report}");
+        }
+    }
+}
+
+#[test]
+fn filling_one_blank_never_keeps_part_of_an_earlier_count() {
+    let fresh = capacity("66", "44", "7680");
+    let group = "capacity: 66\nagents_queued: 44\nqueue_minutes: 7680\n";
+    let fixture = capacity_fixture("capacity: 66\nagents_queued: 40\n", &fresh);
+    let result = fixture.collect(&["-r", "2026-12-30", "-f", "json"]);
+    assert_success(&result);
+    assert_eq!(
+        statuses(&json(&result)),
+        ["unchanged", "replaced", "filled"]
+    );
+    assert_eq!(
+        fixture.note("2026-12-30"),
+        note("2026-12-30", &format!("{COUNTS}{group}"))
+    );
+
+    // A complete group is not a blank, so a fill leaves it alone.
+    let old = "capacity: 1\nagents_queued: 2\nqueue_minutes: 3\n";
+    let fixture = capacity_fixture(old, &fresh);
+    assert_success(&fixture.collect(&["-r", "2026-12-30"]));
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    // One that was filled while the source ran is left alone too.
+    let fixture = capacity_fixture("", &fresh);
+    let filled = note("2026-12-30", &format!("{COUNTS}{old}"));
+    write_file(&fixture.path("filled.md"), &filled);
+    write_executable(
+        &fixture.path("hook"),
+        &format!(
+            "#!/bin/sh\ncp filled.md '{}'\n",
+            fixture.vault.join(note_path("2026-12-30")).display()
+        ),
+    );
+    let result = fixture.collect(&["-r", "2026-12-30", "-f", "json"]);
+    assert_eq!(statuses(&json(&result)), ["kept"; 3]);
+    assert_eq!(fixture.note("2026-12-30"), filled);
 }

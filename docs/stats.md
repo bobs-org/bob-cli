@@ -123,7 +123,7 @@ Reports derive every number at read time from vault data and never write:
 no caches, no stamps, no daily logging habit. Stats records only what the
 vault cannot supply later. One is the journal above, because freshness stamps
 cannot recover review answers. The other is
-[collected daily numbers](#daily-numbers), which come from outside the vault.
+[collected daily tallies](#daily-tallies), which come from outside the vault.
 Only `bob stats collect` and `bob nightly` write those, and only as daily
 values. No total is ever stored. Reports are deterministic for a fixed clock (`BOB_NOW`): one vault
 pass feeds all metrics, and repeated calls return byte-identical JSON.
@@ -369,7 +369,7 @@ stats:
 ```
 
 `numbers` and `collect` have their own section,
-[Daily numbers](#daily-numbers).
+[Daily tallies](#daily-tallies).
 
 Opt into Gap Time on the glance with `overview: [worked, gaps, coverage, done]`.
 The default overview stays the original six.
@@ -411,27 +411,35 @@ definitions (plus downstream dependents) with local warnings.
   `pomodoro`; anything else (including `clock` on `span`) drops that entry
   with an `invalid_metric` warning.
 - An invalid `stats.numbers` or `stats.collect` entry warns
-  (`invalid_number`). Reports skip only that number, but `bob stats collect`
+  (`invalid_number`). Reports skip only that tally, but `bob stats collect`
   writes nothing until the config is fixed.
 - Missing required fields (`label`, `kind`, task `event`, field `field`,
   formula `expr`, journal `select`, span `measure`) invalidate that metric
   entry only. Span `measure` must be `gaps` or `coverage`.
 
-## Daily numbers
+<a id="daily-numbers"></a>
 
-A daily number is a whole number, zero or more, kept as a property in that
+## Daily tallies
+
+A daily tally is a whole number, zero or more, kept as a property in that
 day's note:
 
 ```yaml
 commits: 119
 plans: 41
+capacity: 66
 ```
+
+Most tallies count something, and a longer period adds up its days. A percent
+tally, such as average agent capacity, takes the mean of its days instead.
 
 Bob collects it from a command after the day is over, or you type it yourself.
 Either way it is an ordinary `field` metric that reads frontmatter only, so
 `bob stats show commits` works without further setup.
 
-### Numbers config
+<a id="numbers-config"></a>
+
+### Tallies config
 
 ```yaml
 stats:
@@ -442,20 +450,31 @@ stats:
         command: sase stats project -r {date} -j
         require: { /freshness/status: confirmed }
         timeout: 120
+      capacity:
+        command: bob agents capacity -d {date} -f json
+        require: { /status: complete }
   numbers:
     - { id: commits, label: Commits, from: sase, value: /data/portfolio/output/commits }
     - { id: plans, from: sase, value: /data/portfolio/output/plans_committed, since: 2026-09-28 }
     - { id: pages_read }
+    - id: capacity
+      from: capacity
+      percent: /percent
+      detail:
+        - { id: agents_queued, label: queued, value: /queued }
+        - { id: queue_minutes, label: avg wait, minutes: /queue_minutes, per: agents_queued }
 ```
 
-`numbers` is an ordered list of up to six. An empty or absent list turns
+`numbers` is an ordered list of up to six tallies. An empty or absent list turns
 everything here off.
 
 | Key | Meaning |
 | --- | --- |
 | `id` | Property name and metric ID, matching `[a-z][a-z0-9_]*`. |
 | `label` | Display name. Defaults to the ID in words. |
-| `from`, `value` | The source, and a JSON Pointer to the number in its output. Give both, or neither for a number typed by hand. |
+| `from`, `value` | The source, and a JSON Pointer to the number in its output. Give both, or neither for a tally typed by hand. |
+| `from`, `percent` | The same for a percent. It may be over 100. |
+| `detail` | Up to two [details](#tally-details) for the line under the tally. Needs `from`. |
 | `since` | First day tracked. Earlier days are never collected. |
 
 Each `collect.sources` entry describes one command:
@@ -467,11 +486,36 @@ Each `collect.sources` entry describes one command:
 | `timeout` | Seconds before the command is stopped. Defaults to 120. |
 
 `collect.host` names the one machine that may write, compared with the host name
-`bob vault-sync` prints. It is required once a number has a source.
+`bob vault-sync` prints. It is required once a tally has a source.
 
-A number is invalid when its ID repeats another number, a built-in metric, or a
-`stats.metrics` entry, when daily notes already use that property (such as
-`summary`), when it names an unknown source, or when it is past the sixth entry.
+A tally is invalid when its ID repeats another tally or detail, a built-in metric,
+or a `stats.metrics` entry, when daily notes already use that property (such as
+`summary`), when it has both `value` and `percent`, when it names an unknown
+source, or when it is past the sixth entry. An invalid detail makes its whole
+tally invalid.
+
+#### Details under a tally {#tally-details}
+
+A detail explains its tally, as `44 queued · 2h 55m avg wait` explains `66%`. It is
+a property and a metric of its own, named after its ID, but it is not one of the
+six tallies. It uses its tally's `from` and `since`.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Property name and metric ID. |
+| `label` | The words after the value. Defaults to the ID in words. |
+| `value` or `minutes` | JSON Pointer to a count, or to a count of minutes shown as `2h 55m`. |
+| `per` | Show this detail divided by another count in the same `detail`. |
+
+The note and the detail's own metric keep the total. Only the line divides.
+`stats.hide` can hide that metric without changing the line.
+A period adds up both sides first and then divides, using the days that have
+both. The result is rounded to the nearest whole unit, and it is left out when
+the divisor is zero or blank.
+
+A `bob` from before percent tallies skips such an entry in reports with an
+`invalid_number` warning, and its `bob stats collect` refuses the whole config.
+Update the collecting host before you add one.
 
 ### Collection rules
 
@@ -484,15 +528,18 @@ A number is invalid when its ID repeats another number, a built-in metric, or a
 - **Gaps repair themselves.** Each run fills blanks in the last 7 finished days
   and counts the last 2 again, because late commits can still arrive. Older
   values stay as they are.
+- **A tally and its details land together.** They come from one run. If one of them
+  is unusable, none is written. If one is blank in the note, all of them are
+  written again, so a new value never sits beside one from an earlier count.
 - **Sources fail separately.** Each runs once per day it is needed for, and one
   failure does not stop another.
 - **Your edits are kept.** Sources run before Bob takes the maintenance lock. Bob
   then rereads each note, changes only the property lines involved, and makes one
   commit, or none when nothing changed.
 - **Bob owns collected properties.** The property panel shows them
-  [read-only](props.md#ownership-roles). Numbers typed by hand stay editable.
+  [read-only](props.md#ownership-roles). Tallies typed by hand stay editable.
 
-`bob nightly` collects on the configured host. Its `daily numbers` step fails only
+`bob nightly` collects on the configured host. Its `daily tallies` step fails only
 when a day is still blank after its second night, so one bad night is just a
 warning. If a note arrives with the sync that follows the sources, the next
 run fills it.
@@ -514,7 +561,7 @@ Without options it does what the nightly step does.
 A long range is written in groups of 14 days, each with its own commit. If a
 backfill is interrupted, run it again and it fills only what is left.
 
-Exit codes: 0 every wanted number is present; 1 some are still blank or the write
+Exit codes: 0 every wanted tally is present; 1 some are still blank or the write
 failed; 2 usage or config error, or the wrong host.
 
 `-f json` prints one line: `schema_version` (1), `ok`, `command`, `dry_run`,
@@ -531,32 +578,61 @@ write failed. Each entry in `days[].numbers[]` has `id`, `source`, `before`,
 | `blank` | Still unknown; see `reason`. |
 | `no_note` | The day has no note. This does not count as blank. |
 
-### Numbers in reports
+<a id="numbers-in-reports"></a>
 
-`bob stats show -f json` adds a top-level `numbers` list with the daily numbers
+### Tallies in reports
+
+`bob stats show -f json` adds a top-level `numbers` list with the daily tallies
 in that report, in config order:
 
 ```json
-[{ "id": "commits", "label": "Commits", "collected": true }]
+[
+  { "id": "commits", "label": "Commits", "collected": true },
+  { "id": "capacity", "label": "Capacity", "collected": true, "kind": "percent" }
+]
 ```
 
-`collected` is false for a number typed by hand. Values stay in the metric with
-the same ID. The list is left out when it is empty.
+`collected` is false for a tally typed by hand, and `kind` is left out for a
+count. Values stay in the metric with the same ID. The list is left out when it
+is empty.
+
+A percent tally's metric has the unit `ratio`: 66% is `value: 6600`, `num: 66`,
+`den: 100`. Each of its points adds what the chip draws:
+
+```json
+{
+  "value": 6600, "display": "66%", "num": 66, "den": 100,
+  "gauge": { "fill": 0.66, "step": 3 },
+  "detail": [
+    { "id": "agents_queued", "label": "queued", "value": 44, "display": "44", "quality": "ok" },
+    { "id": "queue_minutes", "label": "avg wait", "value": 175, "display": "2h 55m", "quality": "ok" }
+  ]
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `display` | The whole percent. Only exactly nothing reads `0%`, and only full or over reads `100%` or more. |
+| `gauge` | `fill` from 0 to 1, and `step` from 0 (red, nearly full) to 9 (blue, nearly free), or `"full"`. Null without a value. |
+| `detail` | The line for one day, in config order. A week, month, or quarter bucket has none; its days are in `daily_points`. |
+
+A missing detail has a null `value` and `–`, with its own `quality`. Above 100%
+the percent is the real one and `fill` stays at 1.
 
 A day without a value is never zero. Its point has `quality: "missing"` and a
 `reason`:
 
 | Reason | When |
 | --- | --- |
-| `not collected yet` | A collected number, today or yesterday: its night has not run. The point adds `pending: true`. |
-| `not collected` | A collected number on an older day. |
+| `not collected yet` | A collected tally, today or yesterday: its night has not run. The point adds `pending: true`. |
+| `not collected` | A collected tally on an older day. |
 | `no daily note` | The day has no note, including yesterday. |
 
 A pending day raises no warning and does not make a week, month, or quarter
-bucket `partial`. Numbers typed by hand are never pending.
+bucket `partial`. Tallies typed by hand are never pending.
 
-[Period reports](periods.md#daily-numbers-in-a-period) add the days up each time
-they are read.
+[Period reports](periods.md#daily-tallies-in-a-period) work out a period's value
+each time they are read.
 
 ## Data model and quality
 
@@ -1087,7 +1163,7 @@ header, so consumers that pinned the old nine columns must tolerate a tenth.
 
 One line. Overview and show print the schema-1 report. `bob stats
 metrics -f json` prints definitions and parameters without points. A collected
-number names its source in `parameters.collected_from`.
+tally names its source in `parameters.collected_from`.
 
 ## Golden fixture and M-vector table
 
@@ -1295,7 +1371,7 @@ Rejected: stamp counts, productivity scores, tasks per hour, automated
 "insights", streak counters, words/lines, time in Obsidian.
 
 Commits were on this list until December 2026. They are now allowed as a
-[daily number](#daily-numbers), shown as a plain count with no goal or score.
+[daily tally](#daily-tallies), shown as a plain count with no goal or score.
 
 ## Performance
 

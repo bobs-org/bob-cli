@@ -3,12 +3,12 @@
 use serde_json::{json, Value};
 
 use super::{DayOutcome, NumberOutcome, Report, Status};
-use crate::native::style::Styler;
+use crate::native::{config::stats_numbers::NumberKind, style::Styler};
 
 const SCHEMA_VERSION: u32 = 1;
 const EMPTY: &str = "–";
 
-/// One line per day, then each reason a number was not collected.
+/// One line per day, then each reason a tally was not collected.
 pub(super) fn day_lines(
     day: &DayOutcome,
     dry_run: bool,
@@ -51,7 +51,11 @@ fn number_text(
     styler: &Styler,
 ) -> String {
     let shown = |value: Option<i64>| {
-        value.map_or(EMPTY.to_string(), |value| value.to_string())
+        let unit = match number.kind {
+            NumberKind::Percent => "%",
+            _ => "",
+        };
+        value.map_or(EMPTY.to_string(), |value| format!("{value}{unit}"))
     };
     let value = match number.status {
         Status::Filled if !dry_run => shown(number.after),
@@ -82,11 +86,7 @@ pub(super) fn summary_lines(report: &Report, styler: &Styler) -> String {
     }
     let blank = report.blank();
     if blank > 0 {
-        let noun = if blank == 1 {
-            "number is"
-        } else {
-            "numbers are"
-        };
+        let noun = if blank == 1 { "value is" } else { "values are" };
         out.push_str(&format!(
             "{} {blank} {noun} still blank\n",
             styler.yellow("!")
@@ -102,7 +102,7 @@ pub(super) fn summary_lines(report: &Report, styler: &Styler) -> String {
         && blank == 0
     {
         out.push_str(&format!(
-            "{} daily numbers are current\n",
+            "{} daily tallies are current\n",
             styler.green("✓")
         ));
     }

@@ -102,6 +102,7 @@ mod stats;
 mod stats_clock;
 mod stats_collect;
 mod stats_numbers;
+mod stats_tallies;
 mod support;
 mod tags;
 mod task_demote;

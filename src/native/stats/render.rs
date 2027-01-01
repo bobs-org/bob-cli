@@ -441,6 +441,7 @@ fn collapse_points<'a>(
         reason: None,
         provisional: points.iter().all(|p| p.provisional),
         pending: false,
+        tally: None,
         rolling_median: None,
         typical: None,
         num: None,
@@ -634,8 +635,39 @@ fn detail_metric(
     }
     out.push('\n');
     out.push_str(&detail_summary(metric, report, styler));
+    out.push_str(&tally_line(metric, styler));
     out.push_str(&parts_lines(report, metric, styler));
     out
+}
+
+/// The newest finished day of a tally that has details:
+/// `Wed Dec 30  66%  44 queued · 2h 55m avg wait`.
+fn tally_line(metric: &MetricReport, styler: &Styler) -> String {
+    let days = if metric.daily_points.is_empty() {
+        &metric.points
+    } else {
+        &metric.daily_points
+    };
+    let newest = days
+        .iter()
+        .rev()
+        .filter(|point| !point.provisional && point.value.is_some())
+        .find_map(|point| Some((point, point.tally.as_ref()?)))
+        .filter(|(_, tally)| !tally.detail.is_empty());
+    let Some((point, tally)) = newest else {
+        return String::new();
+    };
+    let detail: Vec<String> = tally
+        .detail
+        .iter()
+        .map(|detail| format!("{} {}", detail.display, detail.label))
+        .collect();
+    format!(
+        " {}  {}  {}\n",
+        point.date.format("%a %b %-d"),
+        point.display,
+        styler.dim(&detail.join(&format!(" {} ", styler.separator()))),
+    )
 }
 
 fn detail_header(
@@ -644,7 +676,14 @@ fn detail_header(
     styler: &Styler,
 ) -> String {
     let sep = styler.separator();
+    let percent = metric.points.iter().any(|point| {
+        point
+            .tally
+            .as_ref()
+            .is_some_and(|tally| tally.gauge.is_some())
+    });
     let unit = match metric.unit.as_str() {
+        "ratio" if percent => "percent, averaged over days",
         "minutes" => "minutes per day",
         "ratio" => "ratio per day",
         "bool" => "days met",
@@ -1235,6 +1274,7 @@ mod tests {
             reason: None,
             provisional: false,
             pending: false,
+            tally: None,
             rolling_median: None,
             typical: None,
             num: None,

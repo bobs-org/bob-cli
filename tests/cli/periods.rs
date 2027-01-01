@@ -1033,7 +1033,7 @@ fn nightly_help_names_the_period_notes_step() {
         &help,
         &[
             "3. run vault-sync against the vault",
-            "4. write collected numbers into finished days' notes",
+            "4. write collected tallies into finished days' notes",
             "5. run task archive against the vault",
             "6. report prose notes that need formatting (write nothing)",
             "7. report period-note problems (write nothing)",

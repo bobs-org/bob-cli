@@ -1,7 +1,8 @@
-//! Collected daily numbers: run the configured source commands and write
+//! Collected daily tallies: run the configured source commands and write
 //! what they confirm into each finished day's note.
 //!
-//! An unknown number is never written, not even as zero. Sources run before
+//! An unknown value is never written, not even as zero. A tally and its
+//! details are written together or not at all. Sources run before
 //! the maintenance lock is taken; the write then rereads every note under it.
 //! `bob stats collect` and `bob nightly` share all of this.
 
@@ -23,7 +24,10 @@ use self::{
     note::{read_values, set_values, NoteRead},
 };
 use crate::native::{
-    config::StatsConfig,
+    config::{
+        stats_numbers::{NumberDef, NumberKind},
+        StatsConfig,
+    },
     host_catalog::{
         run_locked, staged_rewrites, CommitInfo, FileEdit, PlannedTxn,
         ReadDependencies,
@@ -48,7 +52,7 @@ struct SourceRun {
     error: Option<String>,
 }
 
-/// What the sources said: a value or a reason for each number of each day.
+/// What the sources said: a value or a reason for each property of each day.
 #[derive(Debug, Default)]
 struct Collected {
     runs: Vec<SourceRun>,
@@ -91,6 +95,7 @@ impl Status {
 struct NumberOutcome {
     id: String,
     label: String,
+    kind: NumberKind,
     source: String,
     before: Option<i64>,
     after: Option<i64>,
@@ -103,6 +108,27 @@ struct DayOutcome {
     date: NaiveDate,
     path: String,
     numbers: Vec<NumberOutcome>,
+}
+
+impl NumberOutcome {
+    fn new(
+        number: &NumberDef,
+        source: &str,
+        (before, after): (Option<i64>, Option<i64>),
+        status: Status,
+        reason: Option<String>,
+    ) -> Self {
+        Self {
+            id: number.id.clone(),
+            label: number.property_label(),
+            kind: number.kind,
+            source: source.to_string(),
+            before,
+            after,
+            status,
+            reason,
+        }
+    }
 }
 
 impl DayOutcome {
@@ -136,7 +162,7 @@ fn collect(
             for (number, origin) in wanted {
                 let value =
                     output.as_ref().map_err(Clone::clone).and_then(|output| {
-                        source::number_at(output, &origin.pointer)
+                        value_at(output, number, &origin.pointer)
                     });
                 collected
                     .values
@@ -152,6 +178,51 @@ fn collect(
     collected
 }
 
+/// The value a source gives for one property, if reports can use it.
+fn value_at(
+    output: &serde_json::Value,
+    number: &NumberDef,
+    pointer: &str,
+) -> Result<i64, String> {
+    let value = source::number_at(output, pointer)?;
+    if number.kind == NumberKind::Percent && value.checked_mul(100).is_none() {
+        return Err(format!("{pointer} is {value}, too large for a percent"));
+    }
+    Ok(value)
+}
+
+/// What the sources gave for `tally` and its details on one day, in order.
+/// They come from one run, so if any is unusable none of them is used.
+fn group_values(
+    tally: &NumberDef,
+    plan: &DayPlan,
+    collected: &Collected,
+) -> Vec<Result<i64, String>> {
+    let values: Vec<Result<i64, String>> = tally
+        .members()
+        .map(|number| {
+            collected
+                .values
+                .get(&(plan.date, number.id.clone()))
+                .cloned()
+                .unwrap_or_else(|| {
+                    Err(plan
+                        .problem
+                        .clone()
+                        .unwrap_or_else(|| "it was not collected".to_string()))
+                })
+        })
+        .collect();
+    let Some(reason) = values.iter().find_map(|value| value.clone().err())
+    else {
+        return values;
+    };
+    values
+        .into_iter()
+        .map(|value| value.and(Err(reason.clone())))
+        .collect()
+}
+
 /// Decide one day against its current note. Returns the new contents when
 /// they differ.
 fn settle_day(
@@ -163,65 +234,63 @@ fn settle_day(
     let read = read_values(&vault.join(&plan.path), &plan.wanted);
     let mut changes = Vec::new();
     let mut numbers = Vec::new();
-    for (number, origin) in config
-        .numbers
-        .collected()
-        .filter(|(number, _)| plan.wanted.contains(&number.id))
-    {
-        let before = match &read {
+    for tally in &config.numbers.numbers {
+        let Some(origin) = &tally.origin else {
+            continue;
+        };
+        if !plan.wanted.contains(&tally.id) {
+            continue;
+        }
+        let before = |number: &NumberDef| match &read {
             NoteRead::Values { values, .. } => values[&number.id],
             _ => None,
         };
-        let value = collected
-            .values
-            .get(&(plan.date, number.id.clone()))
-            .cloned()
-            .unwrap_or_else(|| {
-                Err(plan
-                    .problem
-                    .clone()
-                    .unwrap_or_else(|| "it was not collected".to_string()))
-            });
-        let (after, status, reason) = match (&read, before, value) {
-            (NoteRead::Missing, ..) => (None, Status::NoNote, None),
-            (NoteRead::Unusable(reason), ..) => {
-                (None, Status::Blank, Some(reason.clone()))
-            }
-            (_, Some(before), Err(reason)) => {
-                (Some(before), Status::Kept, Some(reason))
-            }
-            (_, None, Err(reason)) => (None, Status::Blank, Some(reason)),
-            (_, Some(before), Ok(value)) if before == value => {
-                (Some(value), Status::Unchanged, None)
-            }
-            (_, Some(before), Ok(_)) if !plan.recount => {
-                (Some(before), Status::Kept, None)
-            }
-            (_, before, Ok(value)) => {
-                changes.push((number.id.clone(), value));
-                let status = match before {
-                    Some(_) => Status::Replaced,
-                    None => Status::Filled,
-                };
-                (Some(value), status, None)
-            }
-        };
-        numbers.push(NumberOutcome {
-            id: number.id.clone(),
-            label: number.label.clone(),
-            source: origin.source.clone(),
-            before,
-            after,
-            status,
-            reason,
-        });
+        // One blank rewrites the whole group, so a new value never sits
+        // beside one from an earlier count.
+        let recount = plan.recount
+            || tally.members().any(|number| before(number).is_none());
+        for (number, value) in
+            tally.members().zip(group_values(tally, plan, collected))
+        {
+            let before = before(number);
+            let (after, status, reason) = match (&read, before, value) {
+                (NoteRead::Missing, ..) => (None, Status::NoNote, None),
+                (NoteRead::Unusable(reason), ..) => {
+                    (None, Status::Blank, Some(reason.clone()))
+                }
+                (_, Some(before), Err(reason)) => {
+                    (Some(before), Status::Kept, Some(reason))
+                }
+                (_, None, Err(reason)) => (None, Status::Blank, Some(reason)),
+                (_, Some(before), Ok(value)) if before == value => {
+                    (Some(value), Status::Unchanged, None)
+                }
+                (_, Some(before), Ok(_)) if !recount => {
+                    (Some(before), Status::Kept, None)
+                }
+                (_, before, Ok(value)) => {
+                    changes.push((number.id.clone(), value));
+                    let status = match before {
+                        Some(_) => Status::Replaced,
+                        None => Status::Filled,
+                    };
+                    (Some(value), status, None)
+                }
+            };
+            numbers.push(NumberOutcome::new(
+                number,
+                &origin.source,
+                (before, after),
+                status,
+                reason,
+            ));
+        }
     }
     let edit = match &read {
         NoteRead::Values { contents, .. } if !changes.is_empty() => {
             let order: Vec<String> = config
                 .numbers
-                .numbers
-                .iter()
+                .properties()
                 .map(|number| number.id.clone())
                 .collect();
             match set_values(contents, &order, &changes) {
@@ -246,7 +315,7 @@ fn settle_day(
     (outcome, edit)
 }
 
-/// The note refused the edit, so its numbers stay as they were.
+/// The note refused the edit, so its values stay as they were.
 fn undo_changes(numbers: &mut [NumberOutcome], reason: &str) {
     for number in numbers {
         if matches!(number.status, Status::Filled | Status::Replaced) {
@@ -280,7 +349,7 @@ fn plan_write(
     let notes = if files.len() == 1 { "note" } else { "notes" };
     PlannedTxn {
         subject: format!(
-            "stats: collect daily numbers ({} {notes})",
+            "stats: collect daily tallies ({} {notes})",
             files.len()
         ),
         files,
@@ -298,7 +367,7 @@ fn plan_write(
             Ok(())
         }),
         context: outcomes,
-        kind: "daily number",
+        kind: "daily tally",
     }
 }
 
@@ -376,7 +445,7 @@ fn run_standalone(
                     .collect::<Vec<_>>())
             } else {
                 with_retries(|| {
-                    run_locked(vault, child_env, json, "daily number", || {
+                    run_locked(vault, child_env, json, "daily tally", || {
                         Ok(plan_write(vault, config, group, &collected))
                     })
                 })
@@ -401,10 +470,10 @@ fn run_standalone(
     report
 }
 
-/// Why this host may not write collected numbers.
+/// Why this host may not write collected tallies.
 fn wrong_host(config: &StatsConfig, host: &str) -> Option<String> {
     let configured = config.numbers.host.as_deref()?;
     (configured != host).then(|| {
-        format!("daily numbers are collected on {configured}, not on {host}")
+        format!("daily tallies are collected on {configured}, not on {host}")
     })
 }

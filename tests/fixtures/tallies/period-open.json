@@ -1,0 +1,972 @@
+{
+  "charts": {
+    "roots": {
+      "dimension": "root_parent",
+      "limit": 5,
+      "series": []
+    },
+    "types": {
+      "policy": "components",
+      "series": []
+    },
+    "version": 1,
+    "when": {
+      "axis": {
+        "end": 840,
+        "start": 480
+      },
+      "kind": "weave",
+      "rows": [
+        {
+          "date": "2026-12-28",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Mon Dec 28",
+          "path": "2026/20261228.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-29",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Tue 29",
+          "path": "2026/20261229.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "date": "2026-12-30",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Wed 30",
+          "path": "2026/20261230.md",
+          "quality": "missing",
+          "segments": [],
+          "state": "none"
+        },
+        {
+          "as_of": "2026-12-31T09:00:00+00:00",
+          "date": "2026-12-31",
+          "day_span": {
+            "as_of": "2026-12-31T09:00:00+00:00",
+            "coverage_bp": null,
+            "date": "2026-12-31",
+            "display": {
+              "coverage": "–",
+              "gaps": "–",
+              "open": "–",
+              "span": "–",
+              "summary": "No timed Pomodoros yet on 2026-12-31.",
+              "tracked": "–"
+            },
+            "gaps": {
+              "count": 0,
+              "minutes": 0,
+              "numbered": 0
+            },
+            "quality": "ok",
+            "segments": [],
+            "span": null,
+            "state": "not_started",
+            "tracked": {
+              "minutes": 0,
+              "off_clock": 0,
+              "overlap": 0,
+              "worked": 0
+            },
+            "version": 1,
+            "warnings": []
+          },
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "summary": "No timed Pomodoros yet on 2026-12-31.",
+            "tracked": "–"
+          },
+          "label": "Thu 31",
+          "path": "2026/20261231.md",
+          "quality": "ok",
+          "segments": [],
+          "state": "not_started"
+        },
+        {
+          "date": "2027-01-01",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Fri Jan 1",
+          "path": "2027/20270101.md",
+          "segments": [],
+          "state": "future"
+        },
+        {
+          "date": "2027-01-02",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Sat 2",
+          "path": "2027/20270102.md",
+          "segments": [],
+          "state": "future"
+        },
+        {
+          "date": "2027-01-03",
+          "day_span": null,
+          "display": {
+            "coverage": "–",
+            "gaps": "–",
+            "open": "–",
+            "span": "–",
+            "tracked": "–"
+          },
+          "label": "Sun 3",
+          "path": "2027/20270103.md",
+          "segments": [],
+          "state": "future"
+        }
+      ]
+    }
+  },
+  "children": [
+    {
+      "caption": "Mon 28",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-28",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-28",
+      "intentions": [],
+      "kind": "day",
+      "label": "Mon Dec 28",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261228.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-28",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Tue 29",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-29",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-29",
+      "intentions": [],
+      "kind": "day",
+      "label": "Tue 29",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261229.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-29",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Wed 30",
+      "closeout": null,
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-30",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-30",
+      "intentions": [],
+      "kind": "day",
+      "label": "Wed 30",
+      "mark": null,
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261230.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-30",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": false,
+        "value": null
+      }
+    },
+    {
+      "caption": "Thu 31",
+      "closeout": "open",
+      "done": {
+        "display": "–",
+        "quality": "missing",
+        "value": null
+      },
+      "end": "2026-12-31",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-31",
+      "intentions": [],
+      "kind": "day",
+      "label": "Thu 31",
+      "mark": "open",
+      "mostly": [],
+      "mostly_display": "",
+      "partial": null,
+      "path": "2026/20261231.md",
+      "reflection_lead": null,
+      "review": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-31",
+      "state": "current",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "so_far": true,
+        "value": null
+      }
+    },
+    {
+      "exists": false,
+      "headline": null,
+      "id": "2027-01-01",
+      "intentions": [],
+      "kind": "day",
+      "label": "Fri Jan 1",
+      "path": "2027/20270101.md",
+      "range_label": "2027-01-01",
+      "reflection_lead": null,
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty"
+    },
+    {
+      "exists": false,
+      "headline": null,
+      "id": "2027-01-02",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sat 2",
+      "path": "2027/20270102.md",
+      "range_label": "2027-01-02",
+      "reflection_lead": null,
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty"
+    },
+    {
+      "exists": false,
+      "headline": null,
+      "id": "2027-01-03",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sun 3",
+      "path": "2027/20270103.md",
+      "range_label": "2027-01-03",
+      "reflection_lead": null,
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty"
+    }
+  ],
+  "columns": [
+    {
+      "caption": "Mon 28",
+      "end": "2026-12-28",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-28",
+      "intentions": [],
+      "kind": "day",
+      "label": "Mon Dec 28",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261228.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-28",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Tue 29",
+      "end": "2026-12-29",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-29",
+      "intentions": [],
+      "kind": "day",
+      "label": "Tue 29",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261229.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-29",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Wed 30",
+      "end": "2026-12-30",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-30",
+      "intentions": [],
+      "kind": "day",
+      "label": "Wed 30",
+      "mark": null,
+      "partial": null,
+      "path": "2026/20261230.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-30",
+      "state": "closed",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Thu 31",
+      "end": "2026-12-31",
+      "exists": true,
+      "group": null,
+      "headline": null,
+      "id": "2026-12-31",
+      "intentions": [],
+      "kind": "day",
+      "label": "Thu 31",
+      "mark": "open",
+      "partial": null,
+      "path": "2026/20261231.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2026-12-31",
+      "state": "current",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": {
+        "display": "–",
+        "display_short": "–",
+        "quality": "missing",
+        "value": null
+      }
+    },
+    {
+      "caption": "Fri 1",
+      "end": "2027-01-01",
+      "exists": false,
+      "group": null,
+      "headline": null,
+      "id": "2027-01-01",
+      "intentions": [],
+      "kind": "day",
+      "label": "Fri Jan 1",
+      "mark": null,
+      "partial": null,
+      "path": "2027/20270101.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2027-01-01",
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": null
+    },
+    {
+      "caption": "Sat 2",
+      "end": "2027-01-02",
+      "exists": false,
+      "group": null,
+      "headline": null,
+      "id": "2027-01-02",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sat 2",
+      "mark": null,
+      "partial": null,
+      "path": "2027/20270102.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2027-01-02",
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": null
+    },
+    {
+      "caption": "Sun 3",
+      "end": "2027-01-03",
+      "exists": false,
+      "group": null,
+      "headline": null,
+      "id": "2027-01-03",
+      "intentions": [],
+      "kind": "day",
+      "label": "Sun 3",
+      "mark": null,
+      "partial": null,
+      "path": "2027/20270103.md",
+      "reflection_lead": null,
+      "stack": [],
+      "stacks": {
+        "roots": [],
+        "types": []
+      },
+      "start": "2027-01-03",
+      "state": "future",
+      "summary": null,
+      "summary_state": "empty",
+      "tick": null,
+      "worked": null
+    }
+  ],
+  "facts": [
+    {
+      "display": "–",
+      "label": "Worked",
+      "metric": "worked",
+      "quality": "missing",
+      "so_far": true,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "minutes",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Reviewed",
+      "metric": "reviewed",
+      "quality": "not_tracked",
+      "so_far": true,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Done",
+      "metric": "done",
+      "quality": "missing",
+      "so_far": true,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Created",
+      "metric": "created",
+      "quality": "missing",
+      "so_far": true,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "count",
+      "value": null
+    },
+    {
+      "display": "–",
+      "label": "Review closed",
+      "metric": "review_closed",
+      "of": 0,
+      "quality": "missing",
+      "so_far": true,
+      "typical": null,
+      "unit": "days",
+      "value": null
+    },
+    {
+      "coverage": {
+        "display": "–",
+        "value_bp": null
+      },
+      "display": "–",
+      "label": "Gaps",
+      "metric": "gaps",
+      "quality": "missing",
+      "so_far": true,
+      "typical": {
+        "detail": "No typical week yet: 0 of 4 prior weeks have enough tracked data (needs 2).",
+        "display": "–",
+        "relation": null,
+        "value": null,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 0
+        },
+        "words": "no typical week yet"
+      },
+      "unit": "minutes",
+      "value": null
+    }
+  ],
+  "generated_at": "2026-12-31T09:00:00",
+  "groups": [],
+  "homes": {},
+  "lanes": {
+    "root_parent": [],
+    "theme": [],
+    "types_folded": false
+  },
+  "links": {
+    "next": {
+      "exists": false,
+      "id": "2027-W01",
+      "label": "2027-W01 ›",
+      "path": "2027/2027-W01.md"
+    },
+    "parent": {
+      "exists": false,
+      "id": "2026-Q4",
+      "label": "↑ 2026-Q4",
+      "path": "2026/2026-Q4.md"
+    },
+    "prev": {
+      "exists": false,
+      "id": "2026-W52",
+      "label": "‹ W52",
+      "path": "2026/2026-W52.md"
+    }
+  },
+  "note": {
+    "exists": false,
+    "instructions_version": null,
+    "path": "2026/2026-W53.md",
+    "review": {
+      "headline": null,
+      "intentions": [],
+      "reflection_lead": null,
+      "state": "empty",
+      "summary": null,
+      "summary_state": "empty"
+    }
+  },
+  "numbers": [
+    {
+      "bars": [
+        {
+          "caption": "Mon 28",
+          "display": "10",
+          "id": "2026-12-28",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Tue 29",
+          "display": "10",
+          "id": "2026-12-29",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Wed 30",
+          "display": "10",
+          "id": "2026-12-30",
+          "quality": "ok",
+          "value": 10
+        },
+        {
+          "caption": "Thu 31",
+          "display": "–",
+          "id": "2026-12-31",
+          "pending": true,
+          "quality": "missing",
+          "value": null
+        },
+        {
+          "caption": "Fri 1",
+          "display": "–",
+          "id": "2027-01-01",
+          "quality": "not_tracked",
+          "value": null
+        },
+        {
+          "caption": "Sat 2",
+          "display": "–",
+          "id": "2027-01-02",
+          "quality": "not_tracked",
+          "value": null
+        },
+        {
+          "caption": "Sun 3",
+          "display": "–",
+          "id": "2027-01-03",
+          "quality": "not_tracked",
+          "value": null
+        }
+      ],
+      "coverage": {
+        "have": 3,
+        "want": 3
+      },
+      "display": "30",
+      "id": "commits",
+      "label": "Commits",
+      "quality": "ok",
+      "since": null,
+      "through": "2026-12-30",
+      "typical": {
+        "detail": "Typical week 70: median of W49–W52 (4 of 4 weeks complete). This week is still in progress, so this is context, not a pace.",
+        "display": "70",
+        "relation": null,
+        "value": 70,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 4
+        },
+        "words": "typical week 70"
+      },
+      "value": 30
+    },
+    {
+      "bars": [
+        {
+          "caption": "Mon 28",
+          "display": "66%",
+          "gauge": {
+            "fill": 0.66,
+            "step": 3
+          },
+          "id": "2026-12-28",
+          "quality": "ok",
+          "value": 66
+        },
+        {
+          "caption": "Tue 29",
+          "display": "66%",
+          "gauge": {
+            "fill": 0.66,
+            "step": 3
+          },
+          "id": "2026-12-29",
+          "quality": "ok",
+          "value": 66
+        },
+        {
+          "caption": "Wed 30",
+          "display": "–",
+          "gauge": null,
+          "id": "2026-12-30",
+          "pending": true,
+          "quality": "missing",
+          "value": null
+        },
+        {
+          "caption": "Thu 31",
+          "display": "–",
+          "gauge": null,
+          "id": "2026-12-31",
+          "pending": true,
+          "quality": "missing",
+          "value": null
+        },
+        {
+          "caption": "Fri 1",
+          "display": "–",
+          "gauge": null,
+          "id": "2027-01-01",
+          "quality": "not_tracked",
+          "value": null
+        },
+        {
+          "caption": "Sat 2",
+          "display": "–",
+          "gauge": null,
+          "id": "2027-01-02",
+          "quality": "not_tracked",
+          "value": null
+        },
+        {
+          "caption": "Sun 3",
+          "display": "–",
+          "gauge": null,
+          "id": "2027-01-03",
+          "quality": "not_tracked",
+          "value": null
+        }
+      ],
+      "coverage": {
+        "have": 2,
+        "want": 2
+      },
+      "detail": [
+        {
+          "display": "44",
+          "id": "agents_queued",
+          "label": "queued",
+          "quality": "ok",
+          "value": 44
+        },
+        {
+          "display": "2h 55m",
+          "id": "queue_minutes",
+          "label": "avg wait",
+          "quality": "ok",
+          "value": 175
+        }
+      ],
+      "display": "66%",
+      "gauge": {
+        "fill": 0.66,
+        "step": 3
+      },
+      "id": "capacity",
+      "kind": "percent",
+      "label": "Capacity",
+      "quality": "ok",
+      "since": null,
+      "through": "2026-12-29",
+      "typical": {
+        "detail": "Typical week 60%: median of W49–W52 (3 of 4 weeks complete). This week is still in progress, so this is context, not a pace.",
+        "display": "60%",
+        "relation": null,
+        "value": 60,
+        "window": {
+          "end": "2026-12-27",
+          "periods": 4,
+          "start": "2026-11-30",
+          "usable": 3
+        },
+        "words": "typical week 60%"
+      },
+      "value": 66
+    }
+  ],
+  "ok": true,
+  "period": {
+    "coverage": {
+      "display": "so far · Mon–Thu",
+      "elapsed_days": 4,
+      "total_days": 7,
+      "tracked_days": 0
+    },
+    "days": 7,
+    "end": "2027-01-03",
+    "id": "2026-W53",
+    "kind": "week",
+    "observed_through": "2026-12-31",
+    "range_label": "Dec 28, 2026 – Jan 3, 2027",
+    "short_label": "W53",
+    "start": "2026-12-28",
+    "state": "current",
+    "title": "2026-W53 · Dec 28, 2026 – Jan 3, 2027",
+    "weeks": 1
+  },
+  "schema_version": 1,
+  "theme_hues": {},
+  "today": "2026-12-31",
+  "warnings": []
+}

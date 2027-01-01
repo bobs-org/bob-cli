@@ -509,7 +509,7 @@ fn load_roles(
     resolve_note_context(vault, &ref_dir, relative, contents, &records)
 }
 
-/// The numbers `bob stats collect` owns on `day`. An unreadable config claims
+/// The tallies and details `bob stats collect` owns on `day`. An unreadable config claims
 /// none, so it never locks a property it did not name.
 fn collected_numbers(day: NaiveDate) -> BTreeMap<String, CollectedNumber> {
     let path = crate::native::config::config_path();

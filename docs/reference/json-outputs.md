@@ -63,7 +63,7 @@ and [bank](json-capture.md#bank-reports) reports.
 | `bob walks` | `-f json` | `walks[]` is `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras); top-level `today_walk` is `t`, with `counts.links`/`cap`/`excess`, and `agent_walk` is `a`, with `counts.tasks`/`needs_you`/`failed`/`review`; `gmail_tasks` is the Gmail envelope: `news` and `due`, each null or `count`/`label`/`lines` | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time`, including phrase totals in `by_note` | `schema_version: 1` | [Stats](../stats.md) |
 | `bob stats show` | `-f json` | Metric details, `day_spans`, `numbers` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
-| `bob stats collect` | `-f json` | `days[]`, `sources[]`, `blank` | `schema_version: 1` | [Daily numbers](../stats.md#daily-numbers) |
+| `bob stats collect` | `-f json` | `days[]`, `sources[]`, `blank` | `schema_version: 1` | [Daily tallies](../stats.md#daily-tallies) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage`, `collected_from` | `schema_version: 1` | [Stats](../stats.md) |
 
 **Counting In Progress tasks.** [Review](../plan.md#the-review-lane) counts

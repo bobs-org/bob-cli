@@ -34,6 +34,7 @@ use crate::native::{
         report::{SeriesPoint, StatsReport, StatsWarning, TypicalRelation},
         request::{Grouping, MetricSelection, StatsRequest},
         series::{format_minutes, format_value, median},
+        tally::{compare_percents, Percent},
     },
     style::Styler,
 };
@@ -145,6 +146,9 @@ struct Aggregate {
 pub(super) struct TypicalRule<'a> {
     pub(super) usable: &'a dyn Fn(Span) -> bool,
     pub(super) usable_words: &'static str,
+    /// Compare the means of daily percents instead of totals. A mean does
+    /// not grow with the period, so it is never scaled to another length.
+    pub(super) percent: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -314,8 +318,8 @@ pub(crate) fn build_report(
             compute_ids.push(required.to_string());
         }
     }
-    let number_ids = numbers::visible_ids(&stats_config);
-    compute_ids.extend(number_ids.iter().cloned());
+    let tallies = numbers::visible(&stats_config);
+    compute_ids.extend(numbers::metric_ids(&tallies));
     let history_start = typical_history_start(id).unwrap_or(span.start);
     let daily = if state == PeriodState::Future {
         DailyMetrics {
@@ -400,7 +404,7 @@ pub(crate) fn build_report(
             &period_charts,
         )?;
         report["facts"] = Value::Array(facts);
-        let numbers = numbers::build(&number_ids, id, span, today, &daily);
+        let numbers = numbers::build(&tallies, id, span, today, &daily);
         if !numbers.is_empty() {
             report["numbers"] = Value::Array(numbers);
         }
@@ -844,6 +848,7 @@ fn build_facts(
                             period_is_usable(metric, prior, today)
                         },
                         usable_words: "with data",
+                        percent: false,
                     },
                 )
             };
@@ -935,21 +940,28 @@ pub(super) fn build_typical(
     }
     let window_start = prior.last()?.start()?;
     let window_end = prior.first()?.end()?;
+    let total = |span: Span| {
+        if rule.percent {
+            numbers::mean_percent(metric, span, today)
+        } else {
+            aggregate(metric_id, metric, span, today).value
+        }
+    };
     let mut usable_values = Vec::new();
     for prior_id in &prior {
         let prior_span = Span {
             start: prior_id.start()?,
             end: prior_id.end()?,
         };
-        let aggregate = aggregate(metric_id, metric, prior_span, today);
         if !(rule.usable)(prior_span) {
             continue;
         }
-        let Some(value) = aggregate.value else {
+        let Some(value) = total(prior_span) else {
             continue;
         };
         let scaled = match id {
             PeriodId::Week { .. } => value,
+            _ if rule.percent => value,
             _ => scale_to_weeks(
                 value,
                 period_week_count(
@@ -996,28 +1008,29 @@ pub(super) fn build_typical(
         });
     }
     let value = median(&usable_values)?;
-    let current = aggregate(
-        metric_id,
-        metric,
-        Span {
-            start: id.start()?,
-            end: id.end()?,
-        },
-        today,
-    )
-    .value;
-    let relation = if state == PeriodState::Closed {
-        current.map(|current| compare_typical(current, value))
-    } else {
-        None
-    };
-    let difference = current.map(|current| {
-        format_metric_value(
-            current.saturating_sub(value).unsigned_abs() as i64,
-            metric.unit.as_deref(),
-        )
+    let current = total(Span {
+        start: id.start()?,
+        end: id.end()?,
     });
-    let display = format_metric_value(value, metric.unit.as_deref());
+    let percent = rule.percent.then(|| Percent::from_mean(value));
+    let compared = current.and_then(|current| match &percent {
+        Some(typical) => {
+            compare_percents(&Percent::from_mean(current), typical)
+        }
+        None => Some((
+            compare_typical(current, value),
+            format_metric_value(
+                current.saturating_sub(value).unsigned_abs() as i64,
+                metric.unit.as_deref(),
+            ),
+        )),
+    });
+    let (relation, difference) = compared.unzip();
+    let relation = relation.filter(|_| state == PeriodState::Closed);
+    let display = match &percent {
+        Some(typical) => typical.display.clone(),
+        None => format_metric_value(value, metric.unit.as_deref()),
+    };
     let difference_for_words = difference
         .as_deref()
         .filter(|_| relation.is_some_and(|rel| rel != TypicalRelation::Equal));
@@ -1039,19 +1052,22 @@ pub(super) fn build_typical(
         matches!(id, PeriodId::Quarter { .. } | PeriodId::Year(_))
             .then_some(target_weeks)
             .filter(|target| {
-                prior.iter().any(|prior_id| {
-                    let Some(prior_span) = period_bounds(*prior_id) else {
-                        return false;
-                    };
-                    period_week_count(*prior_id, prior_span) != *target
-                })
+                !rule.percent
+                    && prior.iter().any(|prior_id| {
+                        let Some(prior_span) = period_bounds(*prior_id) else {
+                            return false;
+                        };
+                        period_week_count(*prior_id, prior_span) != *target
+                    })
             });
     let words = if let Some(weeks) = scale_weeks {
         format!("{words}, scaled to {weeks} weeks")
     } else {
         words
     };
-    let detail = super::super::stats::typical::period_typical_detail(
+    // Equal counts are within 1%. Equal percents read the same.
+    let same_percent = rule.percent && relation == Some(TypicalRelation::Equal);
+    let mut detail = super::super::stats::typical::period_typical_detail(
         kind,
         Some(&display),
         &window_end_label,
@@ -1059,12 +1075,18 @@ pub(super) fn build_typical(
         window_size,
         rule.usable_words,
         scale_weeks,
-        relation,
+        relation.filter(|_| !same_percent),
         difference.as_deref(),
         state == PeriodState::Current,
     );
+    if same_percent {
+        detail.push_str(&format!(" This {kind} matches it."));
+    }
     Some(Typical {
-        value: Some(value),
+        value: match percent {
+            Some(typical) => typical.whole,
+            None => Some(value),
+        },
         display: display.clone(),
         relation,
         words,
@@ -2483,6 +2505,7 @@ mod tests {
             reason: None,
             provisional: false,
             pending: false,
+            tally: None,
             rolling_median: None,
             typical: None,
             num: None,
@@ -2756,6 +2779,7 @@ mod tests {
             &TypicalRule {
                 usable: &|prior| period_is_usable(&metric, prior, today),
                 usable_words: "with data",
+                percent: false,
             },
         )
         .unwrap();

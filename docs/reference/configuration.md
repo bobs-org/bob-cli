@@ -488,9 +488,9 @@ keys, steps, and values. See [scheduler gates and results](../tick.md).
 | `stats.overview` | Sequence of nonempty metric IDs | `[worked, reviewed, done, created, net, review_closed]` | Metric IDs shown in the overview; repeats are deduplicated. |
 | `stats.hide` | Sequence of nonempty metric IDs | `[]` | Hides metrics from lists and selection, keeping evaluation. |
 | `stats.since` | ISO date `YYYY-MM-DD` | Unset | Lower bound for metric start dates. |
-| `stats.numbers` | Up to six mappings: `id`; optional `label`, `from`/`value`, `since` | `[]` | [Daily numbers](../stats.md#daily-numbers) in day notes and reports. |
+| `stats.numbers` | Up to six mappings: `id`; optional `label`, `from` with `value`/`percent`, `since`, `detail` | `[]` | [Daily tallies](../stats.md#daily-tallies). |
 | `stats.collect.host` | Host name | Unset; sources require it | The collecting host. |
-| `stats.collect.sources` | Name to `command` (with `{date}`), optional `require`, `timeout` | `{}` | Number sources. |
+| `stats.collect.sources` | Name to `command` (with `{date}`), optional `require`, `timeout` | `{}` | Tally sources. |
 | `stats.metrics` | Mapping from ID to metric definition | `{}` | Adds or replaces a metric; see below. |
 | `stats.bank_badge` | Boolean | `true` | Badge gate. |
 | `stats.bank_chip` | Boolean | Unset | Badge alias. |
