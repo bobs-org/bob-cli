@@ -468,8 +468,8 @@ fn document_shape() {
             .collect::<Vec<_>>(),
         vec!["daily", "tasks", "vault", "integrations", "setup"]
     );
-    assert_eq!(catalog.entries.len(), 150);
-    assert_eq!(ENTRIES.len(), 150);
+    assert_eq!(catalog.entries.len(), 153);
+    assert_eq!(ENTRIES.len(), 153);
     assert!(catalog.entries.iter().any(|entry| {
         entry.id == "agents-capacity"
             && entry.path == ["agents", "capacity"]

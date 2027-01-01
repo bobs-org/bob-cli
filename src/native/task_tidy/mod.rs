@@ -50,7 +50,7 @@ mod command;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use command::{build_cli, run};
+pub(crate) use command::{build_cli, run, SettleDuration};
 
 /// One repaired task block.
 #[derive(Debug, Clone, PartialEq, Eq)]

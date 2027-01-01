@@ -47,10 +47,22 @@ const ARCHIVE_DIR: &str = "done";
 /// Context lines around each changed run in a human excerpt.
 const EXCERPT_CONTEXT: usize = 3;
 
+/// How long a note must have been left alone: `1m` to `24h`. `bob ideas sync`
+/// takes the same values.
 #[derive(Debug, Clone)]
-struct SettleDuration {
-    value: String,
-    duration: Duration,
+pub(crate) struct SettleDuration {
+    pub(crate) value: String,
+    pub(crate) duration: Duration,
+}
+
+impl SettleDuration {
+    /// Whether a note changed too recently. A date in the future counts as
+    /// recent.
+    pub(crate) fn is_recent(&self, modified: SystemTime) -> bool {
+        SystemTime::now()
+            .duration_since(modified)
+            .map_or(true, |age| age < self.duration)
+    }
 }
 
 impl FromStr for SettleDuration {
@@ -275,9 +287,7 @@ fn plan_vault(
             let recent = match fs::metadata(vault.join(&relative))
                 .and_then(|metadata| metadata.modified())
             {
-                Ok(modified) => SystemTime::now()
-                    .duration_since(modified)
-                    .map_or(true, |age| age < settle.duration),
+                Ok(modified) => settle.is_recent(modified),
                 Err(error) => {
                     plan.context.io_errors.push(format!(
                         "{path}: failed to read modification time: {error}"

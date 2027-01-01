@@ -129,6 +129,17 @@ impl SettleContext {
         )
     }
 
+    /// The day every note of this write is settled for.
+    pub(crate) fn today(&self) -> NaiveDate {
+        self.today
+    }
+
+    /// Only the schedule part of settling: no task moves, so every line keeps
+    /// its number.
+    pub(crate) fn settle_schedules(&self, contents: &str) -> String {
+        settle_local_schedules(contents, self.today, &self.classification)
+    }
+
     /// The files outside the write that decided a layout or an agent answer
     /// so far, for the writer's stale-input check.
     pub(crate) fn reads(&self) -> Vec<InputSnapshot> {

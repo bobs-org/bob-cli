@@ -9,11 +9,11 @@ Examples: `BOB_NOW=2026-10-20T12:00:00` and `TZ=UTC`.
 
 ## Framing
 
-Read JSON from stdout and check the exit status. Usage errors exit 2.
-Some responses include warnings or errors. Other diagnostics go to stderr.
+Read stdout and check the exit status. Usage errors exit 2.
+Responses can include warnings or errors. Others go to stderr.
 [Reference import previews](../highlights-create.md#dry-run-output)
-can include human-readable text on stdout even with `-j`.
-Some helper errors are unversioned, like `{"ok":false,"error":"…"}`.
+can print human-readable text even with `-j`.
+Some errors are unversioned: `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
 
@@ -179,6 +179,7 @@ aborts even dry runs with `relation_label_undescribed`.
 | `bob questions decline` | `-f json` | `dry_run`, `changed`, `action`, `question`, `note_edit` | `schema_version: 1` | [Declining](../questions.md#declining) |
 | `bob questions file` | `-f json` | `dry_run`, `question`, `form`, `guard`. Check `form.missing[]` and `form.root` (or null). A write adds `changed` and `action` (`filed`, `updated`, or `unchanged`). `-l` adds `note_edit` | `schema_version: 1` | [The form](../questions.md#form) |
 | `bob questions check` | `-f json` | `enabled`, `count`, `problems[]` with `code`, `fix`, and `decline`, `warnings[]`; exits 1 on problems | `schema_version: 1` | [Checking questions](../questions.md#check) |
+| `bob ideas` | `-f json` | By subcommand | `schema_version: 1` | [Idea notes](../idea-notes.md#json) |
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
 | `bob prose format`, `adopt`, `list`, `outline` | `-f json` | `prose_diff_v1`, `prose_snapshots_v1`, `prose_snapshot_write_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |

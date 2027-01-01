@@ -1255,6 +1255,41 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        ..reads(
+            "ideas-list",
+            &["ideas", "list"],
+            "Idea notes",
+            &["ideas", "list", "parked", "tasks", "priority"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
+        ..reads(
+            "ideas-check",
+            &["ideas", "check"],
+            "Check idea notes",
+            &["ideas", "check", "lint", "parked", "tasks"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
+        preview: Some(DRY_RUN),
+        ..syncs(
+            "ideas-sync",
+            &["ideas", "sync"],
+            "Move parked tasks",
+            &["ideas", "sync", "parked", "tasks", "move"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            120,
+        )
+    },
+    Row {
+        fixed: JSON,
         slots: &[("ROOT", "notebook-root"), ("root", "notebook-root")],
         ..reads(
             "notebooks-list",

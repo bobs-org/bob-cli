@@ -15,13 +15,14 @@ pub(crate) use command::{
     build_cli, compute_move_relocation, rescan_markdown_paths, run,
     scan_snapshot, SnapshotScan,
 };
+#[cfg(test)]
+pub(crate) use plan::load_vault_snapshot;
 pub(crate) use plan::{
     list_task_move_destinations, movable_roots, plan_task_move,
-    reopen_task_root_line, resolve_movable, task_block_has_merge_tombstone,
-    trim_emptied_month_headings, IdCollisionPolicy, Ineligible, MovableRoot,
-    MovePlacement, MovePlan, MoveRecord, MoveRequest, MoveSelector, PlanError,
-    TaskCandidate, TaskMoveDestination, VaultSnapshot,
+    plan_task_move_with, reopen_task_root_line, resolve_movable,
+    task_block_has_merge_tombstone, trim_emptied_month_headings,
+    IdCollisionPolicy, Ineligible, MovableRoot, MovePlacement, MovePlan,
+    MoveRecord, MoveRequest, MoveSelector, PlanError, TaskCandidate,
+    TaskMoveDestination, VaultSnapshot,
 };
-#[cfg(test)]
-pub(crate) use plan::{load_vault_snapshot, plan_task_move_with};
 pub(crate) use restore::{build_cli as build_restore_cli, run as run_restore};

@@ -49,6 +49,7 @@ mod highlights;
 mod idea_notes;
 mod idea_notes_blocking;
 mod idea_notes_lifecycle;
+mod ideas;
 mod move_done;
 mod note_queue;
 mod note_walkers;

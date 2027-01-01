@@ -11,9 +11,9 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 finds a task by its owner's name wherever it sits, lists those tasks under the
 owner in every picker, blocks, cancels, and counts them with their project, keeps
 block IDs unique across the pair, and shows the open tasks' counts on the cards of
-both notes in Obsidian. Nothing moves a task into one yet, and no command turns
-the feature on. The sections below marked *Not built yet* fix the rules that work
-will follow.
+both notes in Obsidian. [`bob ideas sync`](#bob-ideas-sync) moves tasks between the
+two notes when you run it. Nothing runs it in the background yet, and no command
+sets up a pair: add the two links by hand.
 
 ## The two links
 
@@ -270,7 +270,7 @@ works: it adds to that task and not to the note.
 
 ## Where a task lives
 
-*Not built yet.* A background pass will place each top-level task by what it is
+[`bob ideas sync`](#bob-ideas-sync) places each top-level task by what it is
 now. The first match wins:
 
 1. `^prj`, recurring, `#agent`, or `#ref`: the main note.
@@ -280,8 +280,138 @@ now. The first match wins:
    today: it stays there until it is answered or the day ends.
 4. Anything else, closed tasks included: the main note.
 
-A task stays where it is when Bob cannot be sure: two priorities, a pair with a
-problem, or a block ID that both notes use.
+A task moves with everything under it: subtasks, notes, drawers, and blocks. A
+subtask never moves alone. Links and dependencies in every note, `done/`
+included, follow it. Anything in inline code says nothing about a task.
+
+A task stays where it is when Bob cannot be sure. These are the codes:
+
+| Code | Why the task stays |
+| --- | --- |
+| `two_priorities` | It has more than one priority |
+| `in_both_notes` | Both notes use its block ID, or the ID of a line under it, and the two differ. Keep one |
+| `unclear_block` | It ends inside a code block or comment |
+| `move_…` | The [move](task-move.md) would be unsafe. The message says why |
+
+When both notes have exact copies of a task, an earlier move was cut short. Bob
+finishes it by removing the old copy.
+
+A task that comes home lands under `## Tasks`. Bob does not remember the heading
+it once had.
+
+## Groups
+
+Bob groups the tasks of an idea note under `## Tasks`:
+
+```markdown
+## Tasks
+
+### Due today
+
+### P1
+
+### P2
+```
+
+- There is one group per configured priority level, and empty groups are left
+  out. A missing `## Tasks` is added at the end.
+- Each group is sorted by scheduled date, soonest first. Tasks without a date
+  come last, and ties keep their order.
+- A task that Bob cannot place stays above the first group.
+- Your text under a group stays there and keeps the group. Your own headings
+  stay too.
+
+Only `bob ideas sync` regroups, so rows do not jump while you read. If
+regrouping would change any other line, Bob leaves the note alone and warns.
+
+## Commands
+
+### `bob ideas list`
+
+```bash
+bob ideas [list] [-b DIR] [-f human|json]
+```
+
+Lists each pair with its open tasks per priority, subtasks included, how many
+are due today, and how many wait to move. Below them are the areas and projects
+without an idea note that hold 20 or more parked tasks. It only reads, and runs
+on any machine.
+
+### `bob ideas check`
+
+```bash
+bob ideas check [-b DIR] [-f human|json]
+```
+
+| Severity | Codes |
+| --- | --- |
+| Error | Every [pair problem](#pair-problems), and `in_both_notes` |
+| Warning | `two_priorities`, `unclear_block`, `move_…`, and `wrong_note` |
+
+`wrong_note` is a task that the next sync will move, so it is normal for a
+while. The command exits 1 only on errors. It only reads, and runs on any
+machine.
+
+### `bob ideas sync`
+
+```bash
+bob ideas sync [-b DIR] [-n] [-f human|json] [-m N] [-s DURATION]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-n`, `--dry-run` | Show what would move. Takes no lock and writes nothing |
+| `-m`, `--max N` | Stop before writing when more than N tasks would move. The default is 25 |
+| `-s`, `--settle DURATION` | Leave a pair alone when either note changed within this time, such as `10m` or `1h` |
+
+A run with nothing to do takes no lock, uses no Git, and writes nothing.
+Otherwise it takes the maintenance lock, syncs, plans again, and writes both
+directions and every link in one commit, such as
+`bob ideas sync (3 tasks in 2 pairs)`. Then it syncs again.
+
+- **One machine moves tasks:** the one
+  [enrolled for the note queue](vault-git-sync.md#note-queue). Without one, any
+  machine that is not in `notes.servers`. The others refuse with
+  `not_the_moving_machine`, and can still preview.
+- **You win.** A note that changed less than 2 seconds ago is given that long to
+  settle. If a note changes after planning, Bob plans once more and then leaves
+  it to the next run.
+- **A crash loses nothing.** Parked tasks are written before they are removed,
+  and the next run or sync undoes a half-done write.
+- **A failed sync stops the run** before it writes. If only the sync at the end
+  fails, the change stays committed and Bob warns.
+
+The command exits 0 when the run worked, even if it left tasks where they are.
+It exits 1 with one of these codes, or a code of the guarded write:
+
+| Code | Meaning |
+| --- | --- |
+| `not_the_moving_machine` | Another machine moves tasks, or Bob cannot tell which one does |
+| `too_many_moves` | More tasks than `--max` would move. Nothing was written |
+| `stale_note` | A note changed twice while Bob was planning |
+| `lock_busy` | Another maintenance run holds the lock |
+| `sync_failed` | The sync before the move failed or found a conflict |
+| `not_a_worktree` | The vault is not in Git |
+| `config` | The priority levels cannot be read |
+
+### JSON
+
+Each command takes `-f json` and prints one object with `schema_version`, `ok`,
+and `command`. Paths are relative to the vault, and lines start at 1. A failed
+run adds `error` with `code`, `message`, and `hint`.
+
+- **`list`:** `pairs[]` has `owner`, `idea_note`, `problem`, `levels[]` (`label`,
+  `count`), `due_today`, and `waiting`. `candidates[]` has `note` and `parked`.
+- **`check`:** `counts` and `findings[]`, each with `path`, `line`, `code`,
+  `severity`, and `message`.
+- **`sync`:** `pairs[]` has `owner`, `idea_note`, `state`, `problem`, `moves[]`,
+  `left[]`, and `regrouped`. Next to it are `counts`, `repaired_files[]`,
+  `commit`, `sync`, and `warnings`.
+    - `state` is `current`, `changed`, `too_fresh`, or `unsound`.
+    - A move has `level`, which is null for a task that goes home, and `finished`
+      when only an old copy was removed.
+    - `left[]` has the `code` and `message` that say why a task stays.
+    - `sync` is null when the run had nothing to do.
 
 ## In Obsidian
 

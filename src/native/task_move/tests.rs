@@ -2768,3 +2768,142 @@ fn a_move_writes_no_type_when_nothing_would_be_lost() {
         );
     }
 }
+
+/// A project, its idea note, and notes with links to both.
+fn pair_notes(
+    status: &str,
+    prj: &str,
+    main: &str,
+    idea: &str,
+) -> VaultSnapshot {
+    snap(&[
+        (
+            "sase.md",
+            &format!(
+                "---\ntype: \"[[project]]\"\nstatus: {status}\n\
+                 idea_note: \"[[sase_ideas]]\"\n---\n\n## Tasks\n\n{prj}{main}"
+            ),
+        ),
+        (
+            "sase_ideas.md",
+            &format!(
+                "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n\n{idea}"
+            ),
+        ),
+        ("done/sase.md", "- [[sase#^one]] and [[sase_ideas#^two]]\n"),
+        ("2026/20261005.md", "- [[sase#^one|One]]\n"),
+        ("ref/paper.md", "- [[sase_ideas#^two]] [[sase#^child]]\n"),
+    ])
+}
+
+fn within_pair(
+    source: &str,
+    dest: &str,
+    selectors: Vec<MoveSelector>,
+) -> MoveRequest {
+    MoveRequest {
+        allow_closed: true,
+        placement: MovePlacement::WithinPair,
+        id_collision: IdCollisionPolicy::Refuse,
+        ..request(source, dest, selectors)
+    }
+}
+
+#[test]
+fn within_a_pair_a_task_moves_whole_and_links_follow() {
+    let one = "- [?] #task One ^one\n\t- [ ] #task Child ^child\n\
+               \t```sase\n\trun me\n\t```\n\n\tafter a blank line\n";
+    for (status, prj) in [
+        ("wip", "- [ ] #task #prj Sase ^prj\n"),
+        ("wip", "- [?] #task #prj Sase ^prj\n"),
+        ("done", "- [x] #task #prj Sase ^prj\n"),
+    ] {
+        let notes =
+            pair_notes(status, prj, one, "## Tasks\n\n- [x] #task Two ^two\n");
+        let there = plan_with_defaults(
+            &notes,
+            &within_pair("sase.md", "sase_ideas.md", vec![block("one")]),
+        )
+        .unwrap_or_else(|error| panic!("{status}: {error}"));
+        assert!(post(&there, "sase_ideas.md").contains(one.trim_end()));
+        assert!(!post(&there, "sase.md").contains("#task One"));
+        assert_eq!(
+            post(&there, "done/sase.md"),
+            "- [[sase_ideas#^one]] and [[sase_ideas#^two]]\n"
+        );
+        assert_eq!(
+            post(&there, "2026/20261005.md"),
+            "- [[sase_ideas#^one|One]]\n"
+        );
+        assert_eq!(
+            post(&there, "ref/paper.md"),
+            "- [[sase_ideas#^two]] [[sase_ideas#^child]]\n"
+        );
+
+        let home = plan_with_defaults(
+            &notes,
+            &within_pair("sase_ideas.md", "sase.md", vec![block("two")]),
+        )
+        .unwrap_or_else(|error| panic!("{status}: {error}"));
+        assert!(post(&home, "sase.md").contains("- [x] #task Two ^two\n"));
+        assert!(!post(&home, "sase_ideas.md").contains("^two"));
+        assert_eq!(
+            post(&home, "done/sase.md"),
+            "- [[sase#^one]] and [[sase#^two]]\n"
+        );
+    }
+}
+
+#[test]
+fn within_a_pair_a_task_that_waits_for_its_project_moves() {
+    let notes = pair_notes(
+        "wip",
+        "- [ ] #task #prj Sase [id:: sase_prj] ^prj\n",
+        "- [?] #task One [dependsOn:: sase_prj] ^one\n",
+        "",
+    );
+    let plan = plan_with_defaults(
+        &notes,
+        &within_pair("sase.md", "sase_ideas.md", vec![block("one")]),
+    )
+    .expect("moves");
+    // The missing section is added.
+    assert!(
+        post(&plan, "sase_ideas.md").ends_with(
+            "## Tasks\n\n- [?] #task One [dependsOn:: sase_prj] ^one\n"
+        ),
+        "{}",
+        post(&plan, "sase_ideas.md")
+    );
+}
+
+#[test]
+fn only_a_sound_pair_opens_an_idea_note() {
+    let notes = pair_notes(
+        "wip",
+        "- [ ] #task #prj Sase ^prj\n",
+        "- [?] #task One ^one\n",
+        "## Tasks\n\n- [?] #task Else ^ONE\n",
+    );
+    let refused = |notes: &VaultSnapshot, request: &MoveRequest| {
+        plan_with_defaults(notes, request)
+            .expect_err("refused")
+            .code()
+    };
+    // `bob task move` asks with the ordinary placement.
+    assert_eq!(
+        refused(
+            &notes,
+            &request("sase.md", "sase_ideas.md", vec![block("one")])
+        ),
+        "move_dest_kind"
+    );
+    // An ID that the other note uses is never renamed.
+    let inside = within_pair("sase.md", "sase_ideas.md", vec![block("one")]);
+    assert_eq!(refused(&notes, &inside), "move_block_id_collision");
+
+    let mut one_way = notes;
+    let main = one_way.notes.get_mut(Path::new("sase.md")).unwrap();
+    *main = main.replace("idea_note: \"[[sase_ideas]]\"\n", "");
+    assert_eq!(refused(&one_way, &inside), "move_not_a_pair");
+}

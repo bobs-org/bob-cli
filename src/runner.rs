@@ -854,6 +854,46 @@ Examples:
 See docs/areas.md for the area catalog contract.
 Run 'bob areas <command> --help' for more information on a command.";
 
+const IDEAS_MEMBERS: &[Member] = &[
+    Member {
+        name: "check",
+        about: "Check the pairs and the tasks in them",
+        leaf: Leaf {
+            native_command: NativeCommand::IdeasCheck,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "list",
+        about: "List each pair with its parked tasks (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::IdeasList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "sync",
+        about: "Move parked tasks to the idea note and the others home",
+        leaf: Leaf {
+            native_command: NativeCommand::IdeasSync,
+            script_command: None,
+        },
+    },
+];
+
+const IDEAS_AFTER_HELP: &str = "\
+Bare `bob ideas` runs the read-only list.
+
+Examples:
+  bob ideas                       List each pair with its parked tasks
+  bob ideas check                 Report broken pairs and misplaced tasks
+  bob ideas sync -n               Preview the moves
+  bob ideas sync                  Move the tasks in one commit
+  bob ideas sync -s 10m           Leave recently edited pairs for a later run
+
+See docs/idea-notes.md for the idea note contract.
+Run 'bob ideas <command> --help' for more information on a command.";
+
 const RECORDS_MEMBERS: &[Member] = &[
     Member {
         name: "check",
@@ -1897,6 +1937,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
             ),
             after_help: CONFLICTS_AFTER_HELP,
             usage: "bob conflicts [COMMAND]",
+        }),
+    },
+    Subcommand {
+        name: "ideas",
+        about: "Keep parked tasks in the idea note of their area or project",
+        section: Section::Vault,
+        target: Target::Group(Group {
+            members: IDEAS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "Bare `bob ideas` runs the read-only list. `list` shows each pair with its parked tasks per priority, and the notes big enough to want an idea note. `check` reports broken pairs and misplaced tasks. `sync` moves parked tasks to the idea note and the others home in one guarded commit (`-n` previews).",
+            ),
+            after_help: IDEAS_AFTER_HELP,
+            usage: "bob ideas [COMMAND]",
         }),
     },
     Subcommand {
@@ -3545,6 +3599,9 @@ mod tests {
             NativeCommand::AreasCheck,
             NativeCommand::AreasList,
             NativeCommand::AreasSync,
+            NativeCommand::IdeasCheck,
+            NativeCommand::IdeasList,
+            NativeCommand::IdeasSync,
             NativeCommand::AttachmentsImport,
             NativeCommand::AttachmentsOrigin,
             NativeCommand::AudibleSearch,

@@ -102,7 +102,8 @@ whose managed Depends-On child targets the destination's `^prj`. Code fences,
 frontmatter, and inline code are not live identities.
 
 An [idea note](idea-notes.md) is never a destination, and the refusal names its
-owner. Moving a task out of one works.
+owner. Moving a task out of one works. Only
+[`bob ideas sync`](idea-notes.md#bob-ideas-sync) puts tasks in.
 
 The destination must be an area, or a project with frontmatter status `wip` or
 `waiting` whose `^prj` is still open. A closed `^prj` (Done or Canceled) is

@@ -128,6 +128,12 @@ pub(crate) struct MoveRequest {
 pub(crate) enum MovePlacement {
     Append,
     CaptureSlots(Vec<usize>),
+    /// Between the two notes of a sound idea-note pair. Only the mover of
+    /// `bob ideas` sets this. An idea note, a closed project, and a blocked
+    /// project are all fine as the destination, and so is a task that waits
+    /// for the project's `^prj`: none of that changes inside a pair. A
+    /// missing `## Tasks` is added.
+    WithinPair,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +472,10 @@ pub(crate) enum PlanError {
         path: PathBuf,
         detail: String,
     },
+    NotAPair {
+        source: PathBuf,
+        dest: PathBuf,
+    },
     ProjectWithoutTasks {
         path: PathBuf,
     },
@@ -596,6 +606,14 @@ impl fmt::Display for PlanError {
             }
             Self::DestKind { path, detail } => {
                 write!(formatter, "{}: {detail}", path.display())
+            }
+            Self::NotAPair { source, dest } => {
+                write!(
+                    formatter,
+                    "{} and {} are not a note and its idea note",
+                    source.display(),
+                    dest.display()
+                )
             }
             Self::ProjectWithoutTasks { path } => {
                 write!(
@@ -752,6 +770,36 @@ impl From<transplant::OwnedRepairError> for PlanError {
 }
 
 impl PlanError {
+    /// The one-based source line this refusal is about, when it names one.
+    pub(crate) fn source_line(&self) -> Option<usize> {
+        match self {
+            Self::RestoreRecurring { candidate }
+            | Self::RestoreTombstone { candidate }
+            | Self::ClosedTask { candidate }
+            | Self::NestedTask { candidate }
+            | Self::ProjectTask { candidate }
+            | Self::UnsupportedCheckbox { candidate }
+            | Self::BlockIdCollision { candidate, .. }
+            | Self::DependsOnDestPrj { candidate, .. }
+            | Self::DestBlocked { candidate, .. }
+            | Self::NonCanonicalId { candidate, .. } => Some(candidate.line),
+            _ => None,
+        }
+    }
+
+    /// The block ID in the source this refusal is about, when it names one.
+    pub(crate) fn source_block_id(&self) -> Option<&str> {
+        match self {
+            Self::AmbiguousIdentity { block_id, .. }
+            | Self::UnrepresentableIdentity { block_id, .. }
+            | Self::EncodedIdentityCollision {
+                first_block: block_id,
+                ..
+            } => Some(block_id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::NoSelectors => "move_no_selectors",
@@ -764,6 +812,7 @@ impl PlanError {
             Self::RestoreRecurring { .. } => "restore_recurring_task",
             Self::RestoreTombstone { .. } => "restore_merge_tombstone",
             Self::DestKind { .. } => "move_dest_kind",
+            Self::NotAPair { .. } => "move_not_a_pair",
             Self::ProjectWithoutTasks { .. } => "move_project_without_tasks",
             Self::SelectorZero { .. } => "move_selector_zero",
             Self::SelectorAmbiguous { .. } => "move_selector_ambiguous",
@@ -892,7 +941,23 @@ pub(crate) fn plan_task_move_with(
 
     let source_contents = snapshot_note(snapshot, &source_path)?;
     let dest_contents = snapshot_note(snapshot, &dest_path)?;
+    let within_pair = request.placement == MovePlacement::WithinPair;
+    if within_pair
+        && !idea_notes::is_sound_pair(
+            &snapshot.notes,
+            &note_index,
+            &source_path,
+            &dest_path,
+        )
+    {
+        return Err(PlanError::NotAPair {
+            source: source_path,
+            dest: dest_path,
+        });
+    }
     let dest_kind = match classify_dest(&dest_path, dest_contents) {
+        // Both notes of a pair take a `## Tasks` section like an area does.
+        _ if within_pair => DestKind::Area,
         Ok(kind) => kind,
         Err(PlanError::DestKind { path, .. })
             if PairFacts::parse(dest_contents).is_idea_note() =>
@@ -943,7 +1008,7 @@ pub(crate) fn plan_task_move_with(
     let selected_with_selectors =
         select_tasks(source_contents, &source_tasks, &request.selectors)?;
     let (selected, capture_slots) = match &request.placement {
-        MovePlacement::Append => (
+        MovePlacement::Append | MovePlacement::WithinPair => (
             selected_with_selectors
                 .into_iter()
                 .map(|(_, task)| task)
@@ -1012,6 +1077,9 @@ pub(crate) fn plan_task_move_with(
             &source_id_counts,
             request.allow_closed,
         )?;
+        if within_pair {
+            continue;
+        }
         if task_depends_on_dest_prj(
             &source_logical,
             &source_fenced,
@@ -1069,6 +1137,8 @@ pub(crate) fn plan_task_move_with(
         })
         .collect();
     let source_after = transplant::remove_line_ranges(source_contents, &ranges);
+    let into_idea_note =
+        within_pair && PairFacts::parse(dest_contents).is_idea_note();
     let dest_used = snapshot.ids_in_use(
         || note_index.clone(),
         &dest_path,
@@ -1159,6 +1229,7 @@ pub(crate) fn plan_task_move_with(
                 fragments,
                 dest_kind,
                 capture_slots.as_deref(),
+                into_idea_note,
             )
         },
     )?;
@@ -2240,6 +2311,7 @@ fn insert_into_dest(
     fragments: &[String],
     dest_kind: DestKind,
     capture_slots: Option<&[usize]>,
+    into_idea_note: bool,
 ) -> Result<(String, Vec<usize>), PlanError> {
     if let Some(slots) = capture_slots {
         if dest_kind != DestKind::Project {
@@ -2301,7 +2373,10 @@ fn insert_into_dest(
         return Ok((updated, landings));
     }
 
-    if let Some(insert_at) = tasks_intake_insert_byte(dest_contents) {
+    // An idea note is grouped next, and grouping leaves tasks under a deeper
+    // heading alone, so these must land above one.
+    let deepest = if into_idea_note { 6 } else { 3 };
+    if let Some(insert_at) = tasks_insert_byte_above(dest_contents, deepest) {
         let extra_separator =
             last_line_is_task_lane_marker(&dest_contents[..insert_at]);
         let (updated, landings) = transplant::insert_fragments_at_byte(
@@ -2423,6 +2498,12 @@ fn tasks_heading_index(contents: &str) -> Option<usize> {
 }
 
 fn tasks_intake_insert_byte(contents: &str) -> Option<usize> {
+    tasks_insert_byte_above(contents, 3)
+}
+
+/// Where a task lands under `## Tasks`: above the first heading that is no
+/// deeper than `deepest`.
+fn tasks_insert_byte_above(contents: &str, deepest: usize) -> Option<usize> {
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let logical: Vec<&str> =
         lines.iter().map(|line| split_line_ending(line).0).collect();
@@ -2445,7 +2526,7 @@ fn tasks_intake_insert_byte(contents: &str) -> Option<usize> {
             continue;
         }
         if let Some((level, _)) = markdown::atx_heading(line)
-            && level <= 3
+            && level <= deepest
         {
             intake_end = index;
             break;

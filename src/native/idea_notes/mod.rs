@@ -10,7 +10,10 @@
 //! - [`pairs`]: which pairs does the vault have, and is each one sound?
 //!
 //! [`locate`] builds on the second to find a task in either note, and
-//! [`parked`] on the first to list parked tasks under their owner.
+//! [`parked`] on the first to list parked tasks under their owner. The rest
+//! moves tasks: [`place`] says where each one belongs, [`groups`] orders an
+//! idea note, [`plan`] works out a whole run without writing, and [`sync`],
+//! [`list`] and [`check`] are the commands of `bob ideas` ([`cli`]).
 //!
 //! Two rules keep a half-broken pair harmless. Reading follows the idea
 //! note's own `type` and `parent:`, so its tasks stay the owner's even when
@@ -35,12 +38,28 @@ use super::{
     vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
 
+mod check;
+mod cli;
+mod groups;
+mod list;
 mod locate;
+mod look;
+mod machine;
 mod parked;
 mod partner;
+mod place;
+mod plan;
+mod sync;
 
 #[cfg(test)]
+mod mover_tests;
+#[cfg(test)]
 mod tests;
+
+pub(crate) use cli::{
+    build_cli_check, build_cli_list, build_cli_sync, run_check, run_list,
+    run_sync,
+};
 
 pub(crate) use locate::{
     contents_with_task, idea_note_on_disk, note_with_task, note_with_task_in,
@@ -289,7 +308,6 @@ pub(crate) fn idea_note_of(
 
 /// Why a pair is not sound. No task moves in or out of an unsound pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
 pub(crate) enum PairProblem {
     /// The key is not one wikilink.
     LinkInvalid,
@@ -312,7 +330,6 @@ pub(crate) enum PairProblem {
     OwnerKind,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
 impl PairProblem {
     /// The stable reason code both repositories use.
     pub(crate) fn code(self) -> &'static str {
@@ -332,7 +349,6 @@ impl PairProblem {
 
 /// One `idea_note:` key, or one idea note that no owner names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
 pub(crate) struct Pair {
     /// The note with the key, else the idea note's parent.
     pub(crate) owner: Option<PathBuf>,
@@ -346,7 +362,6 @@ pub(crate) struct Pair {
 /// gives one row, and so does each idea note that no owner names.
 ///
 /// `notes` must hold every live note: two owners can only be seen from both.
-#[cfg_attr(not(test), allow(dead_code))] // The mover phase of bob-cli-1bq.1 reads it.
 pub(crate) fn pairs<'a>(
     source: &impl PairSource,
     notes: impl IntoIterator<Item = &'a Path>,
@@ -420,6 +435,47 @@ pub(crate) fn pairs<'a>(
     let text = |path: &Option<PathBuf>| path.as_deref().map(display);
     rows.sort_by_key(|row| (text(&row.owner), text(&row.idea_note)));
     rows
+}
+
+/// [`pairs`] of a whole vault held in memory. The archive has no pairs.
+pub(crate) fn pairs_in(
+    notes: &BTreeMap<PathBuf, String>,
+    index: &NoteIndex,
+) -> Vec<Pair> {
+    let mentions: Vec<&Path> = notes
+        .iter()
+        .filter(|(path, text)| {
+            mentions_idea_notes(text.as_bytes()) && !is_archive_path(path)
+        })
+        .map(|(path, _)| path.as_path())
+        .collect();
+    if mentions.is_empty() {
+        return Vec::new();
+    }
+    let source = HeldPairs {
+        notes: notes
+            .iter()
+            .map(|(path, text)| (path.as_path(), text.as_str()))
+            .collect(),
+        index,
+    };
+    pairs(&source, mentions)
+}
+
+/// Whether these are the two notes of a pair without a problem, in either
+/// order.
+pub(crate) fn is_sound_pair(
+    notes: &BTreeMap<PathBuf, String>,
+    index: &NoteIndex,
+    one: &Path,
+    other: &Path,
+) -> bool {
+    pairs_in(notes, index).iter().any(|pair| {
+        let notes = (pair.owner.as_deref(), pair.idea_note.as_deref());
+        pair.problem.is_none()
+            && (notes == (Some(one), Some(other))
+                || notes == (Some(other), Some(one)))
+    })
 }
 
 /// The owner an idea note's `parent:` reaches, or why it reaches none.

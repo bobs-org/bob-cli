@@ -123,6 +123,10 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob conflicts list`](conflicts.md#bob-conflicts-list) | List changes that sync set aside (default) |
 | [`bob conflicts resolve`](conflicts.md#bob-conflicts-resolve) | Answer conflicts: put a change back, or keep the note as it is |
 | [`bob conflicts undo`](conflicts.md#bob-conflicts-undo) | Take back the last answer given on this machine |
+| [`bob ideas`](ideas.md) | Keep parked tasks in the idea note of their area or project |
+| [`bob ideas check`](ideas.md#bob-ideas-check) | Check the pairs and the tasks in them |
+| [`bob ideas list`](ideas.md#bob-ideas-list) | List each pair with its parked tasks (default) |
+| [`bob ideas sync`](ideas.md#bob-ideas-sync) | Move parked tasks to the idea note and the others home |
 | [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, daily tallies, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
 | [`bob notebooks`](notebooks.md) | Inspect or maintain notebook notes |
 | [`bob notebooks check`](notebooks.md#bob-notebooks-check) | Check notebooks against the contract |
@@ -256,6 +260,7 @@ Vault:
   areas        Inspect or maintain area notes
   attachments  Copy files into the vault and show where copies came from
   conflicts    List changes that vault sync set aside and tasks that got lost
+  ideas        Keep parked tasks in the idea note of their area or project
   nightly      Run nightly maintenance: vault-sync, daily tallies, task archive,
                prose notes, period notes, areas, projects, notebooks, albums,
                records, vault-sync

@@ -292,6 +292,7 @@ nav:
               - "bob areas": reference/cli/areas.md
               - "bob attachments": reference/cli/attachments.md
               - "bob conflicts": reference/cli/conflicts.md
+              - "bob ideas": reference/cli/ideas.md
               - "bob nightly": reference/cli/nightly.md
               - "bob notebooks": reference/cli/notebooks.md
               - "bob periods": reference/cli/periods.md

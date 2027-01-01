@@ -82,6 +82,15 @@ impl NativeCommand {
             }
             NativeCommand::AreasList => crate::native::areas::build_cli_list(),
             NativeCommand::AreasSync => crate::native::areas::build_cli_sync(),
+            NativeCommand::IdeasCheck => {
+                crate::native::idea_notes::build_cli_check()
+            }
+            NativeCommand::IdeasList => {
+                crate::native::idea_notes::build_cli_list()
+            }
+            NativeCommand::IdeasSync => {
+                crate::native::idea_notes::build_cli_sync()
+            }
             NativeCommand::AttachmentsImport => {
                 crate::native::attachments::cli::build_cli_import()
             }
