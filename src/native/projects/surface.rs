@@ -1,21 +1,23 @@
 //! Shared project-surface predicate (`docs/task-dependencies.md` §12.10
 //! Terms).
 //!
-//! The same EMPTY rule `bob projects sync` uses to surface `^prj`, over one
-//! staged note text: recognition, plannability, the effective status, the
+//! The same EMPTY rule `bob projects sync` uses to surface `^prj`, over the
+//! staged text of the note and its idea note: recognition, plannability, the effective status, the
 //! sync schedule, and the recounted effective-unhidden count come from the
 //! factored sync helpers, so the close-gesture pull-in and sync cannot
 //! drift. SUBOPEN reads the Projects host catalog first and falls back to
 //! R's legacy sync-maintained marker line when no catalog exists.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 
-use super::super::task_status_hooks::canonical_daily_date;
+use super::super::task_status_hooks::{canonical_daily_date, FileScan};
 use super::catalog_rows::{parse_catalog, CatalogRead};
+use super::facts::ParkedNote;
 use super::*;
 use crate::native::host_catalog::RegionDamage;
+use crate::native::vault_links::NoteIndex;
 
 /// Surface state of one project note N (§12.10 Terms).
 #[derive(Debug, Clone)]
@@ -28,7 +30,11 @@ pub(crate) struct ProjectSurface {
     /// Raw SCHED(N) date (`YYYY-MM-DD`) for row reporting.
     pub(crate) sched_raw: Option<String>,
     /// REMAINING(N): sync's effective-unhidden count on the staged text.
+    /// [`project_surfaces`] adds the tasks parked in `idea_notes`.
     pub(crate) remaining: usize,
+    parked: usize,
+    /// N's idea notes.
+    pub(crate) idea_notes: Vec<PathBuf>,
     /// SUBOPEN(N): a catalog row or legacy marker lists an open child.
     pub(crate) subopen: bool,
     /// Open children in the catalog or `🧩 **Sub-projects:**` marker,
@@ -41,32 +47,95 @@ impl ProjectSurface {
     pub(crate) fn is_empty(&self) -> bool {
         should_surface_project(self.remaining, self.subopen)
     }
+
+    fn park(&mut self, idea_notes: &[PathBuf], unhidden: usize) {
+        self.idea_notes.extend_from_slice(idea_notes);
+        self.parked += unhidden;
+        self.remaining += unhidden;
+    }
+
+    /// The same project with one sub-project read as closed: the catalog row
+    /// or legacy marker naming `closed_child` is ignored for SUBOPEN(N),
+    /// whatever its stored state (`docs/task-dependencies.md` §12.10 trigger
+    /// (c)). The entry matches by lowercased file stem.
+    pub(crate) fn with_closed_child(
+        &self,
+        relative: &Path,
+        contents: &str,
+        today: NaiveDate,
+        closed_child: &Path,
+    ) -> Option<Self> {
+        let mut surface = project_surface_inner(
+            relative,
+            contents,
+            today,
+            Some(closed_child),
+        )?;
+        surface.park(&self.idea_notes, self.parked);
+        Some(surface)
+    }
+}
+
+/// The surface of every note in `files`, in order, with each project's parked
+/// tasks counted from its idea note when that note is there too. Without an
+/// `index`, links resolve among `files` alone.
+pub(crate) fn project_surfaces(
+    files: &[FileScan],
+    index: Option<&NoteIndex>,
+    today: NaiveDate,
+) -> Vec<Option<ProjectSurface>> {
+    let mut surfaces: Vec<Option<ProjectSurface>> = files
+        .iter()
+        .map(|file| project_surface(&file.relative_path, &file.contents, today))
+        .collect();
+    let parked: Vec<ParkedNote> = files
+        .iter()
+        .filter_map(|file| {
+            ParkedNote::parse(&file.relative_path, &file.contents)
+        })
+        .collect();
+    if parked.is_empty() {
+        return surfaces;
+    }
+    let among;
+    let index = match index {
+        Some(index) => index,
+        None => {
+            among = NoteIndex::from_paths(
+                files.iter().map(|file| file.relative_path.clone()),
+            );
+            &among
+        }
+    };
+    for note in &parked {
+        let Some(owner) = note.owner(index) else {
+            continue;
+        };
+        if let Some(position) =
+            files.iter().position(|file| file.relative_path == owner)
+            && let Some(surface) = surfaces[position].as_mut()
+        {
+            surface.park(
+                std::slice::from_ref(&note.relative_path),
+                note.open_tasks.unhidden,
+            );
+        }
+    }
+    surfaces
 }
 
 /// Surface state of the project note at `relative` with staged `contents`,
 /// or `None` unless N is recognised and plannable per the Terms: outside
 /// `done/`, not a canonical daily note, project frontmatter with
 /// non-terminal status, exactly one open `^prj` task R with non-terminal
-/// effective status, and a clean scan (no sync issue for the file).
+/// effective status, and a clean scan (no sync issue for the file). One note
+/// alone: [`project_surfaces`] also counts parked tasks.
 pub(crate) fn project_surface(
     relative: &Path,
     contents: &str,
     today: NaiveDate,
 ) -> Option<ProjectSurface> {
     project_surface_inner(relative, contents, today, None)
-}
-
-/// [`project_surface`] with one sub-project read as closed: the catalog row
-/// or legacy marker naming `closed_child` is ignored for SUBOPEN(N), whatever
-/// its stored state (`docs/task-dependencies.md` §12.10 trigger (c)). The
-/// entry matches by lowercased file stem.
-pub(crate) fn project_surface_with_closed_child(
-    relative: &Path,
-    contents: &str,
-    today: NaiveDate,
-    closed_child: &Path,
-) -> Option<ProjectSurface> {
-    project_surface_inner(relative, contents, today, Some(closed_child))
 }
 
 fn project_surface_inner(
@@ -125,6 +194,8 @@ fn project_surface_inner(
         sched_date: sync_schedule.as_ref().map(|sched| sched.date),
         sched_raw: sync_schedule.as_ref().map(|sched| sched.raw.clone()),
         remaining,
+        parked: 0,
+        idea_notes: Vec::new(),
         subopen: open_subprojects > 0,
         open_subprojects,
     })

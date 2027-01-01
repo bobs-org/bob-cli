@@ -124,9 +124,7 @@ pub(super) fn parse_project_core(
     let parent_target =
         frontmatter_value(&frontmatter, "parent").and_then(wikilink_target);
     let scheduled = parse_project_schedule(relative_path, &frontmatter, issues);
-    let mut open_task_count = 0;
-    let mut open_unhidden_count = 0;
-    let mut dash_candidates = Vec::new();
+    let mut open_tasks = super::facts::OpenTasks::default();
     let mut task_lines = Vec::new();
     let mut prj_candidates = Vec::new();
     let lines = line_spans(contents);
@@ -179,26 +177,7 @@ pub(super) fn parse_project_core(
             scheduled_field_count: scheduled_fields.len(),
             scheduled_date,
         });
-        if !is_counted_open_task(task.text, task.status) {
-            continue;
-        }
-
-        open_task_count += 1;
-        if !has_prj_anchor && !contains_hide_tag(task.text) {
-            open_unhidden_count += 1;
-            let max_schedule_date = scheduled_fields
-                .iter()
-                .filter_map(|field| {
-                    parse_inline_schedule_date(
-                        task.text[field.value_start..field.value_end].trim(),
-                    )
-                })
-                .max();
-            dash_candidates.push(super::facts::DashCandidate {
-                mark: task.mark,
-                max_schedule_date,
-            });
-        }
+        count_open_task(task, has_prj_anchor, &mut open_tasks);
     }
 
     let sub_block = if prj_candidates.len() == 1 {
@@ -225,12 +204,10 @@ pub(super) fn parse_project_core(
         parent_target,
         scheduled,
         status,
-        open_task_count,
-        open_unhidden_count,
+        open_tasks,
         task_lines,
         prj_task,
         prj_flush_with_frontmatter,
-        dash_candidates,
     })
 }
 
@@ -241,26 +218,61 @@ fn is_counted_open_task(text: &str, status: TaskStatus) -> bool {
     contains_task_tag(text) && status.is_open()
 }
 
-/// A note's open tasks, counted exactly as the project scan counts a
-/// project's (`bob projects` `open`, the Project Card's count): open
-/// `#task` checkboxes in the body, outside fenced code. Areas use the same
-/// count. A note without frontmatter is counted from its first line.
-pub(crate) fn open_task_count(contents: &str) -> usize {
+fn count_open_task(
+    task: ParsedTaskLine<'_>,
+    has_prj_anchor: bool,
+    open_tasks: &mut super::facts::OpenTasks,
+) {
+    if !is_counted_open_task(task.text, task.status) {
+        return;
+    }
+    open_tasks.count += 1;
+    if has_prj_anchor || contains_hide_tag(task.text) {
+        return;
+    }
+    open_tasks.unhidden += 1;
+    let max_schedule_date = inline_field_spans(task.text, "scheduled")
+        .iter()
+        .filter_map(|field| {
+            parse_inline_schedule_date(
+                task.text[field.value_start..field.value_end].trim(),
+            )
+        })
+        .max();
+    open_tasks
+        .dash_candidates
+        .push(super::facts::DashCandidate {
+            mark: task.mark,
+            max_schedule_date,
+        });
+}
+
+/// The open tasks of one note, counted exactly as the project scan counts a
+/// project's: open `#task` checkboxes in the body, outside fenced code. A
+/// note without frontmatter is counted from its first line.
+pub(super) fn open_tasks(contents: &str) -> super::facts::OpenTasks {
     let body_start_line = parse_frontmatter(contents)
         .map(|frontmatter| frontmatter.body_start_line)
         .unwrap_or(0);
     let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
-    line_spans(contents)
-        .iter()
-        .filter(|span| span.line_number > body_start_line)
-        .filter(|span| {
-            let line = trim_cr(&contents[span.start..span.end]);
-            markdown.lines[span.line_number - 1].fence.is_none()
-                && parse_task_line(line).is_some_and(|task| {
-                    is_counted_open_task(task.text, task.status)
-                })
-        })
-        .count()
+    let mut open_tasks = super::facts::OpenTasks::default();
+    for span in line_spans(contents) {
+        let line = trim_cr(&contents[span.start..span.end]);
+        if span.line_number > body_start_line
+            && markdown.lines[span.line_number - 1].fence.is_none()
+            && let Some(task) = parse_task_line(line)
+        {
+            let has_prj_anchor = has_trailing_prj_anchor(line);
+            count_open_task(task, has_prj_anchor, &mut open_tasks);
+        }
+    }
+    open_tasks
+}
+
+/// The open tasks in this note alone. `bob projects` and the Project Card
+/// also count the ones parked in the project's idea note.
+pub(crate) fn open_task_count(contents: &str) -> usize {
+    open_tasks(contents).count
 }
 
 pub(super) fn parse_project_schedule(

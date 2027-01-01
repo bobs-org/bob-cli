@@ -9,7 +9,7 @@ use super::{
         collect_done::{
             split_line_ending, vault_relative_link_target, MovedBlockTargets,
         },
-        markdown, note_tasks,
+        idea_notes, markdown, note_tasks,
         note_tasks::sase_blocks::SaseBlock,
         note_tasks::NoteTaskSettings,
         project_dependencies, projects,
@@ -180,6 +180,20 @@ pub(crate) fn project_open_work_refusal(
             task.line_index != source.line_index && task.status_type.is_open()
         })
         .count();
+    let owners = idea_notes::owners_among(
+        snapshot
+            .notes
+            .iter()
+            .map(|(path, text)| (path.as_path(), text.as_str())),
+        Some(note_index),
+    );
+    let parked: usize = owners
+        .iter()
+        .filter(|(_, owner)| owner.as_path() == source_path)
+        .filter_map(|(note, _)| snapshot.notes.get(note))
+        .map(|text| note_tasks::scan(text, settings).open_tasks().count())
+        .sum();
+    let residents = residents + parked;
     let subprojects = snapshot
         .notes
         .iter()

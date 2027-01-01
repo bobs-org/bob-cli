@@ -285,7 +285,7 @@ are:
 | `merge_source_twin_filed` | S is named by its stable key, and an equal task in its note is already merged into this place |
 | `merge_source_recurring` | S is a recurring task |
 | `merge_target_recurring` | T is a recurring task; merge into its Notes drawer instead so the source does not recur forever |
-| `merge_project_open_work` | S is an open `^prj` whose project still has open resident tasks or open direct sub-projects; cancel the project first (it takes its work with it) or move its tasks out |
+| `merge_project_open_work` | S is an open `^prj` whose project still has open resident tasks (parked ones in its [idea note](idea-notes.md) included) or open direct sub-projects; cancel the project first (it takes its work with it) or move its tasks out |
 | `merge_source_open_subtasks` | S has open nested tasks |
 | `req_depth` | S's req chain plus its new head would exceed `MAX_REQ_DEPTH` (16) |
 | `merge_target_closed` | T is closed |

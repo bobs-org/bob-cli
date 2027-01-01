@@ -283,7 +283,7 @@ fn run_list(matches: &ArgMatches) -> i32 {
 
     // One directory walk reads each Markdown file once for both the
     // project report and the typed notes (dedupe-tasks).
-    let (report, typed_notes, note_contents) =
+    let (mut report, typed_notes, note_contents) =
         scan_projects_and_typed_notes(&bob_dir);
     let today = projects_list_today(&bob_dir);
     let mut typed_paths = HashSet::new();
@@ -293,6 +293,12 @@ fn run_list(matches: &ArgMatches) -> i32 {
     let link_resolver =
         crate::native::vault_links::VaultLinkResolver::new(bob_dir.clone());
     let note_index = link_resolver.note_index();
+    facts::add_parked_tasks(
+        &mut report.projects,
+        &report.parked,
+        note_index,
+        today,
+    );
     let catalogs = catalog::plan_catalogs(&note_contents, note_index, today);
 
     let mut details = BTreeMap::new();
@@ -351,10 +357,19 @@ fn run_list(matches: &ArgMatches) -> i32 {
             )
             .tasks
         });
+    let parked_for: HashMap<String, String> = report
+        .parked
+        .iter()
+        .filter_map(|note| {
+            let owner = note.owner(note_index)?;
+            Some((display_slash(&note.relative_path), display_slash(&owner)))
+        })
+        .collect();
     let today_counts = today_tasks.map(|tasks| {
         let mut counts = HashMap::new();
         for task in tasks {
-            *counts.entry(task.path).or_insert(0usize) += 1;
+            let path = parked_for.get(&task.path).unwrap_or(&task.path);
+            *counts.entry(path.clone()).or_insert(0usize) += 1;
         }
         counts
     });
@@ -549,9 +564,7 @@ pub(crate) use scan::{
     walk_typed_notes, wikilink_path_target, wikilink_spans_in_line,
     FrontmatterScalar, OffclockTypesParsed,
 };
-pub(crate) use surface::{
-    project_surface, project_surface_with_closed_child, ProjectSurface,
-};
+pub(crate) use surface::{project_surface, project_surfaces, ProjectSurface};
 pub(crate) use sync::{
     display_for_wikilink, subproject_displays_in_marker_line,
 };

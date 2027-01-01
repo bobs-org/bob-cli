@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 use super::{
     catalog::{CatalogState, HostKind},
+    facts::{add_parked_tasks, ParkedNote},
     model::{Project, ScanIssue},
     sync::{plan_project_sync_at, ProjectChange, SyncEvent},
 };
@@ -907,29 +908,29 @@ fn pure_plan_over(
             for (path, text) in &plan.postimages {
                 overlay_stage.insert(path.clone(), text.clone());
             }
-            // Group restored and cleared rows per file so each project
+            // Group restored and cleared rows per project so each one
             // reports its own human line and JSON event.
-            let mut restored_by_file: BTreeMap<PathBuf, Vec<_>> =
+            let mut restored_by_project: BTreeMap<PathBuf, Vec<_>> =
                 BTreeMap::new();
             for row in &plan.rows {
-                restored_by_file
-                    .entry(row.path.clone())
+                restored_by_project
+                    .entry(row.project.clone())
                     .or_default()
                     .push(row.clone());
             }
-            let mut cleared_by_file: BTreeMap<PathBuf, Vec<_>> =
+            let mut cleared_by_project: BTreeMap<PathBuf, Vec<_>> =
                 BTreeMap::new();
             for row in &plan.cleared {
-                cleared_by_file
-                    .entry(row.path.clone())
+                cleared_by_project
+                    .entry(row.project.clone())
                     .or_default()
                     .push(row.clone());
             }
             let mut restore_paths: BTreeSet<PathBuf> = BTreeSet::new();
-            for path in restored_by_file.keys() {
+            for path in restored_by_project.keys() {
                 restore_paths.insert(path.clone());
             }
-            for path in cleared_by_file.keys() {
+            for path in cleared_by_project.keys() {
                 restore_paths.insert(path.clone());
             }
             let mut restore_paths: Vec<PathBuf> =
@@ -938,7 +939,7 @@ fn pure_plan_over(
             for path in restore_paths {
                 let project_name = project_display_name(&path, &restore_names);
                 let path_slash = slash(&path);
-                if let Some(rows) = restored_by_file.remove(&path) {
+                if let Some(rows) = restored_by_project.remove(&path) {
                     let still_blocked =
                         rows.iter().filter(|row| row.status == '?').count();
                     stage_events.push(SyncEvent::CascadeRestored {
@@ -949,7 +950,7 @@ fn pure_plan_over(
                         rows,
                     });
                 }
-                if let Some(rows) = cleared_by_file.remove(&path) {
+                if let Some(rows) = cleared_by_project.remove(&path) {
                     stage_events.push(SyncEvent::CascadeCleared {
                         project_name,
                         path: path_slash,
@@ -993,6 +994,16 @@ fn pure_plan_over(
     }
     // Display names for cascade events that fired before the second parse
     // stay as captured; refresh the refused-name fallback map for later.
+    let parked: Vec<ParkedNote> = notes
+        .iter()
+        .filter_map(|(path, contents)| ParkedNote::parse(path, contents))
+        .collect();
+    add_parked_tasks(
+        files.iter_mut().map(|(_, _, project, _)| project),
+        &parked,
+        &index,
+        today,
+    );
     let _ = name_by_path;
     let _ = parent_by_path;
     let next_boundary = files

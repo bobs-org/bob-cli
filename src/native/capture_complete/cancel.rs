@@ -18,10 +18,12 @@ use super::{
 use crate::native::{
     capture, capture_language, config,
     config::relations::CloseEffect,
+    idea_notes,
     note_tasks::{self, NoteTask, TaskStatusType},
     relation_labels::relation_label_key,
     task_cancel::verdicts::{cancel_verdict, CancelSourceVerdict},
     task_relations::label as relation_label,
+    vault_links::VaultLinkResolver,
 };
 
 /// Best-effort cancel-label policy: a broken config means fewer
@@ -356,8 +358,10 @@ pub(super) fn read_task_source(
         .unwrap_or_default()
         .to_string();
     let project = is_project_source(&raw_line, block_id);
-    let project_open_tasks =
-        project.then(|| scan.open_tasks().count().saturating_sub(1));
+    let project_open_tasks = project.then(|| {
+        scan.open_tasks().count().saturating_sub(1)
+            + parked_open_tasks(bob_dir, &relative, &contents, &settings)
+    });
     let project_open_subprojects = project
         .then(|| {
             crate::native::projects::catalog_open_subproject_count(&contents)
@@ -381,6 +385,28 @@ pub(super) fn read_task_source(
         raw_line,
         is_new,
         blocks_dependents,
+    })
+}
+
+/// Open tasks of a project that sit in its idea note. Reads nothing more when
+/// the project names none.
+fn parked_open_tasks(
+    bob_dir: &Path,
+    project: &Path,
+    contents: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> usize {
+    if !idea_notes::mentions_idea_notes(contents.as_bytes()) {
+        return 0;
+    }
+    let links = VaultLinkResolver::new(bob_dir);
+    idea_notes::idea_note_of(
+        &idea_notes::DiskPairs::new(bob_dir, &links),
+        project,
+    )
+    .and_then(|note| read_cue_note(bob_dir, &note))
+    .map_or(0, |text| {
+        note_tasks::scan(&text, settings).open_tasks().count()
     })
 }
 

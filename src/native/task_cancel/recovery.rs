@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 
 use crate::native::{
+    idea_notes,
     note_tasks::NoteTaskSettings,
     project_cancel::plan_membership,
     task_complete::successors::{
@@ -33,8 +34,8 @@ pub(crate) struct RecoveryPlan {
     pub(crate) successor: SuccessorPlan,
 }
 
-/// Project notes in the active cascade closure. Recovery leaves their
-/// residents for the post-commit project lifecycle settle.
+/// Project notes in the active cascade closure, with their idea notes.
+/// Recovery leaves their residents for the post-commit project lifecycle settle.
 pub(crate) fn project_resident_paths(
     root: &Path,
     root_text: &str,
@@ -53,15 +54,29 @@ pub(crate) fn project_resident_paths(
             contents,
         })
         .collect::<Vec<_>>();
-    plan_membership(&files, &[root.to_path_buf()], index)
-        .map(|closure| {
-            closure
-                .projects
+    if let Ok(closure) = plan_membership(&files, &[root.to_path_buf()], index) {
+        return closure
+            .projects
+            .into_iter()
+            .flat_map(|project| {
+                std::iter::once(project.path).chain(project.idea_notes)
+            })
+            .collect();
+    }
+    let parked = idea_notes::owners_among(
+        files
+            .iter()
+            .map(|file| (file.relative_path.as_path(), file.contents.as_str())),
+        Some(index),
+    );
+    std::iter::once(root.to_path_buf())
+        .chain(
+            parked
                 .into_iter()
-                .map(|project| project.path)
-                .collect()
-        })
-        .unwrap_or_else(|_| BTreeSet::from([root.to_path_buf()]))
+                .filter(|(_, owner)| owner == root)
+                .map(|(idea_note, _)| idea_note),
+        )
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]

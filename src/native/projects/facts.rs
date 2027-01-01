@@ -5,11 +5,12 @@
 
 use super::*;
 use crate::native::vault_cache::{self, CacheError};
+use crate::native::vault_links::NoteIndex;
 use serde::{Deserialize, Serialize};
 
 pub(super) const PROJECT_NAMESPACE: &str = "project-facts";
 const PROJECT_SCHEMA: u32 = 1;
-const PROJECT_INPUT: &[u8] = b"project-facts-v2";
+const PROJECT_INPUT: &[u8] = b"project-facts-v3";
 
 /// File-local facts. Cross-note parent resolution and today's dash
 /// visibility are rebuilt after every load.
@@ -18,6 +19,7 @@ pub(super) struct ProjectFileFact {
     pub(super) contents: Option<String>,
     pub(super) project: Option<ProjectCore>,
     pub(super) typed: Option<TypedNote>,
+    pub(super) parked: Option<ParkedNote>,
     pub(super) issues: Vec<CachedIssue>,
 }
 
@@ -38,12 +40,94 @@ pub(super) struct ProjectCore {
     pub(super) parent_target: Option<String>,
     pub(super) scheduled: Option<ProjectSchedule>,
     pub(super) status: ProjectStatus,
-    pub(super) open_task_count: usize,
-    pub(super) open_unhidden_count: usize,
+    pub(super) open_tasks: OpenTasks,
     pub(super) task_lines: Vec<ProjectTaskLine>,
     pub(super) prj_task: PrjTask,
     pub(super) prj_flush_with_frontmatter: bool,
+}
+
+/// The open `#task` checkboxes of one note.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct OpenTasks {
+    pub(super) count: usize,
+    /// Open tasks without `#hide`, other than `^prj`.
+    pub(super) unhidden: usize,
     pub(super) dash_candidates: Vec<DashCandidate>,
+}
+
+impl OpenTasks {
+    pub(super) fn dash_visible_count(&self, today: NaiveDate) -> usize {
+        self.dash_candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.mark != '?'
+                    && !candidate
+                        .max_schedule_date
+                        .is_some_and(|date| date > today)
+            })
+            .count()
+    }
+}
+
+/// An idea note's open tasks, and the note they belong to
+/// (`docs/idea-notes.md`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct ParkedNote {
+    pub(super) relative_path: PathBuf,
+    owner_target: String,
+    pub(super) open_tasks: OpenTasks,
+}
+
+impl ParkedNote {
+    pub(super) fn parse(relative_path: &Path, contents: &str) -> Option<Self> {
+        if !crate::native::idea_notes::mentions_idea_notes(contents.as_bytes())
+            || crate::native::done_archive::is_archive_path(relative_path)
+        {
+            return None;
+        }
+        let frontmatter = parse_frontmatter(contents)?;
+        if !frontmatter_is_idea_note(&frontmatter) {
+            return None;
+        }
+        Some(Self {
+            relative_path: relative_path.to_path_buf(),
+            owner_target: frontmatter_value(&frontmatter, "parent")
+                .and_then(wikilink_path_target)?,
+            open_tasks: super::scan::open_tasks(contents),
+        })
+    }
+
+    /// The note these tasks belong to. They count only when it is a project.
+    pub(super) fn owner(&self, index: &NoteIndex) -> Option<PathBuf> {
+        index.resolve(Some(&self.relative_path), &self.owner_target)
+    }
+}
+
+/// Count each idea note's open tasks with the project that owns them.
+pub(super) fn add_parked_tasks<'a>(
+    projects: impl IntoIterator<Item = &'a mut Project>,
+    parked: &[ParkedNote],
+    index: &NoteIndex,
+    today: NaiveDate,
+) {
+    if parked.is_empty() {
+        return;
+    }
+    let mut projects: BTreeMap<PathBuf, &mut Project> = projects
+        .into_iter()
+        .map(|project| (project.relative_path.clone(), project))
+        .collect();
+    for note in parked {
+        let Some(project) =
+            note.owner(index).and_then(|owner| projects.get_mut(&owner))
+        else {
+            continue;
+        };
+        project.open_task_count += note.open_tasks.count;
+        project.open_unhidden_count += note.open_tasks.unhidden;
+        project.parked_unhidden_count += note.open_tasks.unhidden;
+        project.dash_visible_count += note.open_tasks.dash_visible_count(today);
+    }
 }
 
 /// One open unhidden non-`^prj` task whose dash membership depends on
@@ -56,16 +140,6 @@ pub(super) struct DashCandidate {
 
 impl ProjectCore {
     pub(super) fn into_project(self, today: NaiveDate) -> Project {
-        let dash_visible_count = self
-            .dash_candidates
-            .iter()
-            .filter(|candidate| {
-                candidate.mark != '?'
-                    && !candidate
-                        .max_schedule_date
-                        .is_some_and(|date| date > today)
-            })
-            .count();
         Project {
             relative_path: self.relative_path,
             name: self.name,
@@ -74,9 +148,10 @@ impl ProjectCore {
             parent_target: self.parent_target,
             scheduled: self.scheduled,
             status: self.status,
-            open_task_count: self.open_task_count,
-            open_unhidden_count: self.open_unhidden_count,
-            dash_visible_count,
+            open_task_count: self.open_tasks.count,
+            open_unhidden_count: self.open_tasks.unhidden,
+            parked_unhidden_count: 0,
+            dash_visible_count: self.open_tasks.dash_visible_count(today),
             task_lines: self.task_lines,
             prj_task: self.prj_task,
             prj_flush_with_frontmatter: self.prj_flush_with_frontmatter,
@@ -91,11 +166,13 @@ pub(super) fn parse_file_fact(
     let mut issues = Vec::new();
     let project = parse_project_core(relative_path, contents, &mut issues);
     let typed = parse_typed_note(relative_path, contents);
+    let parked = ParkedNote::parse(relative_path, contents);
     let contents = typed.as_ref().map(|_| contents.to_string());
     ProjectFileFact {
         contents,
         project,
         typed,
+        parked,
         issues: issues
             .into_iter()
             .map(|issue| CachedIssue {
@@ -195,6 +272,7 @@ pub(super) fn load_projects_and_typed_notes(
 
     let mut projects = Vec::new();
     let mut notes = Vec::new();
+    let mut parked = Vec::new();
     let mut contents_by_path = BTreeMap::new();
     for path in &files {
         let relative = relative_or_original(bob_dir, path);
@@ -221,6 +299,7 @@ pub(super) fn load_projects_and_typed_notes(
         if let Some(core) = fact.project {
             projects.push(core.into_project(today));
         }
+        parked.extend(fact.parked);
         if let Some(typed) = fact.typed {
             if let Some(contents) = fact.contents {
                 contents_by_path.insert(PathBuf::from(&typed.path), contents);
@@ -237,7 +316,12 @@ pub(super) fn load_projects_and_typed_notes(
             .then_with(|| left.relative_path.cmp(&right.relative_path))
     });
     notes.sort_by(|a: &TypedNote, b: &TypedNote| a.path.cmp(&b.path));
-    (ScanReport { projects, issues }, notes, contents_by_path)
+    let report = ScanReport {
+        projects,
+        parked,
+        issues,
+    };
+    (report, notes, contents_by_path)
 }
 
 fn collect_project_files(

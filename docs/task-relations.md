@@ -1755,7 +1755,7 @@ note stem, shown only when S is not in the active note (nav), or for
 | Live sentence (nav, Mac) | `⊘ {S} — {label} → {T}`, source dimmed; remote: `⊘ {S} ({note}) — …` |
 | Verdict `cancels` (bob `relation_cancel.message`) | `⊘ Cancels “{S}” · {Status} → Cancelled` |
 | Consequence strip (nav) | `⊘ Cancels “{S}” · removes its links from today's open Pomodoros · unblocks dependents` (no Pomodoro clause when S has no block id, as Task Card does) |
-| `^prj` suffix | `· takes its 1 open task with it` / `· takes its {N} open tasks with it`, or `· takes its {N} open tasks and {M} sub-projects with it` (`1 sub-project` when M is 1); N counts open residents and M counts open direct child projects in the `## Projects` catalog; no suffix when both are 0 |
+| `^prj` suffix | `· takes its 1 open task with it` / `· takes its {N} open tasks with it`, or `· takes its {N} open tasks and {M} sub-projects with it` (`1 sub-project` when M is 1); N counts open residents, [parked ones](idea-notes.md) included, and M counts open direct child projects in the `## Projects` catalog; no suffix when both are 0 |
 | Verdict `already_closed` (muted) | `Already Cancelled · link only` / `Stays Done · link only`; capture prints this as a muted human line only |
 | Verdict `recurring` (disabled row) | `“{S}” repeats — skip or stop it from the Task Card (Space x)` |
 | Verdict `new_task` (disabled row, refusal) | `“{S}” is new — it would be born cancelled · to retire “{T}”, use ~~` |

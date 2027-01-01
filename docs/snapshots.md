@@ -61,7 +61,7 @@ NOTE is a vault-relative path, a route, or a unique stem.
 | Album                     | album → album      | records                         | `records`                           |
 | Track page                | album → track page | records                         | `records`, filtered to the track    |
 | Record                    | album → record     | records                         | `records`, filtered to the record   |
-| Project, terminal project | note → note        | open tasks (the Project Card's) | `text`: labelled line diff          |
+| Project, terminal project | note → note        | open tasks in the note          | `text`: labelled line diff          |
 | Area                      | note → note        | open tasks                      | `text`: labelled line diff          |
 | Notebook                  | note → note        | words                           | `words`                             |
 | Ordinary untyped note     | note → note        | words                           | `words`                             |
@@ -143,7 +143,7 @@ A subject's history is derived, never stored:
 - **Reading status** is read live from each reference note's `status:`, including
   `abandoned`.
 - **Measures** come from the shared counters: the Prose Card's word count, the album's
-  record count, and the Project Card's open-task count. Each version shows its change
+  record count, and the open tasks in the note. Each version shows its change
   since the version before.
 - **Album members** — each album version names how its records changed since the
   version before, by path and digest: `added`, `edited`, `removed`, and `moved` (the same

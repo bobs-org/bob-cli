@@ -21,7 +21,7 @@ use super::super::capture_task_toggle::{
 };
 use super::super::freshness::placement::{stamp_fresh, UnblockScope};
 use super::super::projects::edits::normalize_task_hide_tag;
-use super::super::projects::{project_surface, ProjectSurface};
+use super::super::projects::{project_surfaces, ProjectSurface};
 use super::super::{
     capture_block_ids::mint_for_task_line,
     capture_pomodoros,
@@ -1729,12 +1729,7 @@ fn plan_successors_inner(
         });
     }
     // Surfaces for pull-in detection over the staged texts.
-    let surfaces: Vec<Option<ProjectSurface>> = files
-        .iter()
-        .map(|file| {
-            project_surface(&file.relative_path, &file.contents, input.today)
-        })
-        .collect();
+    let surfaces = project_surfaces(&files, Some(input.index), input.today);
     let staged_notes: BTreeSet<PathBuf> = input
         .note_texts
         .iter()

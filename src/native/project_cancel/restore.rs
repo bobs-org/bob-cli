@@ -56,12 +56,7 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
             if candidate.status != '-' || selected.contains(&candidate_index) {
                 continue;
             }
-            let required_project = match candidate.entry.kind {
-                CascadeKind::Parent => candidate.expected_project.as_path(),
-                CascadeKind::Resident => {
-                    input.files[candidate.file_index].relative_path.as_path()
-                }
-            };
+            let required_project = candidate.expected_project.as_path();
             if project_is_open(input.files, required_project)
                 || selected_project_task(
                     input.files,
@@ -123,6 +118,10 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
                 .insert(candidate.header_line_index);
         }
 
+        let project = match candidate.entry.kind {
+            CascadeKind::Resident => candidate.expected_project.clone(),
+            CascadeKind::Parent => path.clone(),
+        };
         let mut replacement = lines[candidate.task_line_index].to_string();
         if is_selected {
             let baseline = candidate.entry.lane.map(lane_status).unwrap_or(' ');
@@ -131,6 +130,7 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
                 .unwrap_or(replacement);
             rows.push(RestoreRow {
                 path: path.clone(),
+                project,
                 line: candidate.task_line_index + 1,
                 block_id: candidate.block_id.clone(),
                 text: candidate.description.clone(),
@@ -139,6 +139,7 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
         } else {
             cleared.push(RestoreRow {
                 path: path.clone(),
+                project,
                 line: candidate.task_line_index + 1,
                 block_id: candidate.block_id.clone(),
                 text: candidate.description.clone(),
@@ -447,10 +448,7 @@ fn derive_blocks(
     // terminal `status:` back to `wip`; derive blocking as reconcile will
     // see it after that flip, so residents and child projects regain
     // `#prj_is_blocked` in the same pass.
-    let contexts = files
-        .iter()
-        .map(ProjectContext::for_note_after_lifecycle)
-        .collect::<Vec<_>>();
+    let contexts = ProjectContext::for_notes_after_lifecycle(files, note_index);
     let mut project_reasons = Vec::with_capacity(files.len());
     for (file_index, context) in contexts.iter().enumerate() {
         let reasons = context

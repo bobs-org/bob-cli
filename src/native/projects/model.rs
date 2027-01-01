@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ScanReport {
+    /// Each project's own note alone, until [`super::facts::add_parked_tasks`].
     pub(super) projects: Vec<Project>,
+    pub(super) parked: Vec<super::facts::ParkedNote>,
     pub(super) issues: Vec<ScanIssue>,
 }
 
@@ -59,9 +61,13 @@ pub(super) struct Project {
     pub(super) parent_target: Option<String>,
     pub(super) scheduled: Option<ProjectSchedule>,
     pub(super) status: ProjectStatus,
+    // These three counts include the tasks parked in the project's idea note.
     pub(super) open_task_count: usize,
     pub(super) open_unhidden_count: usize,
     pub(super) dash_visible_count: usize,
+    /// The part of `open_unhidden_count` that sits in idea notes.
+    pub(super) parked_unhidden_count: usize,
+    /// The task lines of the project's own note.
     pub(super) task_lines: Vec<ProjectTaskLine>,
     pub(super) prj_task: PrjTask,
     /// True when the first body line after the closing frontmatter fence

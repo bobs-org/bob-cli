@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::native::{
+    idea_notes,
     project_dependencies::{ancestor_chain, is_project_task_id},
     projects::{
         frontmatter_is_project, frontmatter_value, parse_frontmatter,
@@ -45,8 +46,8 @@ pub(crate) fn is_pending_cascade(file: &FileScan) -> bool {
 }
 
 /// Notes whose open residents (and descendant `^prj` lines) must stay frozen
-/// until sync cascades: the pending project itself, plus every project that
-/// still inherits through it via `parent:`.
+/// until sync cascades: the pending project itself, every project that still
+/// inherits through it via `parent:`, and the idea notes of them all.
 pub(crate) fn pending_cascade_hold_indexes(
     files: &[FileScan],
     note_index: &NoteIndex,
@@ -89,6 +90,21 @@ pub(crate) fn pending_cascade_hold_indexes(
             files,
         ) {
             held.insert(index);
+        }
+    }
+    let owners = idea_notes::owners_among(
+        files
+            .iter()
+            .map(|file| (file.relative_path.as_path(), file.contents.as_str())),
+        Some(note_index),
+    );
+    for (idea_note, owner) in owners {
+        if path_indexes
+            .get(&owner)
+            .is_some_and(|index| held.contains(index))
+            && let Some(index) = path_indexes.get(&idea_note)
+        {
+            held.insert(*index);
         }
     }
     held

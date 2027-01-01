@@ -2437,3 +2437,31 @@ fn close_after_reads_each_linked_note_once_and_skips_unrelated_queries() {
         "✓ Completes “Read it” when “Build it” is done"
     );
 }
+
+#[test]
+fn project_cue_counts_parked_tasks_with_one_more_read() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = cancel_fixture();
+    let config = temp.path().join("config.yml");
+    write_cancel_config(&config);
+    write_file(
+        &temp.path().join("solo.md"),
+        "---\ntype: \"[[project]]\"\nidea_note: \"[[solo_ideas]]\"\n---\n\
+         - [ ] #task Solo project ^prj\n- [ ] #task Only resident ^r1\n",
+    );
+    write_file(
+        &temp.path().join("solo_ideas.md"),
+        "---\nparent: \"[[solo]]\"\ntype: \"[[idea_note]]\"\n---\n\
+         - [?] #task Parked ^p1\n- [x] #task Old ^p2\n",
+    );
+    super::super::cancel::take_cue_note_reads();
+    let raw = "Use this @solo+prj ~invest:now|dup";
+    let value = cancel_result(temp.path(), &config, cache_home.path(), raw);
+    assert_eq!(super::super::cancel::take_cue_note_reads(), 3);
+    let cancel = &cancel_json(&value)["relation_cancel"];
+    assert_eq!(cancel["source"]["project_open_tasks"], 2);
+    assert_eq!(
+        cancel["message"],
+        "⊘ Cancels “Solo project” · Todo → Cancelled · takes its 2 open tasks with it"
+    );
+}

@@ -7,6 +7,7 @@ use std::{
 
 use crate::native::{
     done_archive::is_archive_path,
+    idea_notes,
     project_dependencies::project_parent_target,
     projects::{
         frontmatter_is_project, frontmatter_value, parse_frontmatter,
@@ -60,6 +61,8 @@ pub(crate) struct ProjectMember {
     pub(crate) path: PathBuf,
     pub(crate) parent: Option<PathBuf>,
     pub(crate) project_line_index: usize,
+    /// The notes that hold this project's parked tasks.
+    pub(crate) idea_notes: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -152,6 +155,7 @@ pub(crate) fn plan_membership(
             path: note.path.clone(),
             parent,
             project_line_index: project_line,
+            idea_notes: Vec::new(),
         });
 
         for child in projects.iter().filter(|child| {
@@ -241,6 +245,21 @@ pub(crate) fn plan_membership(
             .cmp(&right_depth)
             .then(left.path.cmp(&right.path))
     });
+    let owners = idea_notes::owners_among(
+        files
+            .iter()
+            .map(|file| (file.relative_path.as_path(), file.contents.as_str())),
+        Some(index),
+    );
+    for (idea_note, owner) in owners {
+        if let Some(project) = closure
+            .projects
+            .iter_mut()
+            .find(|project| project.path == owner)
+        {
+            project.idea_notes.push(idea_note);
+        }
+    }
     Ok(closure)
 }
 

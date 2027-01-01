@@ -251,6 +251,27 @@ pub(super) fn count_open_tasks(
         .count()
 }
 
+/// [`count_open_tasks`] for a project's `^prj`, with the tasks parked in its
+/// idea note.
+pub(super) fn count_project_open_tasks(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    project: &Path,
+    staged: &str,
+    ctx: &DependencyContext,
+    source_line: usize,
+) -> Result<usize, CaptureError> {
+    let own = count_open_tasks(staged, ctx, source_line);
+    let Some(note) =
+        super::idea_pairs::idea_note(planner, bob_dir, project, staged)
+    else {
+        return Ok(own);
+    };
+    let parked = current_note_text(planner, &bob_dir.join(note))?;
+    // No line is left out: line numbers start at 1.
+    Ok(own + count_open_tasks(&parked, ctx, 0))
+}
+
 /// One task's staged `~` / `~~` relation writes together with the
 /// closing-label effects they trigger. Every capture path stages relations
 /// through this one sequence: ordinary and multi-note items, a new

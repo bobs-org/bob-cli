@@ -70,8 +70,31 @@ impl ProjectContext {
         files: &[FileScan],
         note_index: &NoteIndex,
     ) -> Vec<Self> {
-        let mut contexts: Vec<Self> =
-            files.iter().map(Self::for_note).collect();
+        Self::joined(files, note_index, false)
+    }
+
+    /// [`for_notes`](Self::for_notes) as `bob projects sync` settles them.
+    ///
+    /// A terminal frontmatter `status:` whose sole `^prj` is open reopens
+    /// to `wip` in the same sync pass (`PrjTask::target_status`), so a
+    /// planner running ahead of that flip (the project-cancel restore)
+    /// already sees a live project and derives the blocking reconcile will.
+    pub(crate) fn for_notes_after_lifecycle(
+        files: &[FileScan],
+        note_index: &NoteIndex,
+    ) -> Vec<Self> {
+        Self::joined(files, note_index, true)
+    }
+
+    fn joined(
+        files: &[FileScan],
+        note_index: &NoteIndex,
+        reopen_terminal_status: bool,
+    ) -> Vec<Self> {
+        let mut contexts: Vec<Self> = files
+            .iter()
+            .map(|file| Self::build(file, reopen_terminal_status))
+            .collect();
         let owners = idea_notes::owners_among(
             files.iter().map(|file| {
                 (file.relative_path.as_path(), file.contents.as_str())
@@ -97,16 +120,6 @@ impl ProjectContext {
             });
         }
         contexts
-    }
-
-    /// Build the context `bob projects sync` settles this note into.
-    ///
-    /// A terminal frontmatter `status:` whose sole `^prj` is open reopens
-    /// to `wip` in the same sync pass (`PrjTask::target_status`), so a
-    /// planner running ahead of that flip (the project-cancel restore)
-    /// already sees a live project and derives the blocking reconcile will.
-    pub(crate) fn for_note_after_lifecycle(file: &FileScan) -> Self {
-        Self::build(file, true)
     }
 
     fn build(file: &FileScan, reopen_terminal_status: bool) -> Self {

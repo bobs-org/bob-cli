@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::native::{
     capture::line_spans,
     capture_task_toggle::{child_block_end_line, set_task_line_status},
+    idea_notes,
     note_tasks::{self, NoteTaskSettings},
     project_dependencies::is_project_task_id,
     task_cancel,
@@ -358,7 +359,14 @@ pub(crate) fn describe_offer_close(
         task.line_index,
         task.block_id.as_deref(),
         input.note_settings,
-    );
+    )
+    .map(|count| {
+        if is_project_task_id(task.block_id.as_deref()) {
+            count + parked_open_count(input)
+        } else {
+            count
+        }
+    });
     let scope_note = open_scope.filter(|count| *count > 0).map(|count| {
         if is_project {
             if count == 1 {
@@ -762,6 +770,28 @@ fn project_name(path: &Path) -> String {
         .and_then(|stem| stem.to_str())
         .unwrap_or("project")
         .to_string()
+}
+
+/// Open tasks of the offered `^prj` that sit in its idea note.
+fn parked_open_count(input: &OfferCloseInput<'_>) -> usize {
+    let owners = idea_notes::owners_among(
+        input
+            .snapshot
+            .iter()
+            .map(|(path, text)| (path.as_path(), text.as_str())),
+        Some(input.index),
+    );
+    input
+        .snapshot
+        .iter()
+        .filter(|(path, _)| {
+            owners.get(path).map(PathBuf::as_path) == Some(input.path)
+        })
+        .flat_map(|(_, text)| {
+            task_status_hooks::parse_tasks(text, input.tasks_settings)
+        })
+        .filter(|task| task.status_type.is_open())
+        .count()
 }
 
 fn open_scope_count(

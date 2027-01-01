@@ -683,3 +683,47 @@ fn task_block<'a>(contents: &'a str, title: &str) -> &'a str {
         .unwrap_or(contents.len());
     &contents[start..end]
 }
+
+#[test]
+fn idea_notes_join_their_project_in_the_closure_and_the_hold() {
+    let idea = |owner: &str| {
+        format!(
+            "---\nparent: [[{owner}]]\ntype: [[idea_note]]\n---\n\
+             - [?] #task Parked ^parked\n"
+        )
+    };
+    let pending =
+        project("- [-] #task P [cancelled:: 2026-12-06] ^prj\n", None);
+    let files = files(&[
+        ("p.md".into(), pending),
+        ("p_ideas.md".into(), idea("p")),
+        ("kid.md".into(), project("- [ ] #task K ^prj\n", Some("p"))),
+        ("kid_ideas.md".into(), idea("kid")),
+        ("other.md".into(), project("- [ ] #task O ^prj\n", None)),
+        ("other_ideas.md".into(), idea("other")),
+        // An archived copy is nobody's storage.
+        ("done/p_old.md".into(), idea("p")),
+    ]);
+    let index = index_for(&files);
+    let held = pending_cascade_hold_indexes(&files, &index)
+        .into_iter()
+        .map(|at| files[at].relative_path.to_str().expect("path"))
+        .collect::<BTreeSet<_>>();
+    let all = ["kid.md", "kid_ideas.md", "p.md", "p_ideas.md"];
+    assert_eq!(held, BTreeSet::from(all));
+
+    let closure =
+        plan_membership(&files, &["p.md".into()], &index).expect("closure");
+    let notes = closure
+        .projects
+        .iter()
+        .map(|project| (project.path.clone(), project.idea_notes.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        notes,
+        [
+            ("p.md".into(), vec!["p_ideas.md".into()]),
+            ("kid.md".into(), vec!["kid_ideas.md".into()]),
+        ]
+    );
+}

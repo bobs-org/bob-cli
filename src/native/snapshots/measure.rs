@@ -1,7 +1,8 @@
 //! The unit a version is measured in, by subject kind, from the counters
 //! the cards already show: the Prose Card's word count, the album's record
-//! count, and the Project Card's open-task count. Keep and history call
+//! count, and the open tasks in the note itself. Keep and history call
 //! the same function, so a kept measure and a live one always compare.
+//! A version holds one note, so tasks parked in an idea note do not count.
 
 use crate::native::kept_versions::{Measure, MeasureUnit, SubjectKind};
 

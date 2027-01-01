@@ -428,7 +428,14 @@ fn plan_source_complete(
             let previous_status_name =
                 status_name_for(bob_dir, previous_status);
             let project_open_tasks = if project {
-                Some(count_open_tasks(&final_staged, ctx, final_line))
+                Some(count_project_open_tasks(
+                    planner,
+                    bob_dir,
+                    &source_relative,
+                    &final_staged,
+                    ctx,
+                    final_line,
+                )?)
             } else {
                 None
             };

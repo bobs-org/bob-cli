@@ -292,7 +292,14 @@ fn plan_source_cancel(
     let target = updates[group[0].update_index].target.clone();
     if effect == RelationCancelEffect::Cancelled {
         let project_open_tasks = if is_project {
-            Some(count_open_tasks(&final_staged, ctx, final_line))
+            Some(count_project_open_tasks(
+                planner,
+                bob_dir,
+                &source_relative,
+                &final_staged,
+                ctx,
+                final_line,
+            )?)
         } else {
             None
         };

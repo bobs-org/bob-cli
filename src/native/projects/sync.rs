@@ -202,7 +202,8 @@ pub(super) struct FrontmatterLayout {
 /// (`docs/task-dependencies.md` §12.10 REMAINING). Without a project
 /// schedule this is the scan's open-unhidden count; with one, a hidden
 /// ordinary open task with fewer than two scheduled fields counts too,
-/// because sync strips its `#hide` on this run.
+/// because sync strips its `#hide` on this run. It never edits parked tasks,
+/// so those count as the scan found them.
 pub(super) fn effective_unhidden_count(
     project: &Project,
     sync_schedule: Option<&ProjectSchedule>,
@@ -222,6 +223,7 @@ pub(super) fn effective_unhidden_count(
                     || policy.ordinary_hide_needs_removal(**task))
         })
         .count()
+        + project.parked_unhidden_count
 }
 
 /// Sync's surfacing rule, shared with the pull-in EMPTY predicate: no

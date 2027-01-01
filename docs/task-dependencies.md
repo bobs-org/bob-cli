@@ -2412,6 +2412,8 @@ REMAINING(N)= sync's effective-unhidden count on the staged text: open
               … except when a project schedule applies (see SCHED). Then
               a hidden ordinary open task with fewer than two scheduled
               fields also counts, because sync strips its #hide.
+              N's idea note counts too. Its tasks carrying #hide never
+              count, because sync does not edit them.
 SCHED(N)    = sync's project schedule: a leftover frontmatter
               `scheduled` on an open ^prj, else R's inline
               [scheduled::]. Rule step 2 compares SCHED(N), not only
@@ -2445,8 +2447,8 @@ re-hides R, and R stays Next until Alt+N or a close.
 A pull-in candidate is the open `^prj` R of a project N such that
 EMPTY(N), R ∉ C, and one of:
 
-- (a) C contains a task in N other than R: the gesture closed N's last
-  task.
+- (a) C contains a task in N or its [idea note](idea-notes.md) other than
+  R: the gesture closed N's last task.
 - (b) R is a dependent candidate of C (its `[dependsOn::]` names a task
   in C). This gesture removed R's last blocker.
 
@@ -2672,6 +2674,7 @@ implement into tests, citing this section in a comment.
 | PP34 | after a PP29 pull-in, `bob projects sync --dry-run` | changes only N's marker entry for K (→ `~~[[K]]~~ ✅`), never N's `#hide` |
 | PP35 | draft `!K:prj !N:prj` | the net pass drops R's row |
 | PP36 | row text of a project row whose R carries `#prj_is_blocked` | drops `#prj_is_blocked` with `#prj` and `#hide` (token-bounded) |
+| PP37 | N's only other open task is in its [idea note](idea-notes.md). Close N's last live task or its last sub-project | nothing. Closing that parked task → pull-in |
 
 ### 12.12 SO — successor offer vectors
 

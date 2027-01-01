@@ -1686,3 +1686,52 @@ fn trigger_c_prefilter_skips_index_for_ordinary_closes() {
         )],
     ));
 }
+
+// PP37 (§12.11): N's only remaining task is parked in its idea note, so N is
+// not empty. Closing the last live task or the last sub-project pulls nothing
+// in; closing the last parked task does.
+#[test]
+fn pp37_parked_tasks_are_remaining_work() {
+    let vault_index =
+        index(&["k.md", "proj.md", "proj_ideas.md", "20261005.md"]);
+    let ideas = |mark: char| {
+        format!(
+            "---\nparent: \"[[proj]]\"\ntype: \"[[idea_note]]\"\n---\n\
+             - [{mark}] #task Parked ^parked\n"
+        )
+    };
+    let r_line = "- [ ] #task #prj Ship it! #hide ^prj";
+    let pulls = |completed: CompletedTask, notes: &[(&str, &str)]| {
+        let plan = run(
+            vec![completed],
+            &[],
+            notes,
+            Some(&day_fix("  - context\n")),
+            "20261005.md",
+            true,
+            &vault_index,
+        );
+        plan.unblocked.iter().any(|row| row.block_id == "prj")
+    };
+    let live = staged_closed_a(r_line);
+    assert!(!pulls(
+        closed_a(),
+        &[("proj.md", &live), ("proj_ideas.md", &ideas('?'))]
+    ));
+    assert!(pulls(
+        task("proj_ideas.md", "parked", "", "Parked"),
+        &[("proj_ideas.md", &ideas('x')), ("proj.md", &live)]
+    ));
+
+    let kid = child_project_note("proj", "- [x] #task Kid work ^prj\n");
+    let parent =
+        project_note(&format!("{r_line}\n  - 🧩 **Sub-projects:** [[k]]\n"));
+    for (mark, pulled) in [('?', false), ('x', true)] {
+        let notes = [
+            ("k.md", kid.as_str()),
+            ("proj.md", parent.as_str()),
+            ("proj_ideas.md", &ideas(mark)),
+        ];
+        assert_eq!(pulls(closed_k_prj(), &notes), pulled, "{mark}");
+    }
+}

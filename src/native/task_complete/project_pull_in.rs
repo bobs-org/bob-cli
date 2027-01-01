@@ -24,14 +24,11 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 
 use super::super::capture_task_toggle::set_task_line_status;
-use super::super::idea_notes;
 use super::super::project_dependencies::{
     is_project_task_id, resolve_project_parent,
 };
 use super::super::projects::edits::normalize_task_hide_tag;
-use super::super::projects::{
-    project_surface, project_surface_with_closed_child, ProjectSurface,
-};
+use super::super::projects::{project_surfaces, ProjectSurface};
 use super::super::task_status_hooks::{
     parse_tasks, FileScan, TaskLine, TasksSettings,
 };
@@ -129,10 +126,7 @@ pub(crate) fn inspect_pull_ins(
             tasks: parse_tasks(contents, tasks_settings),
         })
         .collect();
-    let surfaces: Vec<Option<ProjectSurface>> = files
-        .iter()
-        .map(|file| project_surface(&file.relative_path, &file.contents, today))
-        .collect();
+    let surfaces = project_surfaces(&files, index, today);
     let staged: BTreeSet<PathBuf> =
         note_texts.iter().map(|(path, _)| path.clone()).collect();
     let candidates =
@@ -143,12 +137,6 @@ pub(crate) fn inspect_pull_ins(
             .iter()
             .any(|dependency| !dependency.is_empty())
     });
-    let owners = idea_notes::owners_among(
-        note_texts
-            .iter()
-            .map(|(path, text)| (path.as_path(), text.as_str())),
-        index,
-    );
     let needs_stale_blocked_cascade = candidates.iter().any(|candidate| {
         let file = &files[candidate.file];
         if file.tasks[candidate.task].status != '?' {
@@ -157,7 +145,9 @@ pub(crate) fn inspect_pull_ins(
         // Residents in an idea note recover with the rest.
         let residents = files.iter().filter(|home| {
             home.relative_path == file.relative_path
-                || owners.get(&home.relative_path) == Some(&file.relative_path)
+                || surfaces[candidate.file].as_ref().is_some_and(|surface| {
+                    surface.idea_notes.contains(&home.relative_path)
+                })
         });
         residents.flat_map(|home| &home.tasks).any(|task| {
             !is_project_task_id(task.block_id.as_deref())
@@ -260,12 +250,13 @@ pub(crate) fn detect_pull_ins(
         }
         let task = &file.tasks[task_index];
         let mut preds = BTreeSet::new();
-        // Trigger (a): C closed a task in N other than R.
+        // Trigger (a): C closed a task of N other than R, in either note.
         if staged_notes.contains(&file.relative_path) {
             preds.extend(completed.iter().enumerate().filter_map(
                 |(position, task)| {
-                    (task.relative_path == file.relative_path)
-                        .then_some(position)
+                    (task.relative_path == file.relative_path
+                        || surface.idea_notes.contains(&task.relative_path))
+                    .then_some(position)
                 },
             ));
         }
@@ -320,13 +311,14 @@ pub(crate) fn detect_pull_ins(
                 continue;
             }
             let closed_child = files[k_file].relative_path.clone();
-            let surface = project_surface_with_closed_child(
-                &parent,
-                &files[n_file].contents,
-                today,
-                &closed_child,
-            );
-            let Some(surface) = surface else {
+            let Some(surface) = surfaces[n_file].as_ref().and_then(|surface| {
+                surface.with_closed_child(
+                    &parent,
+                    &files[n_file].contents,
+                    today,
+                    &closed_child,
+                )
+            }) else {
                 continue;
             };
             if !surface.is_empty() {

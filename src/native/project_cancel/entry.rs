@@ -8,6 +8,7 @@ use std::{
 use chrono::NaiveDate;
 
 use crate::native::{
+    idea_notes,
     project_dependencies::project_parent_target,
     task_dependencies::blocks::{
         direct_child_lines, is_cancel_log, subtree_end,
@@ -148,6 +149,7 @@ pub(crate) struct PristineCascade {
     pub(crate) header_line_index: usize,
     pub(crate) entry_line_index: usize,
     pub(crate) entry: CascadeEntry,
+    /// The project whose cancel took the task.
     pub(crate) expected_project: PathBuf,
 }
 
@@ -186,7 +188,11 @@ pub(crate) fn newest_pristine_cascade(
         return None;
     }
     let expected_project = match entry.kind {
-        CascadeKind::Resident => note_path.to_path_buf(),
+        // A parked task belongs to its idea note's owner.
+        CascadeKind::Resident => {
+            idea_notes::claimed_owner(note_path, note_contents, note_index)
+                .unwrap_or_else(|| note_path.to_path_buf())
+        }
         CascadeKind::Parent => {
             if block_id != Some("prj") {
                 return None;

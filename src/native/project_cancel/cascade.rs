@@ -2,17 +2,17 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use crate::native::{
-    capture_task_toggle::set_task_line_status,
     note_tasks::is_ref_task_kind,
     project_cancel::{
         entry::{format_cascade_entry, CascadeKind, CascadeLane},
         membership::{plan_membership, Closure, Refusal, RefusalCode},
         CascadeInput, CascadePlan, CascadeRow,
     },
+    project_dependencies::ProjectContext,
     projects::edits::normalize_prj_is_blocked_tag,
     task_anatomy::{task_anatomy, AnatomyRole},
     task_cancel::{
@@ -93,7 +93,6 @@ pub(crate) fn plan_cascade(
     let planned = collect_members(
         &working,
         &closure,
-        input.tasks_settings,
         input.note_settings.global_filter.as_str(),
         input.note_settings.gmail_folder.as_str(),
     );
@@ -324,7 +323,6 @@ pub(crate) fn plan_cascade(
 fn collect_members(
     files: &[FileScan],
     closure: &Closure,
-    tasks_settings: &TasksSettings,
     global_filter: &str,
     gmail_folder: &str,
 ) -> Vec<PlannedMember> {
@@ -337,47 +335,18 @@ fn collect_members(
         let Some(file) = by_path.get(project.path.as_path()).copied() else {
             continue;
         };
-        let view = project_context_view(
-            file,
-            project.project_line_index,
-            tasks_settings,
-        );
-        let context =
-            crate::native::project_dependencies::ProjectContext::for_note(
-                &view,
+        let homes = project
+            .idea_notes
+            .iter()
+            .filter_map(|note| by_path.get(note.as_path()).copied());
+        for home in std::iter::once(file).chain(homes) {
+            collect_residents(
+                home,
+                &project.path,
+                global_filter,
+                gmail_folder,
+                &mut members,
             );
-        let raw_lines = logical_lines(&file.contents);
-        let anatomy = task_anatomy(&file.contents, global_filter, gmail_folder);
-        for task in &file.tasks {
-            if context.is_resident(task)
-                && matches!(task.status, ' ' | '*' | '/' | '?')
-                && is_cascade_member_line(
-                    raw_lines.get(task.line_index).copied().unwrap_or_default(),
-                )
-            {
-                let raw =
-                    raw_lines.get(task.line_index).copied().unwrap_or_default();
-                let ref_task = task_body(raw)
-                    .is_some_and(|body| is_ref_task_kind(body, global_filter));
-                let gmail = anatomy.iter().any(|row| {
-                    row.owner_line == task.line_index
-                        && row.role == AnatomyRole::Wire
-                });
-                members.push(PlannedMember {
-                    path: file.relative_path.clone(),
-                    line_index: task.line_index,
-                    project_path: file.relative_path.clone(),
-                    kind: CascadeKind::Resident,
-                    lane: lane_from_status(task.status),
-                    previous_status: task.status,
-                    block_id: task.block_id.clone(),
-                    task_id: task.task_id.clone(),
-                    description: task.description.clone(),
-                    project: false,
-                    gmail,
-                    reference: ref_task,
-                });
-            }
         }
         if let Some(parent) = &project.parent
             && let Some(project_task) = file
@@ -409,6 +378,46 @@ fn collect_members(
     members
 }
 
+/// The open tasks in one of the project's notes: its own, or an idea note.
+fn collect_residents(
+    file: &FileScan,
+    project: &Path,
+    global_filter: &str,
+    gmail_folder: &str,
+    members: &mut Vec<PlannedMember>,
+) {
+    let context = ProjectContext::for_note(file);
+    let raw_lines = logical_lines(&file.contents);
+    let anatomy = task_anatomy(&file.contents, global_filter, gmail_folder);
+    for task in &file.tasks {
+        let raw = raw_lines.get(task.line_index).copied().unwrap_or_default();
+        if !context.may_reside(task)
+            || !matches!(task.status, ' ' | '*' | '/' | '?')
+            || !is_cascade_member_line(raw)
+        {
+            continue;
+        }
+        members.push(PlannedMember {
+            path: file.relative_path.clone(),
+            line_index: task.line_index,
+            project_path: project.to_path_buf(),
+            kind: CascadeKind::Resident,
+            lane: lane_from_status(task.status),
+            previous_status: task.status,
+            block_id: task.block_id.clone(),
+            task_id: task.task_id.clone(),
+            description: task.description.clone(),
+            project: false,
+            gmail: anatomy.iter().any(|row| {
+                row.owner_line == task.line_index
+                    && row.role == AnatomyRole::Wire
+            }),
+            reference: task_body(raw)
+                .is_some_and(|body| is_ref_task_kind(body, global_filter)),
+        });
+    }
+}
+
 fn is_cascade_member_line(line: &str) -> bool {
     // Event Tasks and old task-root attribution are external rows, not
     // project work. Keep both the current inline-field and legacy spelling.
@@ -437,23 +446,6 @@ fn lane_name(status: char) -> &'static str {
 fn task_body(line: &str) -> Option<&str> {
     let close = line.find(']')?;
     Some(line[close + 1..].trim_start())
-}
-
-fn project_context_view(
-    file: &FileScan,
-    project_line: usize,
-    settings: &TasksSettings,
-) -> FileScan {
-    let mut view = file.clone();
-    if let Some(line) = line_at(&view.contents, project_line)
-        && let Some(open) = set_task_line_status(line, ' ')
-        && let Some(contents) =
-            replace_line(&view.contents, project_line, &open)
-    {
-        view.contents = contents;
-        view.tasks = parse_tasks(&view.contents, settings);
-    }
-    view
 }
 
 fn completed_rows(

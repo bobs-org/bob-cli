@@ -25,6 +25,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    done_archive::is_archive_path,
     projects::{
         frontmatter_is_area, frontmatter_is_idea_note, frontmatter_is_project,
         frontmatter_scalar, frontmatter_value, parse_frontmatter,
@@ -171,7 +172,7 @@ impl PairSource for HeldPairs<'_> {
     }
 }
 
-/// The owner of every idea note among `notes` whose owner is there too.
+/// The owner of every live idea note among `notes` whose owner is there too.
 /// Without an `index`, links resolve among `notes` alone.
 pub(crate) fn owners_among<'a>(
     notes: impl IntoIterator<Item = (&'a Path, &'a str)>,
@@ -182,8 +183,9 @@ pub(crate) fn owners_among<'a>(
     // parsed and no index is built.
     let idea_notes: Vec<&Path> = notes
         .iter()
-        .filter(|(_, text)| {
+        .filter(|(note, text)| {
             mentions_idea_notes(text.as_bytes())
+                && !is_archive_path(note)
                 && PairFacts::parse(text).side == Side::IdeaNote
         })
         .map(|(note, _)| *note)
@@ -231,6 +233,22 @@ pub(crate) fn owner_of_text(
     contents: &str,
 ) -> Option<PathBuf> {
     owner_from(source, note, &PairFacts::parse(contents))
+}
+
+/// The note an idea note's `parent:` reaches, from the idea note's text alone.
+/// Unlike [`owner_of`], it does not read that note to check that it is an area
+/// or a project.
+pub(crate) fn claimed_owner(
+    note: &Path,
+    contents: &str,
+    index: &NoteIndex,
+) -> Option<PathBuf> {
+    if !mentions_idea_notes(contents.as_bytes()) {
+        return None;
+    }
+    let facts = PairFacts::parse(contents);
+    let target = facts.parent.filter(|_| facts.side == Side::IdeaNote)?;
+    index.resolve(Some(note), &target)
 }
 
 fn owner_from(

@@ -902,3 +902,37 @@ fn fixture_joint_roots_unblock_shared_dependent_only_together() {
         "joint recovery stamps"
     );
 }
+
+#[test]
+fn project_scope_counts_parked_tasks() {
+    let source = "---\ntype: \"[[project]]\"\nstatus: wip\n---\n\
+                  - [ ] #task #prj Ship ^prj\n- [ ] #task Live #hide ^live\n";
+    let ideas = "---\nparent: \"[[Work]]\"\ntype: \"[[idea_note]]\"\n---\n\
+                 - [?] #task Parked #hide ^parked\n- [x] #task Old ^old\n";
+    let path = PathBuf::from("Work.md");
+    let snapshot = vec![
+        (path.clone(), source.to_string()),
+        (PathBuf::from("Work_ideas.md"), ideas.to_string()),
+    ];
+    let note_index = index(&snapshot);
+    let settings = test_settings();
+    let descriptor = describe_offer_close(&input(
+        "Work.md#^prj",
+        &path,
+        4,
+        "- [ ] #task #prj Ship ^prj",
+        source,
+        "project_finished",
+        &snapshot,
+        &settings,
+        &note_index,
+    ));
+    assert_eq!(
+        descriptor.scope_note.as_deref(),
+        Some("· its 2 open tasks stay open")
+    );
+    assert_eq!(
+        descriptor.cancel_scope_note.as_deref(),
+        Some("· takes its 2 open tasks with it")
+    );
+}

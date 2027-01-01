@@ -34,8 +34,8 @@ pub(crate) use restore::plan_restore;
 /// The shared `^prj` cancel suffix body (`docs/task-relations.md` §17):
 /// `takes its N open tasks with it`, or
 /// `takes its N open tasks and M sub-projects with it` when open child
-/// projects come along. `tasks` counts same-note open residents and
-/// `subprojects` counts open direct child projects. `None` when nothing
+/// projects come along. `tasks` counts the project's own open tasks, parked
+/// ones included, and `subprojects` counts open direct child projects. `None` when nothing
 /// open goes with the project.
 pub(crate) fn project_cancel_scope_phrase(
     tasks: usize,
@@ -126,6 +126,9 @@ pub(crate) struct RestoreInput<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RestoreRow {
     pub(crate) path: PathBuf,
+    /// The project that reports the row: the one that holds the task, or the
+    /// reopened sub-project itself.
+    pub(crate) project: PathBuf,
     /// 1-based source line.
     pub(crate) line: usize,
     pub(crate) block_id: Option<String>,

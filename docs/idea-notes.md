@@ -8,11 +8,11 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 `sase` task.
 
 **What works today.** Bob recognizes idea notes, knows whose tasks they hold,
-finds a task by its owner's name wherever it sits, blocks and recovers those
-tasks with their project, and keeps block IDs unique across the pair. Nothing
-moves a task into one yet, no command turns the feature on, and the pickers do
-not list its tasks yet. The sections below marked *Not built yet* fix the rules
-that work will follow.
+finds a task by its owner's name wherever it sits, blocks, cancels, and counts
+those tasks with their project, and keeps block IDs unique across the pair.
+Nothing moves a task into one yet, no command turns the feature on, and the
+pickers do not list its tasks yet. The sections below marked *Not built yet* fix
+the rules that work will follow.
 
 ## The two links
 
@@ -101,9 +101,29 @@ missing, the next reconcile blocks the parked tasks.
 
 An area has no `^prj`, so it never blocks its idea note.
 
-*Not built yet in `bob`:* finishing or canceling a project still looks only at
-the main note. Parked tasks do not stop it from offering to finish the project,
-and they are not canceled with it.
+## When the project ends
+
+- **Canceling** a project cancels its parked tasks too, each with the same
+  Cancel Log entry as a task in the main note. The entry links the project's
+  `^prj`. See [Cancelling a project](projects.md#cancelling-a-project).
+- **Reopening** it restores them wherever they are by then, in the idea note or
+  back in the main note.
+- **Finishing** it (`[x]`) leaves them open, like any other open task.
+- **A project with parked tasks is not finished.** Bob offers `^prj` only after
+  the last task in either note closes, and until then `bob projects sync` keeps
+  `#hide` on it. A parked task with its own `#hide` does not count here, as in
+  the main note.
+- **Counts:** `open`, `shown`, and `today` in `bob projects list` cover both
+  notes. So do the words that say how many tasks a cancel takes or a close
+  leaves open.
+- `bob task merge` refuses an open `^prj` while either note has open tasks.
+
+Like reconcile, these rules follow the idea note's `parent:`. The preview words
+in capture follow the owner's key.
+
+A project's date is still copied only onto tasks in the main note. A
+[kept version](snapshots.md) covers one note, so its open-task count leaves out
+parked tasks.
 
 ## Block IDs
 

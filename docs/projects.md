@@ -126,7 +126,8 @@ Each project reports its frontmatter `status`, effective catalog `state`,
 cleaned `criterion`, resolved `parent`, direct `children`, `closed_on`, an
 optional `closed_at` minute when the `^prj` line carries a valid one
 ([Task minutes](task-instants.md#json)), `prj` line details, nullable `blocked` reason, additive `contract_issues`, and
-`tasks` counts (`open`, `shown`, `today`). The state is `open`, `scheduled`,
+`tasks` counts (`open`, `shown`, `today`), which include tasks parked in its
+[idea note](idea-notes.md#when-the-project-ends). The state is `open`, `scheduled`,
 `blocked`, `warning`, `done`, or `canceled`. A scheduled reason is
 `{kind: "scheduled", date}`; dependency blocking is
 `{kind: "dependency", waits_on}`; inherited blocking is
@@ -311,6 +312,8 @@ project's completion criteria.
   `status: canceled`, reopens it to `status: wip`. Open `^prj` tasks on `wip` or
   other non-terminal projects leave the status unchanged. `status: waiting` is
   retired; use the `^prj` task's schedule or dependencies to hold a project.
+- Tasks parked in the project's [idea note](idea-notes.md#when-the-project-ends)
+  count as its open tasks in the `#hide` rules here.
 - Active projects with zero non-hidden open tasks and no open sub-projects
   have `#hide` removed from their open `^prj` task so they surface in
   `dash.md`'s Tasks section.
@@ -1490,8 +1493,8 @@ unless you have since given a task your own reason. This is a `!` break from
 the old "open residents stay open" cancel contract; Done never cascades.
 
 Members: when project **P**'s `^prj` becomes canceled, its members are every
-open `#task` (`[ ]`, `[*]`, `[/]`, `[?]`) resident in P's note at any nesting
-depth, other than the `^prj` line itself, plus the open `^prj` of each direct
+open `#task` (`[ ]`, `[*]`, `[/]`, `[?]`) resident in P's note or its
+[idea note](idea-notes.md#when-the-project-ends) at any nesting depth, other than the `^prj` line itself, plus the open `^prj` of each direct
 child project whose scalar `parent:` resolves to P under the existing tree
 rule. A child's own residents cancel through that child's own edge in the same
 pass, top-down to a fixed point bounded at depth 16. Hidden rows, rows with
@@ -1529,7 +1532,7 @@ by the cascade instead of individual dependent recovery.
 
 A cascade entry is pristine when it is the newest Cancel Log entry, matches
 the grammar with a strict minute stamp, resolves through the `NoteIndex` to
-the expected note, sits on the right row kind, and carries a matching
+the expected note (for a task in an idea note, its owner), sits on the right row kind, and carries a matching
 `[cancelled::]` date on `[-]` rows. Edited, reworded, hand-moved, or buried
 entries are not pristine: your words win.
 
