@@ -88,6 +88,7 @@ fn closed_on(
             quality: DataQuality::Ok,
             reason: None,
             provisional: false,
+            pending: false,
             parts: BTreeMap::new(),
             apportioned: BTreeMap::new(),
             checklist_state: None,

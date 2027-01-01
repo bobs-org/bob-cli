@@ -1382,54 +1382,49 @@ fn evaluate_fields(
                     BTreeMap::new(),
                 );
             }
-            let Some(note) = index.daily_notes.get(date) else {
-                return daily(
-                    *date,
-                    None,
-                    None,
-                    None,
-                    DataQuality::Missing,
-                    Some("no daily note".to_string()),
-                    provisional,
-                    BTreeMap::new(),
-                );
+            let note = index.daily_notes.get(date);
+            let raw =
+                note.and_then(|note| selected_field(note, field, *source));
+            let value = raw.and_then(|raw| parse_field_value(raw, metric.unit));
+            let collected = metric.collected_from.is_some();
+            // A day is collected the night after it ends, and only when it
+            // has a note.
+            let pending = collected
+                && value.is_none()
+                && (provisional
+                    || (note.is_some() && date.succ_opt() == Some(today)));
+            let reason = match (value, raw, note) {
+                (Some(_), _, _) => None,
+                _ if pending => Some("not collected yet".to_string()),
+                (None, Some(raw), _) => Some(format!(
+                    "field {field:?} has invalid {} value {raw:?}",
+                    unit_name(metric.unit)
+                )),
+                (None, None, None) => Some("no daily note".to_string()),
+                (None, None, Some(_)) if collected => {
+                    Some("not collected".to_string())
+                }
+                (None, None, Some(_)) => {
+                    Some(format!("field {field:?} is absent"))
+                }
             };
-            let Some(raw) = selected_field(note, field, *source) else {
-                return daily(
-                    *date,
-                    None,
-                    None,
-                    None,
-                    DataQuality::Missing,
-                    Some(format!("field {field:?} is absent")),
-                    provisional,
-                    BTreeMap::new(),
-                );
+            let quality = if value.is_some() {
+                DataQuality::Ok
+            } else {
+                DataQuality::Missing
             };
-            match parse_field_value(raw, metric.unit) {
-                Some(value) => daily(
+            DailyValue {
+                pending,
+                ..daily(
                     *date,
-                    Some(value),
+                    value,
                     None,
                     None,
-                    DataQuality::Ok,
-                    None,
+                    quality,
+                    reason,
                     provisional,
                     BTreeMap::new(),
-                ),
-                None => daily(
-                    *date,
-                    None,
-                    None,
-                    None,
-                    DataQuality::Missing,
-                    Some(format!(
-                        "field {field:?} has invalid {} value {raw:?}",
-                        unit_name(metric.unit)
-                    )),
-                    provisional,
-                    BTreeMap::new(),
-                ),
+                )
             }
         })
         .collect()
@@ -1538,6 +1533,7 @@ fn daily(
         quality,
         reason,
         provisional,
+        pending: false,
         parts,
         apportioned: BTreeMap::new(),
         checklist_state: None,

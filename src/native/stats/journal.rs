@@ -421,6 +421,7 @@ fn daily_value(
         quality,
         reason,
         provisional,
+        pending: false,
         parts,
         apportioned: BTreeMap::new(),
         checklist_state: None,

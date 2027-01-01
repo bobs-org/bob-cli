@@ -498,6 +498,7 @@ fn normalize(
                 quality: DataQuality::Missing,
                 reason: Some("no data".to_string()),
                 provisional,
+                pending: false,
                 parts: BTreeMap::new(),
                 apportioned: BTreeMap::new(),
                 checklist_state: None,
@@ -577,6 +578,7 @@ fn daily_point(value: &DailyValue, unit: MetricUnit) -> SeriesPoint {
         quality: value.quality,
         reason: value.reason.clone(),
         provisional: value.provisional,
+        pending: value.pending,
         rolling_median: None,
         typical: None,
         num: value.num,
@@ -841,7 +843,19 @@ fn aggregate_bucket(
         });
         (Some(total), None, None, bool_total)
     };
-    let (quality, reason) = aggregate_quality(days, valid.len());
+    // A pending day is expected to be blank, so it never makes a bucket look
+    // incomplete.
+    let (waiting, settled): (Vec<&DailyValue>, Vec<&DailyValue>) =
+        days.iter().copied().partition(|day| day.pending);
+    let pending = valid.is_empty()
+        && !waiting.is_empty()
+        && settled
+            .iter()
+            .all(|day| day.quality == DataQuality::NotTracked);
+    let (quality, reason) = aggregate_quality(
+        if pending { &waiting } else { &settled },
+        valid.len(),
+    );
     let display = if unit == MetricUnit::Bool {
         if valid.is_empty() {
             "–".to_string()
@@ -860,6 +874,7 @@ fn aggregate_bucket(
         quality,
         reason,
         provisional,
+        pending,
         rolling_median: None,
         typical: None,
         num,
@@ -1632,6 +1647,7 @@ mod tests {
             },
             reason: value.is_none().then(|| "missing".to_string()),
             provisional: false,
+            pending: false,
             parts: BTreeMap::new(),
             apportioned: BTreeMap::new(),
             checklist_state: None,
@@ -3086,6 +3102,7 @@ mod tests {
             quality: DataQuality::NotTracked,
             reason: Some("before tracking began".to_string()),
             provisional: false,
+            pending: false,
             parts: BTreeMap::new(),
             apportioned: BTreeMap::new(),
             checklist_state: None,
@@ -3104,6 +3121,7 @@ mod tests {
             quality: DataQuality::Partial,
             reason: Some("range-estimated minutes".to_string()),
             provisional: false,
+            pending: false,
             parts: BTreeMap::new(),
             apportioned: BTreeMap::new(),
             checklist_state: None,

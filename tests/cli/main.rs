@@ -100,6 +100,7 @@ mod snooze_writer_audit;
 mod stats;
 mod stats_clock;
 mod stats_collect;
+mod stats_numbers;
 mod support;
 mod tags;
 mod task_demote;

@@ -13,7 +13,7 @@ Read JSON from stdout and check the exit status. Usage errors exit 2.
 Some responses include warnings or errors. Other diagnostics go to stderr.
 [Reference import previews](../highlights-create.md#dry-run-output)
 can include human-readable text on stdout even with `-j`.
-Some helper errors are unversioned, such as `{"ok":false,"error":"…"}`.
+Some helper errors are unversioned, like `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
 
@@ -62,7 +62,7 @@ and [bank](json-capture.md#bank-reports) reports.
 | `bob gaps sync` | `-f json` | `dry_run`, `days[]` | `schema_version: 1` | [Gap Notes](../gap-notes.md#empty-gap-bullets) |
 | `bob walks` | `-f json` | `walks[]` is `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras); top-level `today_walk` is `t`, with `counts.links`/`cap`/`excess`, and `agent_walk` is `a`, with `counts.tasks`/`needs_you`/`failed`/`review`; `gmail_tasks` is the Gmail envelope: `news` and `due`, each null or `count`/`label`/`lines` | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time`, including phrase totals in `by_note` | `schema_version: 1` | [Stats](../stats.md) |
-| `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
+| `bob stats show` | `-f json` | Metric details, `day_spans`, `numbers` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats collect` | `-f json` | `days[]`, `sources[]`, `blank` | `schema_version: 1` | [Daily numbers](../stats.md#daily-numbers) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage`, `collected_from` | `schema_version: 1` | [Stats](../stats.md) |
 
@@ -98,14 +98,14 @@ Period JSON uses `schema_version: 1`; brief successes use `3` and
 1`). Day briefs carry the `day v1` instruction object; period briefs
 the matching `weekly v3` kind. `show`, `brief`, and `draft`
 accept `yesterday`, `last-day`, `last-week`, `last-quarter`,
-`last-year`, and the other day/period subject forms.
+`last-year`, and other day/period subject forms.
 
 | Command | Flag | Shape | Contract |
 | --- | --- | --- | --- |
 | `bob periods` and `bob periods list` | `-f json` | `rows[]` with identity, path, review state, Summary; `-p` adds `problems[]` | [CLI](../periods.md#cli-so-far) |
 | `bob periods ensure` | `-f json` | `created`, `filled`, `existing`, `dry_run`; `-R` reports `refreshed`, `skipped_reflected`, `up_to_date`, commit | [CLI](../periods.md#cli-so-far) |
-| `bob periods show` | `-f json` | Days: `subject`, `intentions`, `summary`, `summary_state`, `reflection`, `review_state`, warnings. Periods: note metadata, navigation, six facts (Gaps: pooled coverage), lanes, `charts.when`, columns, groups, children, catalogs, warnings | [Reports](../periods.md#period-reports), [Daily subjects](../periods.md#daily-subjects-and-guarded-field-updates) |
-| `bob periods brief` | `-f json` (default Markdown) | Instructions, header, intentions, facts (Gap Time, ranked day gaps), time, period parts, grouped completions, open work, Bryan's words, prior-day summary, events, v3 neighbours, week day summaries with coverage, off-clock, caveats | [Agent briefs](../periods.md#agent-briefs-brief-v3) |
+| `bob periods show` | `-f json` | Days: `subject`, `intentions`, `summary`, `summary_state`, `reflection`, `review_state`, warnings. Periods: note metadata, navigation, six facts (Gaps: pooled coverage), `numbers`, lanes, `charts.when`, columns, groups, children, catalogs, warnings | [Reports](../periods.md#period-reports), [Daily subjects](../periods.md#daily-subjects-and-guarded-field-updates) |
+| `bob periods brief` | `-f json` (default Markdown) | Instructions, header, intentions, facts (Gap Time, ranked day gaps, numbers), time, period parts, grouped completions, open work, Bryan's words, prior-day summary, events, v3 neighbours, week day summaries with coverage, off-clock, caveats | [Agent briefs](../periods.md#agent-briefs-brief-v3) |
 | `bob periods draft` | `-f json` | `id`, `words`, actual `review_state`, additive `summary_state`; refusals carry `error` | [Drafting reviews](../periods.md#drafting-reviews) |
 | `bob periods update` | `-i FILE` (`-` for stdin), `-f json`; `-n` previews | Subject, dry-run/changed flags, before/after fields and fingerprints, inverse operations, warnings | [Guarded field updates](../periods.md#daily-subjects-and-guarded-field-updates) |
 | `bob periods migrate` | `-f json` | Dry-run/write status, path changes, skipped navigation, sample diff, ISO years, commit | [Migration](../periods.md#migration) |

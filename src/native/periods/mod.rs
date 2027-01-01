@@ -19,6 +19,7 @@ pub(crate) mod list;
 pub(crate) mod migrate;
 pub(crate) mod migrate_intentions;
 pub(crate) mod note;
+mod numbers;
 pub(crate) mod problems;
 pub(crate) mod report;
 mod rotten_log;

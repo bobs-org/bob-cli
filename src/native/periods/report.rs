@@ -20,7 +20,7 @@ use super::{
         child_specs, column_specs, dates_between, day_caption, group_specs,
         period_bounds, weekday, weeks_between, ChildSpec,
     },
-    labels, note,
+    labels, note, numbers,
 };
 use crate::native::{
     config::{self, load_stats_config, load_theme_sources_from},
@@ -117,6 +117,8 @@ pub(super) struct MetricDays {
     pub(super) points: BTreeMap<NaiveDate, SeriesPoint>,
     pub(super) unit: Option<String>,
     pub(super) label: Option<String>,
+    /// The day tracking began, when anything was ever recorded.
+    pub(super) since: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,9 +141,15 @@ struct Aggregate {
     parts: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
+/// Which earlier periods may be compared, and how the words describe them.
+pub(super) struct TypicalRule<'a> {
+    pub(super) usable: &'a dyn Fn(Span) -> bool,
+    pub(super) usable_words: &'static str,
+}
+
 #[derive(Debug, Clone)]
-struct Typical {
-    value: Option<i64>,
+pub(super) struct Typical {
+    pub(super) value: Option<i64>,
     display: String,
     relation: Option<TypicalRelation>,
     words: String,
@@ -306,6 +314,8 @@ pub(crate) fn build_report(
             compute_ids.push(required.to_string());
         }
     }
+    let number_ids = numbers::visible_ids(&stats_config);
+    compute_ids.extend(number_ids.iter().cloned());
     let history_start = typical_history_start(id).unwrap_or(span.start);
     let daily = if state == PeriodState::Future {
         DailyMetrics {
@@ -390,6 +400,10 @@ pub(crate) fn build_report(
             &period_charts,
         )?;
         report["facts"] = Value::Array(facts);
+        let numbers = numbers::build(&number_ids, id, span, today, &daily);
+        if !numbers.is_empty() {
+            report["numbers"] = Value::Array(numbers);
+        }
         report["lanes"] = lanes;
         report["charts"] = charts::charts_json(&period_charts, worked_minutes);
         report["charts"]["when"] =
@@ -463,6 +477,7 @@ fn daily_metrics_from_report(report: StatsReport) -> DailyMetrics {
                 points,
                 unit: Some(metric.unit.clone()),
                 label: Some(metric.label.clone()),
+                since: metric.since,
             },
         );
     }
@@ -818,7 +833,19 @@ fn build_facts(
             let typical = if *metric_id == "review_closed" || id == PeriodId::AllTime {
                 None
             } else {
-                build_typical(id, metric_id, metric, today, state)
+                build_typical(
+                    id,
+                    metric_id,
+                    metric,
+                    today,
+                    state,
+                    &TypicalRule {
+                        usable: &|prior| {
+                            period_is_usable(metric, prior, today)
+                        },
+                        usable_words: "with data",
+                    },
+                )
             };
             let mut fact = json!({
                 "metric": metric_id,
@@ -884,12 +911,13 @@ fn pooled_coverage_hint(
     })
 }
 
-fn build_typical(
+pub(super) fn build_typical(
     id: PeriodId,
     metric_id: &str,
     metric: &MetricDays,
     today: NaiveDate,
     state: PeriodState,
+    rule: &TypicalRule<'_>,
 ) -> Option<Typical> {
     let window_size = match id {
         PeriodId::Week { .. } | PeriodId::Quarter { .. } => 4,
@@ -914,7 +942,7 @@ fn build_typical(
             end: prior_id.end()?,
         };
         let aggregate = aggregate(metric_id, metric, prior_span, today);
-        if !period_is_usable(metric, prior_span, today) {
+        if !(rule.usable)(prior_span) {
             continue;
         }
         let Some(value) = aggregate.value else {
@@ -949,6 +977,7 @@ fn build_typical(
             &periods_label,
             usable,
             window_size,
+            rule.usable_words,
             None,
             None,
             None,
@@ -1028,6 +1057,7 @@ fn build_typical(
         &window_end_label,
         usable,
         window_size,
+        rule.usable_words,
         scale_weeks,
         relation,
         difference.as_deref(),
@@ -1081,7 +1111,7 @@ fn no_typical(kind: &str, id: PeriodId, periods: usize) -> Typical {
         kind, None, None, None,
     );
     let detail = super::super::stats::typical::period_typical_detail(
-        kind, None, "", 0, periods, None, None, None, false,
+        kind, None, "", 0, periods, "", None, None, None, false,
     );
     Typical {
         value: None,
@@ -1127,7 +1157,7 @@ fn compare_typical(current: i64, typical: i64) -> TypicalRelation {
     }
 }
 
-fn typical_value(typical: &Typical) -> Value {
+pub(super) fn typical_value(typical: &Typical) -> Value {
     json!({
         "value": typical.value,
         "display": typical.display,
@@ -2152,7 +2182,7 @@ fn with_day_fields(mut value: Value, fields: Value) -> Value {
     value
 }
 
-fn date_text(date: NaiveDate) -> String {
+pub(super) fn date_text(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
@@ -2272,6 +2302,8 @@ fn render_human(report: &Value, styler: &Styler) -> String {
     } else if state == "future" {
         lines.push(styler.dim(coverage));
     }
+
+    lines.extend(numbers::human_lines(report, styler));
 
     let roots = report["lanes"]["root_parent"]
         .as_array()
@@ -2450,6 +2482,7 @@ mod tests {
             quality: DataQuality::Ok,
             reason: None,
             provisional: false,
+            pending: false,
             rolling_median: None,
             typical: None,
             num: None,
@@ -2642,6 +2675,7 @@ mod tests {
             points: BTreeMap::from([(today, point(today, 100, parts))]),
             unit: Some("minutes".to_string()),
             label: Some("Worked".to_string()),
+            since: None,
         };
         let span = Span {
             start: today,
@@ -2708,6 +2742,7 @@ mod tests {
             points,
             unit: Some("minutes".to_string()),
             label: Some("Worked".to_string()),
+            since: None,
         };
         let typical = build_typical(
             PeriodId::Week {
@@ -2718,6 +2753,10 @@ mod tests {
             &metric,
             today,
             PeriodState::Current,
+            &TypicalRule {
+                usable: &|prior| period_is_usable(&metric, prior, today),
+                usable_words: "with data",
+            },
         )
         .unwrap();
         assert_eq!(typical.value, Some(7));

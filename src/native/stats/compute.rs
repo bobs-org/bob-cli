@@ -25,8 +25,8 @@ use super::{
     },
     report::{
         ClockOption, ClockReport, HealthReport, JournalHealthReport,
-        JournalHostReport, MetricReport, StatsReport, StatsWarning,
-        TaskHealthReport, SCHEMA_VERSION,
+        JournalHostReport, MetricReport, NumberReport, StatsReport,
+        StatsWarning, TaskHealthReport, SCHEMA_VERSION,
     },
     request::StatsRequest,
     series::{
@@ -296,6 +296,19 @@ pub(crate) fn compute(
                 .chain(homes_warnings)
                 .collect(),
         ),
+        numbers: config
+            .numbers
+            .numbers
+            .iter()
+            .filter(|number| {
+                metrics.iter().any(|metric| metric.id == number.id)
+            })
+            .map(|number| NumberReport {
+                id: number.id.clone(),
+                label: number.label.clone(),
+                collected: number.origin.is_some(),
+            })
+            .collect(),
         metrics,
         homes: catalog,
         theme_hues,

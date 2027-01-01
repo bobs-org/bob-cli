@@ -194,6 +194,7 @@ pub(crate) fn period_typical_detail(
     window: &str,
     usable: usize,
     periods: usize,
+    usable_words: &str,
     scaled_to_weeks: Option<u32>,
     relation: Option<TypicalRelation>,
     difference: Option<&str>,
@@ -208,7 +209,7 @@ pub(crate) fn period_typical_detail(
         .map(|weeks| format!("; scaled to {weeks} weeks"))
         .unwrap_or_default();
     let mut detail = format!(
-        "Typical {kind} {display}: median of {window} ({usable} of {periods} {kind}s with data{scale})."
+        "Typical {kind} {display}: median of {window} ({usable} of {periods} {kind}s {usable_words}{scale})."
     );
     if in_progress {
         detail.push_str(&format!(

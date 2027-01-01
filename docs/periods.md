@@ -587,6 +587,7 @@ The schema-1 JSON object has these top-level members:
 | `note` | Period-note path, existence, instruction version, review state, intentions, summary, summary state, reflection lead, and legacy-compatible Headline |
 | `links` | Parent, previous, and next note ids, paths, and labels |
 | `facts` | Visible Day-strip facts in `worked`, `reviewed`, `done`, `created`, `review_closed`, `gaps` order |
+| `numbers` | [Daily numbers](#daily-numbers-in-a-period) added up over the period; left out when none are configured |
 | `lanes` | Worked root-parent and type parts, with labels, minutes, displays, shares, and a type-fold flag |
 | `charts` | Schema-1 Roots and Types series plus Gap Time's `when` payload |
 | `columns` | Render-ready strip columns: seven days for a week, weeks for a quarter/year, and quarters for all time; rows add `intentions`, `summary`, `summary_state`, `reflection_lead`, and projected `headline` |
@@ -619,6 +620,59 @@ lengths differ. Both `words` and `detail` say when scaling occurs. The
 `relation` is `above`, `below`, or `equal` only for a closed period; it is null
 for current periods. All time has no typical value. `review_closed` has no
 typical line.
+
+### Daily numbers in a period
+
+`numbers` adds up each [daily number](stats.md#daily-numbers) over the period, in
+`stats.numbers` order. Bob works the totals out on every read and never writes
+one into a note. The six facts do not change. The list is left out when no
+number is configured, when `stats.hide` hides them all, and for a future period.
+
+```json
+{
+  "id": "plans",
+  "label": "Plans",
+  "value": 79,
+  "display": "79",
+  "quality": "partial",
+  "coverage": { "have": 6, "want": 7 },
+  "through": null,
+  "since": null,
+  "typical": null,
+  "bars": [
+    { "id": "2026-12-21", "caption": "Mon 21", "value": 12, "display": "12", "quality": "ok" }
+  ]
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `value`, `display` | The sum of the finished days that have a value. Null and `–` when none do, never `0`. |
+| `coverage` | `want` counts finished days since tracking began, without a [pending](stats.md#numbers-in-reports) day. `have` counts those with a value. A finished day without a note is wanted and not present. |
+| `quality` | `ok` when every wanted day is present, `partial` when some are, `missing` when none are, and `not_tracked` before tracking began. |
+| `through` | The last day counted, while the period is open or its last day is pending. |
+| `since` | The day tracking began, when that is after the period started. |
+| `pending` | `true` when no day is wanted yet, such as on a Monday. Otherwise left out. |
+| `typical` | The same shape as a fact's, or null without a fair comparison. |
+| `bars` | One entry per day of a week, week of a quarter, quarter of a year, or year of all time. A bar whose only tracked days are pending has `pending: true`. A future bar has `quality: "not_tracked"`. |
+
+Today is never added up, even when a number typed by hand is already there.
+
+Numbers are compared more strictly than facts. An earlier period counts only
+when every one of its days has a value, and at least two must count. A closed
+period gets a `typical` only when it is complete too. An open period gets one
+without a `relation` while none of its days are blank.
+
+Human output prints one Numbers group under the facts, with any gap beside the
+value:
+
+```text { .no-copy }
+Numbers
+  Commits  612  6 of 7 days
+  Plans    204  12 above the typical week of 192
+```
+
+### Lanes, charts, and rows
 
 `lanes.root_parent` and `lanes.theme` each contain `{key, label, minutes,
 display, share}` rows. The weekly type lane is unmodified. Quarter, year, and
@@ -872,6 +926,11 @@ order:
   `show`; the Coverage row follows Gaps and uses its pooled `coverage`
   hint. The existing top-level `facts.coverage` remains logged-day/range
   coverage. Hiding Gaps omits both new rows and the `top_gaps` evidence.
+  Configured daily numbers add one `Numbers` line with any gap in
+  parentheses, such as `Commits 612 (6 of 7 days)`. Today's brief gives
+  yesterday's numbers instead, labeled with that date. JSON: `facts.numbers`
+  with `label`, `rows` (`label`, `display`, `notes`), and a day's `date`.
+  Numbers that were not tracked yet are left out.
 5. **Time**: for a day, time by root parent with top tasks and
    correctly split linked minutes over the one-day span. For a
    week, each root parent at or above 5% of Worked with its display

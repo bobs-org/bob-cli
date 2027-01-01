@@ -32,6 +32,7 @@ fn blank(date: NaiveDate) -> DailyValue {
         quality: DataQuality::Missing,
         reason: Some("no daily note".to_string()),
         provisional: false,
+        pending: false,
         parts: BTreeMap::new(),
         apportioned: BTreeMap::new(),
         checklist_state: None,

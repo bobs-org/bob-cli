@@ -16,6 +16,8 @@ pub(crate) struct DailyValue {
     pub(crate) quality: DataQuality,
     pub(crate) reason: Option<String>,
     pub(crate) provisional: bool,
+    /// Blank only because the night that collects this day has not run yet.
+    pub(crate) pending: bool,
     pub(crate) parts: BTreeMap<String, BTreeMap<String, i64>>,
     /// Minutes in each part that came from sessions with two or more keys
     /// in that dimension. Empty for count metrics.
@@ -79,6 +81,7 @@ mod tests {
             quality: DataQuality::Ok,
             reason: None,
             provisional: true,
+            pending: false,
             parts,
             apportioned: BTreeMap::new(),
             checklist_state: None,

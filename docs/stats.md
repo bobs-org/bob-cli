@@ -531,6 +531,33 @@ write failed. Each entry in `days[].numbers[]` has `id`, `source`, `before`,
 | `blank` | Still unknown; see `reason`. |
 | `no_note` | The day has no note. This does not count as blank. |
 
+### Numbers in reports
+
+`bob stats show -f json` adds a top-level `numbers` list with the daily numbers
+in that report, in config order:
+
+```json
+[{ "id": "commits", "label": "Commits", "collected": true }]
+```
+
+`collected` is false for a number typed by hand. Values stay in the metric with
+the same ID. The list is left out when it is empty.
+
+A day without a value is never zero. Its point has `quality: "missing"` and a
+`reason`:
+
+| Reason | When |
+| --- | --- |
+| `not collected yet` | A collected number, today or yesterday: its night has not run. The point adds `pending: true`. |
+| `not collected` | A collected number on an older day. |
+| `no daily note` | The day has no note, including yesterday. |
+
+A pending day raises no warning and does not make a week, month, or quarter
+bucket `partial`. Numbers typed by hand are never pending.
+
+[Period reports](periods.md#daily-numbers-in-a-period) add the days up each time
+they are read.
+
 ## Data model and quality
 
 Every metric yields one value per date: an integer `value` (or `null`), an

@@ -21,6 +21,10 @@ pub(crate) struct StatsReport {
     pub(crate) range: RangeReport,
     pub(crate) clock: ClockReport,
     pub(crate) metrics: Vec<MetricReport>,
+    /// The daily numbers among `metrics`, in `stats.numbers` order. Omitted
+    /// when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) numbers: Vec<NumberReport>,
     pub(crate) health: HealthReport,
     pub(crate) warnings: Vec<StatsWarning>,
     /// Catalog of every home key used in the report. Omitted when empty.
@@ -41,6 +45,15 @@ pub(crate) struct StatsReport {
     /// True when eligible day-span blocks were dropped by the 35-block cap.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) day_spans_truncated: bool,
+}
+
+/// One configured daily number. Its values are in the metric of the same ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct NumberReport {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    /// False for a number typed by hand.
+    pub(crate) collected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -300,6 +313,10 @@ pub(crate) struct SeriesPoint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
     pub(crate) provisional: bool,
+    /// A collected daily number that is blank only because its night has not
+    /// run yet. `quality` stays `missing`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pending: bool,
     pub(crate) rolling_median: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) typical: Option<TypicalDay>,
@@ -770,6 +787,7 @@ mod tests {
                 }),
             },
             clock: ClockReport::default(),
+            numbers: Vec::new(),
             metrics: vec![MetricReport {
                 id: "worked".to_string(),
                 label: "Worked".to_string(),
@@ -851,6 +869,7 @@ mod tests {
                         quality: DataQuality::Missing,
                         reason: Some("no daily note".to_string()),
                         provisional: false,
+                        pending: false,
                         rolling_median: Some(255),
                         typical: None,
                         num: None,
@@ -872,6 +891,7 @@ mod tests {
                         quality: DataQuality::Ok,
                         reason: None,
                         provisional: true,
+                        pending: false,
                         rolling_median: None,
                         typical: None,
                         num: None,
@@ -982,6 +1002,7 @@ mod tests {
             quality: DataQuality::Ok,
             reason: None,
             provisional: false,
+            pending: false,
             rolling_median: Some(1000),
             typical: None,
             num: Some(1),

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::{
     calendar::{PeriodId, PeriodState},
-    cli, instructions, report,
+    cli, instructions, numbers, report,
     rotten_log::{newest_reason, RottenLogs},
 };
 use crate::native::{
@@ -196,6 +196,8 @@ struct Ctx {
     index: StatsIndex,
     day_span: Option<Value>,
     hide_gaps: bool,
+    /// The day's or period's daily numbers, when any are configured.
+    numbers: Option<Value>,
     buffers: HashMap<String, String>,
     /// On-clock linked minutes per task key (`source_path || block_id`),
     /// split across a session's links so tasks never outrank their root.
@@ -346,6 +348,10 @@ fn execute(matches: &clap::ArgMatches) -> Result<Bundle, BriefError> {
         .map_err(BriefError::from)?,
         None => report::day_report_shell(&vault, today, now, span_start),
     };
+    let numbers = match day {
+        Some(date) => numbers::day_brief(&index, &stats_config, date, today),
+        None => numbers::period_brief(&report),
+    };
     let finish_cap = match period {
         Some(PeriodId::Week { .. }) => 7,
         Some(PeriodId::Quarter { .. }) => 15,
@@ -397,6 +403,7 @@ fn execute(matches: &clap::ArgMatches) -> Result<Bundle, BriefError> {
         index,
         day_span,
         hide_gaps,
+        numbers,
         buffers,
         linked: HashMap::new(),
         _roots: BTreeMap::new(),
@@ -876,9 +883,18 @@ fn header_section(ctx: &Ctx) -> Value {
 }
 
 fn facts_section(ctx: &Ctx) -> Value {
-    if ctx.day.is_some() {
-        return day_facts(ctx);
+    let mut facts = if ctx.day.is_some() {
+        day_facts(ctx)
+    } else {
+        period_facts(ctx)
+    };
+    if let Some(numbers) = &ctx.numbers {
+        facts["numbers"] = numbers.clone();
     }
+    facts
+}
+
+fn period_facts(ctx: &Ctx) -> Value {
     let empty = Vec::new();
     let report_facts = ctx
         .report
@@ -3009,6 +3025,9 @@ fn render_markdown(ctx: &Ctx, json: &Value) -> String {
                 }
                 out.push('\n');
             }
+        }
+        if let Some(numbers) = facts.get("numbers") {
+            out.push_str(&numbers::brief_line(numbers));
         }
         if let Some(noted) = facts.get("noted_gaps").and_then(Value::as_str)
             && !noted.is_empty()

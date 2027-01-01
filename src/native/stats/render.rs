@@ -440,6 +440,7 @@ fn collapse_points<'a>(
         },
         reason: None,
         provisional: points.iter().all(|p| p.provisional),
+        pending: false,
         rolling_median: None,
         typical: None,
         num: None,
@@ -1233,6 +1234,7 @@ mod tests {
             },
             reason: None,
             provisional: false,
+            pending: false,
             rolling_median: None,
             typical: None,
             num: None,
@@ -1266,6 +1268,7 @@ mod tests {
                 prior: None,
             },
             clock: crate::native::stats::report::ClockReport::default(),
+            numbers: Vec::new(),
             metrics: vec![MetricReport {
                 id: "worked".to_string(),
                 label: "Worked".to_string(),
