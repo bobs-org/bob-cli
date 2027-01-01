@@ -328,7 +328,7 @@ fn machine_site(
     agents: &AgentsConfig,
 ) -> Option<MachineSite> {
     let options = EditorParseOptions {
-        machines: Some(&agents.machines),
+        agents: Some(agents),
         ..EditorParseOptions::routing_off()
     };
     let text = splice(
@@ -343,7 +343,7 @@ fn machine_site(
             item.sase_block.set().is_some_and(|set| {
                 set.syntax == SaseBlockSyntax::InlineTail
                     && set.marker_range.0 == slot.marker_start
-                    && set.machine.as_deref() == Some(name)
+                    && set.machine.name() == Some(name)
             }) && !item.diagnostics.iter().any(|diagnostic| {
                 [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
                     .contains(&diagnostic.code)

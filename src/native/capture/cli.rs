@@ -210,7 +210,12 @@ colon begin payload. A machine-only marker gives a new task the default recipe, 
 and a machine-only marker on `@route+id` re-addresses it while keeping its \
 recipe. `%sase!` clears recipe and machine together, but refuses if a `#agent` \
 task would fall back from a non-default machine. Unknown names refuse with \
-`unknown_sase_machine`. Grammar 53 admits draft-local targets on `&`, `*`, `~`, and `~~`: `-` names \
+`unknown_sase_machine`. Grammar 69 accepts `%sase:auto` or a draft `sase @auto` fence with \
+`agents.capacity_pacing: true`. Bob picks a machine even without recipe \
+text. A dry run uses cached capacity. Saving checks again if needed, \
+warns on fallback, and writes the real name. JSON reports `machine` and \
+`machine_pick`. Write `%sase: auto` for literal recipe text. \
+Grammar 53 admits draft-local targets on `&`, `*`, `~`, and `~~`: `-` names \
 the previous task item in the same capture and `^id` names a draft task \
 carrying that `^id` (`:id` on a list bullet), reported as `draft_ref` with \
 the resolved item, text, and span. A trailing `^id` on a standalone task \
@@ -1341,7 +1346,7 @@ pub(super) fn parse_took_answer(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
-        machines: None,
+        agents: None,
         sase_blocks: false,
         allow_empty_sase_preload: false,
     };

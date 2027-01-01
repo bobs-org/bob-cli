@@ -570,7 +570,6 @@ fn build_result_inner(
         &crate::native::config::config_path(),
     )
     .ok();
-    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     let url_routing = highlights_config
         .as_ref()
         .map(crate::native::url_routing::UrlRoutingPolicy::from_highlights);
@@ -586,7 +585,7 @@ fn build_result_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
-        machines,
+        agents: agents_config.as_ref(),
         sase_blocks: true,
     };
     let current_route = capture_language::editor_item_at_with(

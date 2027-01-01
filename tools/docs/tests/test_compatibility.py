@@ -148,6 +148,11 @@ def _fixture_root(root: Path) -> Path:
     _write(root / "docs/reference/index.md", "# Plugins\n")
     _write(root / "docs/reference/plugins/index.md", "# Obsidian plugins inventory\n")
     _write(root / "docs/reference/configuration.md", "# Configuration\n\nStub.\n")
+    _write(root / "docs/agents.md", '# Agents\n\n<a id="capacity-pacing"></a>Stub.\n')
+    _write(
+        root / "docs/reference/json-capture.md",
+        '# Capture JSON\n\n<a id="sase-block-recipes"></a>Stub.\n',
+    )
     _write(root / "docs/develop/migration-notes.md", "# Migration notes\n\nStub.\n")
     _write(
         root / "docs/capture.md",

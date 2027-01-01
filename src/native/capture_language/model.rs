@@ -153,9 +153,8 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
-    /// Ordered launch targets from `agents.machines`. `None` preserves the
-    /// grammar-53 meaning of bytes after `%sase:`.
-    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
+    /// Machine names and the pacing switch for SASE recipe markers.
+    pub(crate) agents: Option<&'a crate::native::config::AgentsConfig>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
     /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
@@ -183,7 +182,7 @@ impl<'a> CaptureParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: true,
             allow_empty_sase_preload: false,
         }
@@ -255,9 +254,8 @@ pub(crate) struct EditorParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
-    /// Ordered launch targets from `agents.machines`. `None` preserves the
-    /// grammar-53 meaning of bytes after `%sase:`.
-    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
+    /// Machine names and the pacing switch for SASE recipe markers.
+    pub(crate) agents: Option<&'a crate::native::config::AgentsConfig>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
     /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
@@ -277,7 +275,7 @@ impl<'a> EditorParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: true,
         }
     }
@@ -299,7 +297,7 @@ impl<'a> EditorParseOptions<'a> {
             priority_level_count: self.priority_level_count,
             route_scopes: self.route_scopes,
             task_tags: self.task_tags,
-            machines: self.machines,
+            agents: self.agents,
             sase_blocks: self.sase_blocks,
             allow_empty_sase_preload: false,
         }

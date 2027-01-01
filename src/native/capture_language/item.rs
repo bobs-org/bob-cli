@@ -714,7 +714,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             original_item,
             sase_pre,
             &[],
-            options.machines,
+            options.agents,
         );
         super::sase_block::pre_check_strict_sase_item(
             &sase_scan,
@@ -745,7 +745,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 original_item,
                 sase_pre,
                 &occurrences,
-                options.machines,
+                options.agents,
             );
             super::sase_block::finalize_strict_sase_block(
                 &mut outcome.parsed,
@@ -771,7 +771,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 original_item,
                 sase_pre,
                 &occurrences,
-                options.machines,
+                options.agents,
             );
             super::sase_block::finalize_strict_sase_block(
                 &mut outcome.parsed,
@@ -809,7 +809,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             original_item,
             pre,
             &directive_occurrences,
-            options.machines,
+            options.agents,
         )
     });
     let masked_source = super::directive::masked_source(

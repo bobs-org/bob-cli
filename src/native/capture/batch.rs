@@ -1050,7 +1050,7 @@ impl CaptureBatchPlanner {
                     Ok((write.updated, false))
                 }
                 capture_language::SaseBlockIntent::Set(set) => {
-                    if set.payload.trim().is_empty() && set.machine.is_none() {
+                    if set.payload.trim().is_empty() && !set.machine.is_specified() {
                         if dry_run
                             && set.syntax
                                 == capture_language::SaseBlockSyntax::InlineTail
@@ -1073,15 +1073,15 @@ impl CaptureBatchPlanner {
                     };
                     let machine = match set.syntax {
                         capture_language::SaseBlockSyntax::ChildFence => {
-                            set.machine.as_deref()
+                            set.machine.name()
                         }
                         capture_language::SaseBlockSyntax::InlineTail => {
-                            set.machine.as_deref().or(existing_machine)
+                            set.machine.name().or(existing_machine)
                         }
                     };
                     let payload = if set.syntax
                         == capture_language::SaseBlockSyntax::InlineTail
-                        && set.machine.is_some()
+                        && set.machine.is_specified()
                         && set.payload.trim().is_empty()
                     {
                         existing_payload

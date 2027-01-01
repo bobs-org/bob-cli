@@ -52,7 +52,6 @@ pub(super) fn draft_related(
         &crate::native::config::config_path(),
     )
     .ok();
-    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     let options = EditorParseOptions {
         url_routing: policy.as_ref(),
         has_global_destination: false,
@@ -64,7 +63,7 @@ pub(super) fn draft_related(
         priority_level_count: None,
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: None,
-        machines,
+        agents: agents_config.as_ref(),
         sase_blocks: true,
     };
     let parsed =

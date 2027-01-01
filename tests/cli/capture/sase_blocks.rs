@@ -139,7 +139,7 @@ fn payload_templates_are_literal_during_parse_and_expansion() {
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 68);
+    assert_eq!(value["grammar"], 69);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 1, "{value}");
     let start = raw.find('🚲').expect("payload emoji");
@@ -178,7 +178,7 @@ fn configured_inline_machine_has_a_colored_span_and_unknowns_get_a_fix() {
     );
     let raw = "@work Fix %sase:apollo #plan";
     let value = parse_with_config(raw, config);
-    assert_eq!(value["grammar"], 68, "{value}");
+    assert_eq!(value["grammar"], 69, "{value}");
     let machine = value["spans"]
         .as_array()
         .unwrap()
@@ -252,7 +252,7 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         "\t```\r\n",
     );
     let value = parse(raw);
-    assert_eq!(value["grammar"], 68);
+    assert_eq!(value["grammar"], 69);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 3, "{value}");
     assert_eq!(
@@ -304,7 +304,7 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
     ] {
         let cursor = raw.find("#plan").unwrap() + "#plan".len();
         let completion = complete(raw, cursor);
-        assert_eq!(completion["grammar"], 68, "{completion}");
+        assert_eq!(completion["grammar"], 69, "{completion}");
         assert!(completion["context"].is_null(), "{completion}");
         assert!(completion["auto_apply"].is_null(), "{completion}");
         assert!(completion["candidates"].as_array().unwrap().is_empty());
@@ -401,7 +401,7 @@ fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
 fn marker_directive_span_covers_the_sase_token_only() {
     let raw = "Fix @work:demo %o:agent %sase: ";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 68);
+    assert_eq!(value["grammar"], 69);
     let spans = value["spans"].as_array().expect("spans");
     let marker = spans
         .iter()
@@ -430,7 +430,7 @@ fn marker_directive_span_covers_the_sase_token_only() {
 
     let pictured = "Fix @work:demo %o:agent %sa";
     let completion = complete(pictured, pictured.len());
-    assert_eq!(completion["grammar"], 68);
+    assert_eq!(completion["grammar"], 69);
     let rows = completion["candidates"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{completion}");
     assert_eq!(rows[0]["token"], "%sase:");
@@ -490,7 +490,7 @@ fn percent_o_a_chains_into_the_machine_menu() {
     let raw = "@work Fix sink %o:a";
     let tags = at_end_with_machines("capture-complete", raw);
     assert_eq!(tags["schema_version"], 1, "{tags}");
-    assert_eq!(tags["grammar"], 68, "{tags}");
+    assert_eq!(tags["grammar"], 69, "{tags}");
     assert_eq!(tags["context"], "task_tag", "{tags}");
     let proposal = &tags["auto_apply"];
     assert_eq!(proposal["overtype"], "gent", "{tags}");
@@ -748,4 +748,318 @@ fn machine_menu_appends_cached_capacity_without_fetching_or_locking() {
         fs::read_to_string(&cache_path).expect("read cache"),
         cache_json
     );
+}
+
+const PACING: &str = concat!(
+    "agent:\n  name_env: [BOB_TEST_AGENT_NAME]\n",
+    "gaps:\n  track_empty: false\n",
+    "themes:\n  FIX: blue\n  WORK: red\n",
+    "agents:\n  writer: athena\n  capacity_pacing: true\n  machines:\n",
+    "    - {name: athena, label: home, color: blue, gateway_url: https://athena.example}\n",
+    "    - {name: apollo, label: server, color: orange, gateway_url: https://apollo.example}\n",
+);
+
+struct AutoVault {
+    temp: tempfile::TempDir,
+}
+
+impl AutoVault {
+    fn new() -> Self {
+        use super::agent_links::{DAY, OPEN_DAY};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let vault = root.join("vault");
+        write_blocked_tasks_settings(&vault);
+        write_file(
+            &vault.join("work.md"),
+            concat!(
+                "---\ntype: \"[[area]]\"\ntask_type: FIX\n---\n## Tasks\n",
+                "- [ ] #task Existing ^ex\n\t```sase @athena\n\t#plan\n\t```\n",
+            ),
+        );
+        write_file(&vault.join(DAY), OPEN_DAY);
+        write_file(&root.join("config.yml"), PACING);
+        write_executable(
+            &root.join("curl"),
+            "#!/bin/sh\necho ran >> \"$FAKE_CURL_LOG\"\nexit 7\n",
+        );
+        Self { temp }
+    }
+
+    fn command(&self) -> std::process::Command {
+        let root = self.temp.path();
+        let vault = root.join("vault");
+        let mut command = bob_command();
+        command
+            .arg("capture")
+            .arg("-b")
+            .arg(&vault)
+            .env("BOB_DIR", &vault)
+            .env("BOB_DAY_FILE", vault.join(super::agent_links::DAY))
+            .env("BOB_CONFIG_FILE", root.join("config.yml"))
+            .env("BOB_NOW", "2026-12-22 10:00:00")
+            .env("TZ", "UTC0")
+            .env("NO_COLOR", "1")
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("BOB_AGENTS_CURL", root.join("curl"))
+            .env("FAKE_CURL_LOG", root.join("curl.log"))
+            .env_remove("BOB_TEST_AGENT_NAME");
+        command
+    }
+
+    fn capture(&self, draft: &str, preview: bool) -> Value {
+        let mut command = self.command();
+        if preview {
+            command.arg("--dry-run");
+        }
+        let output =
+            command.args(["-f", "json", "--", draft]).output().unwrap();
+        assert_success(&output);
+        serde_json::from_str(&stdout(&output)).unwrap()
+    }
+
+    /// Live for pacing, older than the capacity command's fetch interval.
+    fn cache(&self, athena: u64, apollo: u64) {
+        let row = |name: &str, free: u64| {
+            serde_json::json!({
+                "name": name, "gateway_url": format!("https://{name}.example"),
+                "last_good": {
+                    "as_of": "2026-12-22T09:59:00Z", "state": "ok", "limit": 5,
+                    "used": 5 - free, "free": free, "room": free, "queued": 0, "warnings": []
+                }
+            })
+        };
+        write_file(
+            &self.temp.path().join("state/bob-cli/agents/capacity.json"),
+            &serde_json::json!({
+                "cache_version": 1, "fetched_at": "2026-12-22T09:59:00Z",
+                "machines": [row("athena", athena), row("apollo", apollo)]
+            })
+            .to_string(),
+        );
+    }
+
+    fn work(&self) -> String {
+        let vault = self.temp.path().join("vault");
+        for (path, bytes) in tree_files(&vault) {
+            assert!(
+                !String::from_utf8_lossy(&bytes)
+                    .to_ascii_lowercase()
+                    .contains("@auto"),
+                "{path:?}"
+            );
+        }
+        fs::read_to_string(vault.join("work.md")).unwrap()
+    }
+}
+
+#[test]
+fn auto_has_a_neutral_span_and_reports_config_refusals() {
+    let raw = "🚲 Fix %sase:AuTo #plan";
+    let parsed = parse_with_config(raw, PACING);
+    let span = parsed["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| span["kind"] == "sase_machine")
+        .unwrap();
+    let at = |key: &str| span[key].as_u64().unwrap() as usize;
+    assert_eq!(&raw[at("start")..at("end")], "AuTo");
+    assert!(span.get("hue").is_none(), "{span}");
+    assert!(
+        parsed["diagnostics"].as_array().unwrap().is_empty(),
+        "{parsed}"
+    );
+
+    let vault = AutoVault::new();
+    let before = vault.work();
+    for (config, code) in [
+        (
+            PACING.replace("capacity_pacing: true", "capacity_pacing: false"),
+            "capacity_pacing_off",
+        ),
+        (
+            PACING.replace("label:", "capacity_pacing: false, label:"),
+            "capacity_pacing_excluded",
+        ),
+        (
+            PACING.replace("capacity_pacing: true", "capacity_pacing: on"),
+            "config_invalid",
+        ),
+    ] {
+        write_file(&vault.temp.path().join("config.yml"), &config);
+        let parsed = parse_with_config(raw, &config);
+        assert_eq!(parsed["diagnostics"][0]["code"], code, "{parsed}");
+        let output = vault
+            .command()
+            .args(["-f", "json", "--", "@work Fix %sase:auto"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert_eq!(error["code"], code, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains("capacity_pacing"),
+            "{error}"
+        );
+        assert_eq!(vault.work(), before);
+    }
+    assert!(!vault.temp.path().join("curl.log").exists());
+}
+
+#[test]
+fn auto_preview_save_and_existing_edits_use_the_real_name() {
+    let vault = AutoVault::new();
+    vault.cache(1, 2);
+    let draft = "@work Fix\n  %sase:AuTo #plan";
+    let preview = vault.capture(draft, true);
+    let human = vault
+        .command()
+        .args(["--dry-run", "--", draft])
+        .output()
+        .unwrap();
+    assert_success(&human);
+    assert!(
+        stdout(&human).contains("runs on ● apollo · auto · 40% free"),
+        "{}",
+        stdout(&human)
+    );
+    let saved = vault.capture(draft, false);
+    assert_eq!(saved["machine"], "apollo", "{saved}");
+    assert_eq!(
+        saved["machine_pick"],
+        serde_json::json!({
+            "source": "auto", "reason": "room", "hue": "orange", "summary": "auto · 40% free"
+        })
+    );
+    for key in ["machine", "machine_pick", "preview_rows"] {
+        assert_eq!(preview[key], saved[key], "{key}");
+    }
+    assert!(vault.work().contains("\t```sase @apollo\n\t#plan\n\t```"));
+    let saved =
+        vault.capture("@work Fence\n```sase @AUTO\n#commit\n```", false);
+    assert_eq!(saved["machine"], "apollo");
+    assert!(vault.work().contains("\t```sase @apollo\n\t#commit\n\t```"));
+
+    let edit = vault.capture("@work+ex %sase:auto", false);
+    assert_eq!(edit["machine"], "apollo");
+    assert_eq!(vault.work().matches("sase @apollo\n\t#plan").count(), 2);
+    vault.cache(4, 0);
+    let manual = vault.capture("@work+ex %sase: #research", false);
+    assert!(manual.get("machine_pick").is_none());
+    assert!(vault.work().contains("sase @apollo\n\t#research"));
+    assert!(!vault.temp.path().join("curl.log").exists());
+}
+
+#[test]
+fn auto_accounts_for_earlier_agent_items_only() {
+    let vault = AutoVault::new();
+    vault.cache(1, 2);
+    for first in [
+        "%o:agent %sase:auto",
+        "%o:agent %sase:apollo",
+        "#agent %sase:apollo",
+        "%sase:auto",
+    ] {
+        let draft = format!(
+            "@work^one First {first}\n\n@work^two Second %o:agent %sase:auto"
+        );
+        let preview = vault.capture(&draft, true);
+        let rows = &preview["captures"];
+        assert_eq!(rows[0]["machine"], "apollo", "{preview}");
+        assert_eq!(
+            rows[1]["machine"],
+            if first == "%sase:auto" {
+                "apollo"
+            } else {
+                "athena"
+            },
+            "{draft}"
+        );
+    }
+    vault.cache(2, 2);
+    let preview = vault
+        .capture("@work^one First %o:agent\n\n@work Second %sase:auto", true);
+    assert_eq!(preview["captures"][1]["machine"], "apollo", "{preview}");
+
+    vault.cache(1, 2);
+    let saved = vault.capture(
+        concat!(
+            "@work^one First %o:agent %sase:auto\n\n",
+            "@work^two Second %o:agent %sase:auto",
+        ),
+        false,
+    );
+    assert_eq!(saved["captures"][0]["machine"], "apollo");
+    assert_eq!(saved["captures"][1]["machine"], "athena");
+    assert_eq!(
+        saved["captures"][1]["machine_pick"]["summary"],
+        "auto · 20% free"
+    );
+    assert!(vault.work().contains("sase @athena\n\t```"));
+    assert!(vault.work().contains("sase @apollo\n\t```"));
+}
+
+#[test]
+fn auto_only_contacts_gateways_on_save_and_warns_when_offline() {
+    let vault = AutoVault::new();
+    let root = vault.temp.path();
+    let preview = vault.capture("@work Fix %o:agent %sase:auto", true);
+    assert_eq!(
+        preview["machine_pick"]["summary"],
+        "auto · checks again when you save"
+    );
+    assert!(
+        preview["agent_handoff"]["needs"][0]["splice"].is_object(),
+        "{preview}"
+    );
+    assert!(!root.join("curl.log").exists());
+    assert!(!root.join("state/bob-cli/agents/capacity.lock").exists());
+    let saved = vault.capture("@work Offline %sase:auto", false);
+    assert_eq!(saved["machine"], "athena");
+    assert_eq!(saved["machine_pick"]["reason"], "unchecked");
+    assert_eq!(
+        saved["machine_pick"]["summary"],
+        "auto · couldn't check capacity"
+    );
+    assert!(saved["warnings"].as_array().unwrap().iter().any(|warning|
+        warning == "couldn't check capacity, so this runs on athena, the default machine"), "{saved}");
+    assert!(vault.work().contains("sase @athena\n\t```"));
+    assert_eq!(
+        fs::read_to_string(root.join("curl.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn auto_save_uses_a_new_gateway_reading_for_the_whole_draft() {
+    let vault = AutoVault::new();
+    let root = vault.temp.path();
+    write_executable(
+        &root.join("curl"),
+        r#"#!/bin/sh
+for url in "$@"; do :; done
+echo "$url" >> "$FAKE_CURL_LOG"
+case "$url" in
+  *apollo.example*) free=2 ;;
+  *) free=1 ;;
+esac
+printf '{"schema_version":1,"age_seconds":0,"state":"ok","limit":5,"used":%d,"free":%d,"room":%d}\n200\n' "$((5-free))" "$free" "$free"
+"#,
+    );
+    let draft = "@work One %sase:auto\n\n@work Two %sase:auto";
+    let preview = vault.capture(draft, true);
+    assert_eq!(preview["machine_pick"]["reason"], "unchecked");
+    assert!(!root.join("curl.log").exists());
+    let saved = vault.capture(draft, false);
+    for item in saved["captures"].as_array().unwrap() {
+        assert_eq!(item["machine"], "apollo", "{item}");
+        assert_eq!(item["machine_pick"]["summary"], "auto · 40% free");
+    }
+    assert_eq!(vault.work().matches("sase @apollo").count(), 2);
+    let log = fs::read_to_string(root.join("curl.log")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
 }

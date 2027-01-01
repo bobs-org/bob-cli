@@ -1583,11 +1583,10 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 
 ### `%sase:` / `%sase!` {#sase-block}
 
-An indented `%sase:` **recipe line** beneath the first line, an inline `%sase:`
-tail, or a `sase` child fence stores a recipe; two-line and one-line forms match.
-A configured [machine](../capture.md#machine-menu) follows `:`; a space starts
-recipe text. Put `%o:agent` on line 1 to request dispatch. `%sase!` (own line or
-inline) clears unless it redirects a live request.
+Store a recipe inline, on an indented `%sase:` line or in a child fence.
+Name a [machine](../capture.md#machine-menu) after `:` or let Bob choose
+with `%sase:auto` or `sase @auto`. A space starts recipe text.
+`%o:agent` requests dispatch. `%sase!` clears unless it redirects a live request.
 
 ```text
 @work+prep %o:agent

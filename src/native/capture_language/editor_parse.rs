@@ -3340,7 +3340,7 @@ pub(super) fn parse_editor_item_top_inner<'a>(
             item,
             &sase_pre,
             &directives,
-            options.machines,
+            options.agents,
         );
         let tag_names = outcome
             .item

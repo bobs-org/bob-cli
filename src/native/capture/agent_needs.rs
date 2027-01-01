@@ -20,7 +20,7 @@ use crate::native::{
     agent_tags,
     capture_block_ids::{self, BlockIdMarkerRange, BlockIdSplice, UsedBlockId},
     capture_language::{
-        before_sase_tail, tokenize_with_spans, SaseBlockIntent,
+        before_sase_tail, tokenize_with_spans, SaseBlockIntent, SaseMachine,
     },
     task_todos::{confirm::ArmedTask, is_tagged},
 };
@@ -186,6 +186,14 @@ impl From<Place> for BlockIdSplice {
     }
 }
 
+/// Compare the draft's request (including `Auto`) before any capacity pick.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RecipeShape {
+    NoEdit,
+    Clear,
+    Set(SaseMachine, String),
+}
+
 /// What a parsed item says, without where it says it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Shape {
@@ -196,7 +204,7 @@ struct Shape {
     tags: Vec<String>,
     /// Level, text, and block ID of each bullet.
     rows: Vec<(u8, String, Option<String>)>,
-    recipe: Option<String>,
+    recipe: RecipeShape,
     day_offset: Option<u64>,
     priority: Option<u64>,
     markers: [usize; 8],
@@ -247,10 +255,10 @@ impl Shape {
                 .collect(),
             rows: rows.collect(),
             recipe: match &parsed.sase_block {
-                SaseBlockIntent::NoEdit => None,
-                SaseBlockIntent::Clear(_) => Some(String::new()),
+                SaseBlockIntent::NoEdit => RecipeShape::NoEdit,
+                SaseBlockIntent::Clear(_) => RecipeShape::Clear,
                 SaseBlockIntent::Set(set) => {
-                    Some(format!("{:?} {}", set.machine, set.payload))
+                    RecipeShape::Set(set.machine.clone(), set.payload.clone())
                 }
             },
             day_offset: parsed.scheduled_offset,

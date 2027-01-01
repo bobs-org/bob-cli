@@ -209,7 +209,9 @@ mod type_marker;
 /// Grammar 68 adds the bullet `record:: no` to an answered question, which
 /// finishes it without a record. `record::no` was one of the answer's details
 /// before, and `record:: no` was refused as an unknown field.
-pub(crate) const GRAMMAR_REVISION: u32 = 68;
+/// Grammar 69 reserves `auto` in the machine slot of a SASE tail, recipe
+/// line or child fence. Capture resolves it to a configured name on save.
+pub(crate) const GRAMMAR_REVISION: u32 = 69;
 
 #[cfg(test)]
 mod tests;
@@ -451,7 +453,7 @@ pub(crate) use self::rewrite::TextEdit;
 pub(crate) use self::sase_block::{
     before_sase_tail, edit_range_before_tail, empty_sase_block_error,
     existing_task_sase_mix_error, mask_inline_tails, sase_machine_clear_error,
-    SaseBlockIntent, SaseBlockSyntax, INCOMPLETE_SASE_BLOCK_CODE,
+    SaseBlockIntent, SaseBlockSyntax, SaseMachine, INCOMPLETE_SASE_BLOCK_CODE,
     SASE_MACHINE_CLEAR_CODE, UNSUPPORTED_SASE_BLOCK_CODE,
 };
 pub(crate) use self::sase_expand::expand_sase_directive;

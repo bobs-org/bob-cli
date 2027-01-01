@@ -93,7 +93,7 @@ impl EditorPolicies {
             priority_level_count: self.priority_level_count,
             route_scopes: Some(&self.route_scopes.scopes),
             task_tags: Some(&self.task_tags.catalog),
-            machines: self.agents.as_ref().map(|agents| &agents.machines),
+            agents: self.agents.as_ref(),
             sase_blocks: true,
         }
     }

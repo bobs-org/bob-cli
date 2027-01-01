@@ -738,7 +738,7 @@ fn sase_marker_rewrite(input: &str, position: usize) -> Option<DraftRewrite> {
         return capture_language::space_sase_recipe(
             input,
             position,
-            Some(&agents.machines),
+            Some(&agents),
         );
     }
     None

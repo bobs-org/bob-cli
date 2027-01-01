@@ -68,9 +68,16 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 68` revision. Clients can use it to distinguish
+additive top-level `grammar: 69` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 68 is a breaking change: beneath a `!note:block-id`
+envelope. Grammar 69 accepts `%sase:auto` and `sase @auto` in a draft
+with [capacity pacing](../agents.md#capacity-pacing) enabled. The machine
+span has no hue. A capture reports the resolved name in `machine` and adds
+an optional [`machine_pick`](json-capture.md#sase-block-recipes). Saved notes
+use the existing named fence format. With pacing off, the reserved word
+returns `capacity_pacing_off`. Write `%sase: auto` for literal recipe text.
+
+Grammar 68 is a breaking change: beneath a `!note:block-id`
 question, `- record:: no` closes it without a record. `record::no`, without the space, was a plain
 detail of the answer before, and so was any other `record::text`, which is
 `invalid_question_answer` now. `record:: no` with the space was refused as an unknown

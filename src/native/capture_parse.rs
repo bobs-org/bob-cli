@@ -71,7 +71,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
-        machines: None,
+        agents: None,
         sase_blocks: true,
     };
     let parsed = CaptureParseResult::new(draft, &options);
@@ -341,7 +341,7 @@ impl ParsePolicies<'_> {
             priority_level_count: config.priority_level_count,
             route_scopes: Some(&config.route_scopes.scopes),
             task_tags: Some(&config.task_tags.catalog),
-            machines: config.agents.as_ref().map(|agents| &agents.machines),
+            agents: config.agents.as_ref(),
             sase_blocks: true,
         }
     }
@@ -490,7 +490,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 68` for the capture-language revision while \
+Success JSON reports `grammar: 69` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -506,7 +506,9 @@ grammar 66 also accepts a standalone indented `%sase:` or `%sase!` recipe line \
 beneath a task's first line as equal to the inline tail (and attaches a \
 `Make recipe line` rewrite to a refused child `- %sase: …` bullet). Grammar 67 \
 accepts `0` as an `x=` block count (`x=question0`). Grammar 68 accepts \
-`- record:: no` beneath a `!note:block-id` question. SASE payloads get \
+`- record:: no` beneath a `!note:block-id` question. Grammar 69 treats `auto` in `%sase:auto` or a draft \
+`sase @auto` fence as a `sase_machine` span without a hue. \
+SASE payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
 mapping for marker offsets, structural indentation, and line endings; the `%sase:`, `%sase!`, \
 and unfinished `%sase` markers also get `directive` spans over the marker \
@@ -2027,7 +2029,7 @@ impl CaptureParseResult {
             &masked_sase,
             options.task_tag_catalog(),
         );
-        stamp_sase_machine_spans(&mut spans, &input, options.machines);
+        stamp_sase_machine_spans(&mut spans, &input, options.agents);
         stamp_clip_span_anchors(&mut spans, &parse.items);
         stamp_record_ref_spans(&mut spans, &record_plans);
         stamp_record_ref_from_diagnostics(&mut spans, &parse.diagnostics);
@@ -2561,7 +2563,7 @@ impl CaptureParseResult {
             &sase_on_input,
             options.task_tag_catalog(),
         );
-        stamp_sase_machine_spans(&mut spans, &input, options.machines);
+        stamp_sase_machine_spans(&mut spans, &input, options.agents);
         spans.sort_by_key(|span| (span.start, span.end, span.kind.label()));
         spans.dedup_by(|left, right| {
             left.start == right.start
@@ -3025,9 +3027,9 @@ fn stamp_task_tag_spans(
 fn stamp_sase_machine_spans(
     spans: &mut [CaptureParseSpan],
     input: &str,
-    machines: Option<&crate::native::config::MachinesPin>,
+    agents: Option<&crate::native::config::AgentsConfig>,
 ) {
-    let Some(machines) = machines else {
+    let Some(agents) = agents else {
         return;
     };
     for span in spans.iter_mut().filter(|span| {
@@ -3039,7 +3041,7 @@ fn stamp_sase_machine_spans(
         else {
             continue;
         };
-        if let Some(machine) = machines.written_as(name) {
+        if let Some(machine) = agents.machines.written_as(name) {
             span.hue = Some(machine.color);
         }
     }
@@ -5765,7 +5767,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         CaptureParseResult::new(input.to_string(), &options)
@@ -6060,7 +6062,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
@@ -6106,7 +6108,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
@@ -6600,7 +6602,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 68);
+        assert_eq!(value["grammar"], 69);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6640,7 +6642,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         let result = CaptureParseResult::new(raw.to_string(), &options);
@@ -6674,7 +6676,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 68);
+        assert_eq!(value["grammar"], 69);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7533,7 +7535,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 68);
+        assert_eq!(value["grammar"], 69);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

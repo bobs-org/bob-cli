@@ -1215,3 +1215,54 @@ fn recipe_line_matches_inline_recipe_across_dry_run_and_written_bytes() {
     assert_eq!(empty_err_own.code, empty_err_inline.code);
     assert_eq!(empty_err_own.message, empty_err_inline.message);
 }
+
+#[test]
+fn planning_again_keeps_the_capacity_snapshot_for_this_request_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vault, cfg) = setup_vault(&dir, &[("work.md", "# Tasks\n")]);
+    std::fs::write(
+        &cfg,
+        concat!(
+            "timezone: UTC\nagents:\n  writer: athena\n  capacity_pacing: true\n  machines:\n",
+            "    - {name: athena, label: home, color: blue}\n",
+            "    - {name: apollo, label: server, color: orange}\n",
+        ),
+    )
+    .unwrap();
+    let _env = base_env(&cfg, None);
+    let cache = crate::native::agents::capacity::cache::cache_dir();
+    std::fs::create_dir_all(&cache).unwrap();
+    let path = cache.join("capacity.json");
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "cache_version": 1, "machines": [{
+                "name": "apollo", "gateway_url": null,
+                "last_good": {
+                    "as_of": "2026-10-07T13:39:40Z", "state": "ok", "limit": 4,
+                    "used": 1, "free": 3, "room": 3, "queued": 0, "warnings": []
+                }
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let request = make_request(&vault, "@work Fix %sase:auto", true);
+    let plan = || {
+        let batch =
+            plan_capture_batch_with_sase_blocks(&request, None).unwrap();
+        serde_json::to_value(&batch.items[0].result).unwrap()
+    };
+    {
+        let _scope = super::super::request_context::RequestScope::enter();
+        let first = plan();
+        assert_eq!(first["machine"], "apollo");
+        std::fs::remove_file(path).unwrap();
+        let second = plan();
+        assert_eq!(second["machine"], first["machine"]);
+        assert_eq!(second["machine_pick"], first["machine_pick"]);
+    }
+    let next = plan();
+    assert_eq!(next["machine"], "athena");
+    assert_eq!(next["machine_pick"]["reason"], "unchecked");
+}

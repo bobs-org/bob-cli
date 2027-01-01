@@ -1068,9 +1068,9 @@ pub(crate) struct CaptureItemResult {
     /// marker-only edit reports itself as the item instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_edit: Option<TaskEditJson>,
-    /// Machine explicitly selected by this draft's SASE marker.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) machine: Option<String>,
+    /// The machine this draft selects and, for auto, why Bob picked it.
+    #[serde(flatten)]
+    pub(super) machine: Option<super::machine::CaptureMachine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) inferred_route: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3373,6 +3373,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             &result.theme_refs,
             req_human_for(result, true),
         );
+        if let Some(machine) = &result.item.machine {
+            machine.print_pick();
+        }
         print_human_merge_block_unless_task_merge(&result.item);
         agent_needs::print_agent_needs(result, Some(0));
         agent_links::print_day_links(result, Some(0));
@@ -3420,6 +3423,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             &result.theme_refs,
             req_human_for(result, index == 0),
         );
+        if let Some(machine) = &item.machine {
+            machine.print_pick();
+        }
         print_human_merge_block_unless_task_merge(item);
         agent_needs::print_agent_needs(result, Some(index));
         agent_links::print_day_links(result, Some(index));

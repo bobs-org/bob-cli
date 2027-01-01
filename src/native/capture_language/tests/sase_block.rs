@@ -66,7 +66,7 @@ fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 
 #[test]
 fn public_grammar_keeps_sase_blocks_compatible() {
-    assert_eq!(GRAMMAR_REVISION, 68);
+    assert_eq!(GRAMMAR_REVISION, 69);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,
@@ -118,13 +118,16 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             capacity_pacing: true,
         },
     ];
-    let machine_pin = MachinesPin::Configured(machines);
+    let agents = crate::native::config::AgentsConfig {
+        machines: MachinesPin::Configured(machines),
+        ..Default::default()
+    };
     let strict_options = CaptureParseOptions {
-        machines: Some(&machine_pin),
+        agents: Some(&agents),
         ..CaptureParseOptions::routing_off()
     };
     let editor_options = EditorParseOptions {
-        machines: Some(&machine_pin),
+        agents: Some(&agents),
         ..EditorParseOptions::routing_off()
     };
 
@@ -136,7 +139,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
     )
     .expect("configured machine marker parses");
     let set = parsed.sase_block.set().expect("SASE set");
-    assert_eq!(set.machine.as_deref(), Some("apollo"));
+    assert_eq!(set.machine.name(), Some("apollo"));
     assert_eq!(set.payload, "#plan");
 
     let machine_only = parse_capture_text_with_options(
@@ -147,7 +150,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
     )
     .expect("machine-only marker is a valid empty recipe");
     let machine_only_set = machine_only.sase_block.set().expect("SASE set");
-    assert_eq!(machine_only_set.machine.as_deref(), Some("apollo"));
+    assert_eq!(machine_only_set.machine.name(), Some("apollo"));
     assert!(machine_only_set.payload.is_empty());
 
     let child = parse_capture_text_with_options(
@@ -158,7 +161,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
     )
     .expect("configured child fence machine parses");
     let child_set = child.sase_block.set().expect("SASE set");
-    assert_eq!(child_set.machine.as_deref(), Some("apollo"));
+    assert_eq!(child_set.machine.name(), Some("apollo"));
     assert_eq!(child_set.payload, "#plan");
 
     let editor =
@@ -187,7 +190,11 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
         let parsed =
             parse_capture_text_with_options(raw, None, None, &strict_options)
                 .unwrap();
-        assert_eq!(parsed.sase_block.set().unwrap().machine, None, "{raw}");
+        assert_eq!(
+            parsed.sase_block.set().unwrap().machine,
+            SaseMachine::Unnamed,
+            "{raw}"
+        );
         assert_eq!(parsed.sase_block.set().unwrap().payload, payload, "{raw}");
     }
 
@@ -205,7 +212,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
             parse_capture_text_with_options(raw, None, None, &strict_options)
                 .unwrap_or_else(|error| panic!("{raw}: {error}"));
         let set = parsed.sase_block.set().unwrap();
-        assert_eq!(set.machine, None, "{raw}");
+        assert_eq!(set.machine, SaseMachine::Unnamed, "{raw}");
         assert_eq!(set.payload, payload, "{raw}");
         let editor = parse_for_editor_with(raw, &editor_options);
         assert!(
@@ -264,8 +271,12 @@ fn an_old_machine_name_addresses_its_row() {
         machine("athena", &[], Hue::Blue),
         machine("hypnos", &["mac", "2nd-mac"], Hue::Green),
     ]);
+    let agents = crate::native::config::AgentsConfig {
+        machines: pin,
+        ..Default::default()
+    };
     let options = CaptureParseOptions {
-        machines: Some(&pin),
+        agents: Some(&agents),
         ..CaptureParseOptions::routing_off()
     };
     for (raw, payload) in [
@@ -278,7 +289,7 @@ fn an_old_machine_name_addresses_its_row() {
         let parsed = parse_capture_text_with_options(raw, None, None, &options)
             .unwrap_or_else(|error| panic!("{raw}: {error}"));
         let set = parsed.sase_block.set().expect(raw);
-        assert_eq!(set.machine.as_deref(), Some("hypnos"), "{raw}");
+        assert_eq!(set.machine.name(), Some("hypnos"), "{raw}");
         assert_eq!(set.payload, payload, "{raw}");
     }
 
@@ -291,7 +302,11 @@ fn an_old_machine_name_addresses_its_row() {
         let parsed = parse_capture_text_with_options(raw, None, None, &options)
             .unwrap_or_else(|error| panic!("{raw}: {error}"));
         let set = parsed.sase_block.set().expect(raw);
-        assert_eq!((&set.machine, &*set.payload), (&None, payload), "{raw}");
+        assert_eq!(
+            (&set.machine, &*set.payload),
+            (&SaseMachine::Unnamed, payload),
+            "{raw}"
+        );
     }
     for (raw, code) in [
         ("@work Fix %sase:macs #plan", "unknown_sase_machine"),
@@ -1070,14 +1085,14 @@ fn a_child_fence_may_name_a_machine_or_refuse_an_invalid_opener() {
         exec_sase_item("@work Fix preview\n```sase @Apollo\n#plan\n```")
             .expect("named child fence");
     let set = named.sase_block.set().expect("set");
-    assert_eq!(set.machine.as_deref(), Some("apollo"));
+    assert_eq!(set.machine.name(), Some("apollo"));
     assert!(set.opener_valid);
     assert_eq!(set.payload, "#plan");
 
     let empty = exec_sase_item("@work Fix preview\n```sase @apollo\n```")
         .expect("machine-only child fence");
     let empty_set = empty.sase_block.set().expect("set");
-    assert_eq!(empty_set.machine.as_deref(), Some("apollo"));
+    assert_eq!(empty_set.machine.name(), Some("apollo"));
     assert!(empty_set.payload.trim().is_empty());
     let ed_empty = edit_sase("@work Fix preview\n```sase @apollo\n```");
     assert!(
@@ -1478,5 +1493,55 @@ fn global_destination_keeps_unfinished_recipe_needs() {
         assert_eq!(item.mode, EditorMode::Task, "{complete_raw}");
         assert_eq!(item.route.as_deref(), Some("work"), "{complete_raw}");
         assert!(item.needs.is_empty(), "{complete_raw}: {:?}", item.needs);
+    }
+}
+
+#[test]
+fn auto_is_a_machine_request_only_in_the_machine_slot() {
+    let config = crate::native::config::agents::parse_agents_config(
+        "agents:\n  capacity_pacing: true\n  machines:\n    - {name: apollo, label: server, color: orange}\n",
+        std::path::Path::new("config.yml"),
+    ).unwrap();
+    let editor = EditorParseOptions {
+        agents: Some(&config),
+        ..sase_editor_options()
+    };
+    for (raw, payload) in [
+        ("Fix %sase:AuTo", ""),
+        ("Fix %sase:auto  #plan", " #plan"),
+        ("Fix\r\n  %sase:AUTO #plan\r\n", "#plan"),
+        ("Fix\n```sase @AuTo\n#plan\n```", "#plan"),
+        ("Fix\n```sase @auto\n```", ""),
+        ("@work+ex %sase:auto", ""),
+        ("Fix %sase: auto #plan", "auto #plan"),
+    ] {
+        let expected = if raw.contains("%sase: ") {
+            SaseMachine::Unnamed
+        } else {
+            SaseMachine::Auto
+        };
+        let parsed = parse_capture_text_with_options(
+            raw,
+            None,
+            None,
+            &editor.unforced_capture(),
+        )
+        .unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let set = parsed.sase_block.set().unwrap();
+        assert_eq!(set.machine, expected, "{raw}");
+        assert_eq!(set.payload, payload, "{raw}");
+        let live = parse_for_editor_with(raw, &editor);
+        assert!(live.diagnostics.is_empty(), "{raw}: {:?}", live.diagnostics);
+        assert!(!live.items[0].needs.contains(&Need::SasePayload), "{raw}");
+        assert_eq!(
+            live.items[0].sase_block.set().unwrap().machine,
+            expected,
+            "{raw}"
+        );
+    }
+    for raw in ["Fix %sase:auto", "Fix\n```sase @AUTO\n```"] {
+        let error = exec_sase_coded(raw).expect_err(raw);
+        assert_eq!(error.code, Some("capacity_pacing_off"));
+        assert!(error.message.contains("agents.capacity_pacing"));
     }
 }

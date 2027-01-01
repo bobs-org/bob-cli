@@ -20,7 +20,7 @@ use crate::native::{
     capture_notebooks::notebook_policy_for_draft,
     capture_parse::{self, CaptureParseSpan},
     capture_record::record_policy_for_draft,
-    config::{self, capture::RouteScopesConfig, MachinesPin, TaskTagsConfig},
+    config::{self, capture::RouteScopesConfig, AgentsConfig, TaskTagsConfig},
     task_dependencies::inline_code_spans,
     url_routing::UrlRoutingPolicy,
 };
@@ -35,7 +35,7 @@ pub(crate) struct Grammar<'a> {
     routing: Option<UrlRoutingPolicy>,
     scopes: RouteScopesConfig,
     tags: TaskTagsConfig,
-    machines: Option<MachinesPin>,
+    agents: Option<AgentsConfig>,
     priority_levels: Option<u32>,
 }
 
@@ -127,9 +127,7 @@ impl<'a> Grammar<'a> {
             routing: capture_parse::load_parse_routing(false),
             scopes,
             tags,
-            machines: config::load_agents_config(&path)
-                .ok()
-                .map(|agents| agents.machines),
+            agents: config::load_agents_config(&path).ok(),
             priority_levels: config::loaded_priority_level_count(),
         }
     }
@@ -205,7 +203,7 @@ impl<'a> Grammar<'a> {
             priority_level_count: self.priority_levels,
             route_scopes: Some(&self.scopes.scopes),
             task_tags: Some(&self.tags.catalog),
-            machines: self.machines.as_ref(),
+            agents: self.agents.as_ref(),
             sase_blocks: true,
             allow_empty_sase_preload: false,
         };
@@ -263,7 +261,7 @@ impl<'a> Grammar<'a> {
             priority_level_count: self.priority_levels,
             route_scopes: Some(&self.scopes.scopes),
             task_tags: Some(&self.tags.catalog),
-            machines: self.machines.as_ref(),
+            agents: self.agents.as_ref(),
             sase_blocks: true,
         };
         capture_parse::parse_draft_protocol(text, &options, self.bob_dir)

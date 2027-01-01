@@ -22,7 +22,7 @@ bob capture-parse -f json -- 'Buy milk @dev'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":64,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
+{"ok":true,"schema_version":1,"grammar":69,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
 ```
 
 ```bash
@@ -37,14 +37,14 @@ The sum of `today_roots[].tasks` equals `today.count`. `@unfiled` has a null hue
 
 ## Capture and protocol helpers
 
-[Capture JSON outputs](json-capture.md#capture-and-protocol-helpers) covers
-drafts, editor commands, discovery, and templates. Common lookups:
+[Capture JSON](json-capture.md#capture-and-protocol-helpers) covers
+[`machine` and `machine_pick`](json-capture.md#sase-block-recipes),
 [tags](json-capture.md#task-tags), [recurring closes](json-capture.md#recurring-closes),
-[past work](json-capture.md#took-receipts), and [successor offers](json-capture.md#session-edits-and-successor-offers).
-It also lists [album](json-capture.md#album-reports),
-[record](json-capture.md#record-reports), [area](json-capture.md#area-reports),
-[notebook](json-capture.md#notebook-reports), [project](json-capture.md#project-reports),
-[task log](json-capture.md#task-log-reports), and [bank](json-capture.md#bank-reports) reports.
+[past work](json-capture.md#took-receipts), [successor offers](json-capture.md#session-edits-and-successor-offers),
+[album](json-capture.md#album-reports), [record](json-capture.md#record-reports),
+[area](json-capture.md#area-reports), [notebook](json-capture.md#notebook-reports),
+[project](json-capture.md#project-reports), [task log](json-capture.md#task-log-reports)
+and [bank](json-capture.md#bank-reports) reports.
 
 ## Plan, readiness, freshness, and stats
 

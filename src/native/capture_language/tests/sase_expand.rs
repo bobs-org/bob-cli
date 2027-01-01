@@ -23,7 +23,7 @@ fn rewrite_in(
     cursor
         .and_then(|at| {
             expand_sase_directive(raw, at, options)
-                .or_else(|| space_sase_recipe(raw, at, options.machines))
+                .or_else(|| space_sase_recipe(raw, at, options.agents))
         })
         .unwrap_or_else(|| rewrite_draft(raw, cursor))
 }
@@ -259,7 +259,7 @@ fn sas_and_sase_tokens_prove_but_do_not_rewrite() {
 }
 
 /// Two machines, the least that opens the MACHINE menu.
-fn hosts() -> crate::native::config::MachinesPin {
+fn hosts() -> crate::native::config::AgentsConfig {
     use crate::native::{
         config::{AgentMachine, MachinesPin},
         pomodoro_homes::Hue,
@@ -273,16 +273,19 @@ fn hosts() -> crate::native::config::MachinesPin {
         gateway_url: None,
         capacity_pacing: true,
     };
-    MachinesPin::Configured(vec![
-        machine("athena", Hue::Blue),
-        machine("apollo", Hue::Orange),
-    ])
+    crate::native::config::AgentsConfig {
+        machines: MachinesPin::Configured(vec![
+            machine("athena", Hue::Blue),
+            machine("apollo", Hue::Orange),
+        ]),
+        ..Default::default()
+    }
 }
 
 fn rewrite_with_hosts(raw: &str, cursor: usize) -> DraftRewrite {
     let hosts = hosts();
     let options = EditorParseOptions {
-        machines: Some(&hosts),
+        agents: Some(&hosts),
         ..opts()
     };
     rewrite_in(raw, Some(cursor), &options)
@@ -327,7 +330,7 @@ fn a_choice_of_machines_stops_percent_sa_at_the_colon() {
     let hosts = hosts();
     let raw = "Fix sink %sas";
     let options = EditorParseOptions {
-        machines: Some(&hosts),
+        agents: Some(&hosts),
         ..EditorParseOptions::routing_off()
     };
     let range = token_at(raw, "%sas");

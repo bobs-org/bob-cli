@@ -34,7 +34,7 @@ fn routing_options(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
-        machines: None,
+        agents: None,
         sase_blocks: false,
         allow_empty_sase_preload: false,
     }
@@ -68,7 +68,7 @@ fn editor_routing(raw: &str, policy: Option<&UrlRoutingPolicy>) -> EditorParse {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         },
     )

@@ -410,9 +410,8 @@ fn plan_capture_batch_once(
     let (route_scope_config, task_tags_config) =
         config::load_route_scopes_and_task_tags(&route_scope_config_path);
     let task_tag_catalog = &task_tags_config.catalog;
-    let agents_config =
-        config::load_agents_config(&route_scope_config_path).ok();
-    let machines = agents_config.as_ref().map(|agents| &agents.machines);
+    let agents_config = config::load_agents_config(&route_scope_config_path)
+        .unwrap_or_default();
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep
@@ -473,7 +472,7 @@ fn plan_capture_batch_once(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(task_tag_catalog),
-        machines,
+        agents: Some(&agents_config),
         sase_blocks,
         allow_empty_sase_preload: request.dry_run && sase_blocks,
     };
@@ -502,6 +501,12 @@ fn plan_capture_batch_once(
             super::transfer::prefer_missing_source(error, request, &options)
         })?
     };
+    let mut machine_picks = super::machine::resolve(
+        &mut parsed_draft.items,
+        &agents_config,
+        request.dry_run,
+        &mut parsed_draft.warnings,
+    )?;
     parsed_draft
         .warnings
         .extend(route_scope_config.warnings.iter().cloned());
@@ -711,7 +716,7 @@ fn plan_capture_batch_once(
     let mut preview_marks = PreviewMarks::new(
         &request.bob_dir,
         task_settings.clone(),
-        agents_config.clone().unwrap_or_default(),
+        agents_config.clone(),
     );
     // Clip provenance for block rows; idle unless an item carries `%c`.
     let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
@@ -1383,7 +1388,11 @@ fn plan_capture_batch_once(
                 .parsed
                 .sase_block
                 .set()
-                .and_then(|set| set.machine.clone());
+                .and_then(|set| set.machine.name())
+                .map(|name| super::machine::CaptureMachine {
+                    machine: name.to_owned(),
+                    machine_pick: machine_picks.remove(&draft_position),
+                });
             let mut planned = plan_capture_item(
                 request,
                 parsed_item,
@@ -7961,7 +7970,7 @@ fn plan_capture_item_body(
             }
     ) && let capture_language::SaseBlockIntent::Set(set) = &parsed.sase_block
     {
-        if set.payload.trim().is_empty() && set.machine.is_none() {
+        if set.payload.trim().is_empty() && !set.machine.is_specified() {
             return Err(CaptureError::usage_code(
                 capture_language::empty_sase_block_error(set.syntax),
                 capture_language::INCOMPLETE_SASE_BLOCK_CODE,
@@ -7969,7 +7978,7 @@ fn plan_capture_item_body(
         }
         let fence_lines = task_block_layout::render_sase_fence_lines(
             &indent_unit,
-            set.machine.as_deref(),
+            set.machine.name(),
             &set.payload,
         );
         capture_block_rows.extend(rows_with_role(

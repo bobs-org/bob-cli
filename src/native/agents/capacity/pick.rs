@@ -22,6 +22,16 @@ pub(crate) enum PickRefusal<'a> {
     Invalid(&'a str),
 }
 
+impl PickRefusal<'_> {
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Off => "capacity_pacing_off",
+            Self::AllExcluded => "capacity_pacing_excluded",
+            Self::Invalid(_) => "config_invalid",
+        }
+    }
+}
+
 impl fmt::Display for PickRefusal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -83,14 +93,11 @@ impl MachinePick<'_> {
     }
 }
 
-/// Each earlier agent in this draft promises one unit on its machine.
-/// An unchecked result is also the signal to try a fetch on save.
-pub(crate) fn pick_machine<'a>(
-    config: &'a AgentsConfig,
-    doc: &CapacityCacheDoc,
-    now: DateTime<Utc>,
-    promised: &HashMap<String, u64>,
-) -> Result<MachinePick<'a>, PickRefusal<'a>> {
+/// Validate the switch and the machine list without consulting capacity.
+/// The grammar uses this same check before the planner has a snapshot.
+pub(crate) fn pacing_machines(
+    config: &AgentsConfig,
+) -> Result<&[AgentMachine], PickRefusal<'_>> {
     match &config.capacity_pacing {
         CapacityPacing::Off => return Err(PickRefusal::Off),
         CapacityPacing::Invalid(message) => {
@@ -105,6 +112,21 @@ pub(crate) fn pick_machine<'a>(
         }
         MachinesPin::Unset => return Err(PickRefusal::AllExcluded),
     };
+    if !machines.iter().any(|machine| machine.capacity_pacing) {
+        return Err(PickRefusal::AllExcluded);
+    }
+    Ok(machines)
+}
+
+/// Each earlier agent in this draft promises one unit on its machine.
+/// An unchecked result is also the signal to try a fetch on save.
+pub(crate) fn pick_machine<'a>(
+    config: &'a AgentsConfig,
+    doc: &CapacityCacheDoc,
+    now: DateTime<Utc>,
+    promised: &HashMap<String, u64>,
+) -> Result<MachinePick<'a>, PickRefusal<'a>> {
+    let machines = pacing_machines(config)?;
     let default = config.writer.host().map(host_slug);
     let is_default = |pick: &MachinePick<'_>| {
         default.as_deref() == Some(pick.machine.name.as_str())

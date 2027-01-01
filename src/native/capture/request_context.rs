@@ -14,7 +14,8 @@
 //! Outside a live scope the caches build per caller and store
 //! nothing, matching pre-`4bba3521` behavior.
 //!
-//! All cached values are disk-only. Staged-batch overlays stay in the
+//! A preview reads capacity from disk alone. A save can collect it once
+//! before staging any edits. Staged-batch overlays stay in the
 //! planner and the close vaults, which layer staged text over the shared
 //! disk facts on every read. Sharing therefore never hides staged edits,
 //! and dry-run JSON stays byte-identical.
@@ -22,6 +23,26 @@
 //! Counters stay vault-keyed (see `FULL_ROOT_SCAN_COUNT`,
 //! `CATALOG_LOAD_COUNTS`, and the settings/resolver counters) so parallel
 //! tests on their own temp vaults never observe each other's reads.
+
+use std::{cell::RefCell, rc::Rc};
+
+use crate::native::agents::capacity::CapacitySnapshot;
+
+thread_local! {
+    static CAPACITY: RefCell<Option<Rc<CapacitySnapshot>>> = const { RefCell::new(None) };
+}
+
+/// Keep both the data and the instant at which we judged its freshness.
+pub(super) fn capacity(
+    load: impl FnOnce() -> CapacitySnapshot,
+) -> Rc<CapacitySnapshot> {
+    if !crate::native::request_scope::is_active() {
+        return Rc::new(load());
+    }
+    CAPACITY.with_borrow_mut(|slot| {
+        Rc::clone(slot.get_or_insert_with(|| Rc::new(load())))
+    })
+}
 
 /// RAII guard for one capture-batch request scope. Clears the per-thread
 /// settings, theme catalog, and resolver-index slots on first entry and
@@ -52,6 +73,7 @@ impl Drop for RequestScope {
 /// outermost entry and drop so one dry-run shares fresh disk facts and
 /// never reuses a previous request's values.
 fn clear() {
+    CAPACITY.set(None);
     crate::native::task_status_hooks::clear_request_settings_cache();
     crate::native::note_tasks::clear_request_gmail_folder();
     crate::native::pomodoro_themes::clear_request_catalog_cache();

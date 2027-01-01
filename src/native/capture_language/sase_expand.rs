@@ -18,7 +18,7 @@ use super::sase_block::{
     cursor_in_sase_block, machine_slot_at, recipe_line_indent, SaseBlockSyntax,
 };
 use super::template;
-use crate::native::config::MachinesPin;
+use crate::native::config::AgentsConfig;
 use crate::native::url_routing::is_url_list_line;
 
 /// Whole-token replacement that inserts an empty `%sase:` recipe on its own
@@ -46,8 +46,8 @@ const SASE_SHORTCUT: &str = "%sa";
 const RECIPE_SIGILS: [char; 4] = ['#', '%', '+', '{'];
 
 /// Whether config offers a choice of machines after `%sase:`.
-fn offers_machines(machines: Option<&MachinesPin>) -> bool {
-    machines.is_some_and(|pin| pin.choices().is_some())
+fn offers_machines(agents: Option<&AgentsConfig>) -> bool {
+    agents.is_some_and(|config| config.machines.choices().is_some())
 }
 
 /// Lexical gate for [`space_sase_recipe`]: `%sase:` plus one glued recipe
@@ -369,7 +369,7 @@ pub(crate) fn prove_sase_directive_expansion(
         return None;
     }
 
-    let opens_machine_menu = offers_machines(options.machines);
+    let opens_machine_menu = offers_machines(options.agents);
     let marker_suffix = if reuse_space || opens_machine_menu {
         ""
     } else {
@@ -538,10 +538,10 @@ fn expand_child_bullet_sase_directive(
 pub(crate) fn space_sase_recipe(
     raw: &str,
     cursor: usize,
-    machines: Option<&MachinesPin>,
+    agents: Option<&AgentsConfig>,
 ) -> Option<DraftRewrite> {
     let colon = glued_sigil_at(raw, cursor)?;
-    if !offers_machines(machines)
+    if !offers_machines(agents)
         || trailing_separator_space(raw, cursor).is_none()
         || template::analyze(raw).directive.is_some()
     {
@@ -556,7 +556,7 @@ pub(crate) fn space_sase_recipe(
     // Prove the marker is a live machine slot, not protected or fenced text.
     let slot = machine_slot_at(&text, colon)?;
     let options = EditorParseOptions {
-        machines,
+        agents,
         ..EditorParseOptions::routing_off()
     };
     parse_for_editor_with(&text, &options)

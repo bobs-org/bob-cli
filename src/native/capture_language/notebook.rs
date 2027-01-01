@@ -4188,7 +4188,7 @@ mod tests {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         let parsed = super::super::parse_for_editor_with(
@@ -4241,7 +4241,7 @@ mod tests {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            machines: None,
+            agents: None,
             sase_blocks: false,
         };
         let parsed =
