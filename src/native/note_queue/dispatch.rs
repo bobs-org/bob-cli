@@ -12,7 +12,7 @@
 //! is. Only the first version of a claim still asks. The agent note is only
 //! ever touched to say where a task that moved is now.
 
-use std::path::Path;
+use std::{fs, path::Path};
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,7 @@ use crate::native::{
     },
     conflict_journal::ChangeRecord,
     conflicts::{note_name, Evidence},
+    idea_notes::home_on_disk,
     note_tasks::{self, BlockIdLookup, NoteTask, NoteTaskScan},
     vault_block_merge::{self, BlockUnit, Excerpt},
     vault_links::NoteIndex,
@@ -499,11 +500,15 @@ fn repoint(
         NoteIndex::from_paths(notes.iter().map(|path| {
             path.strip_prefix(vault).unwrap_or(path).to_path_buf()
         }));
-    let target = bind::link_target(Path::new(&found.path), &index);
+    let path = Path::new(&found.path);
+    let target = bind::link_target(path, &index);
+    let text = fs::read_to_string(vault.join(path)).unwrap_or_default();
+    let home = home_on_disk(vault, path, &text);
+    let parent = bind::link_target(&home, &index);
     let id = found.task.block_id.as_deref().unwrap_or_default();
     retarget(
         agent_text,
-        &format!("[[{target}]]"),
+        &format!("[[{parent}]]"),
         &format!("[[{target}#^{id}]]"),
     )
     .map_err(|damage| {

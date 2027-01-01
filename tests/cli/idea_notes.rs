@@ -2,7 +2,10 @@
 
 use crate::support::*;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::Output,
+};
 
 const AREA: &str = "---\ntype: \"[[area]]\"\n---\n";
 const OWNER: &str = "---\ntype: \"[[project]]\"\nparent: \"[[dev]]\"\n\
@@ -423,6 +426,151 @@ fn a_template_task_that_was_parked_is_not_added_again() {
     );
 }
 
+/// Run a command that reads or writes `vault`, apart from this machine.
+fn run(temp: &TempDir, vault: &Path, args: &[&str]) -> Output {
+    let state = temp.path().join("state");
+    std::fs::create_dir_all(&state).expect("state directory");
+    bob_command()
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("BOB_NOW", "2026-10-11 12:00:00")
+        .env("HOME", temp.path().join("home"))
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", state.join("vault.lock"))
+        .env("BOB_VAULT_SYNC_STATE_FILE", state.join("vault-sync.json"))
+        .env("XDG_STATE_HOME", &state)
+        .output()
+        .expect("run bob")
+}
+
+fn read(vault: &Path, note: &str) -> String {
+    std::fs::read_to_string(vault.join(note)).expect("read note")
+}
+
+/// A pair where only the idea note uses `^kite-plan` and `^Parked`.
+fn paired_vault(temp: &TempDir) -> PathBuf {
+    let owner = format!("{OWNER}\n## Tasks\n\n- [ ] #task Live work ^live\n");
+    let ideas = format!(
+        "{IDEAS}\n## Tasks\n\n- [?] #task Kite plan [p:: 2] ^kite-plan\n\
+         - [?] #task Parked [p:: 3] ^Parked\n"
+    );
+    vault(temp, "vault", &owner, &ideas)
+}
+
+#[test]
+fn capture_keeps_block_ids_unique_across_the_pair() {
+    let temp = TempDir::new("bob-cli-idea-notes-capture-ids");
+    let vault = paired_vault(&temp);
+    let before = (read(&vault, "sase.md"), read(&vault, "sase_ideas.md"));
+    // A typed ID, and a named row, each in a case the note does not use.
+    for draft in ["New work @sase^parked", "New work @sase\n- why ^parked"] {
+        let refused = run(&temp, &vault, &["capture", draft]);
+        assert!(!refused.status.success(), "{}", format_output(&refused));
+        assert!(
+            stderr(&refused).contains("sase_ideas"),
+            "{}",
+            format_output(&refused)
+        );
+    }
+    assert_eq!(
+        (read(&vault, "sase.md"), read(&vault, "sase_ideas.md")),
+        before
+    );
+    let parsed = run(
+        &temp,
+        &vault,
+        &[
+            "capture-parse",
+            "-f",
+            "json",
+            "New work @sase\n- why ^parked",
+        ],
+    );
+    assert_success(&parsed);
+    assert!(
+        stdout(&parsed).contains("^parked is already used in sase_ideas"),
+        "{}",
+        stdout(&parsed)
+    );
+    // The same words in a note outside the pair are free to use it.
+    assert_success(&run(&temp, &vault, &["capture", "New @dev^parked"]));
+}
+
+#[test]
+fn an_id_cannot_be_assigned_when_the_other_note_has_it() {
+    let temp = TempDir::new("bob-cli-idea-notes-task-id");
+    let vault = paired_vault(&temp);
+    let owner = format!("{}- [ ] #task Kite plan\n", read(&vault, "sase.md"));
+    write_file(&vault.join("sase.md"), &owner);
+    let picker = run(
+        &temp,
+        &vault,
+        &[
+            "capture-complete",
+            "-c",
+            "10",
+            "-a",
+            "-f",
+            "json",
+            "@sase+kite",
+        ],
+    );
+    assert_success(&picker);
+    let rows: Value =
+        serde_json::from_str(stdout(&picker).trim()).expect("JSON output");
+    let row = rows["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|row| row["requires_block_id"] == true)
+        .unwrap_or_else(|| panic!("no task without an ID: {rows}"));
+    assert_eq!(row["block_id_suggestions"][0], "kite-plan-2", "{row}");
+
+    let task = row["ref"].as_str().expect("task ref");
+    let assign = |id: &str| {
+        run(
+            &temp,
+            &vault,
+            &["capture-task-id", "-r", "sase", "-t", task, "-i", id],
+        )
+    };
+    let refused = assign("kite-plan");
+    assert!(!refused.status.success(), "{}", format_output(&refused));
+    assert!(
+        stderr(&refused).contains("already exists in sase_ideas.md"),
+        "{}",
+        format_output(&refused)
+    );
+    assert_eq!(read(&vault, "sase.md"), owner);
+    assert_success(&assign("kite-plan-2"));
+}
+
+#[test]
+fn a_hand_move_into_an_idea_note_names_its_owner() {
+    let temp = TempDir::new("bob-cli-idea-notes-move");
+    let vault = paired_vault(&temp);
+    let before = read(&vault, "sase.md");
+    let into = ["task", "move", "-o", "sase", "sase_ideas", "-b", "live"];
+    let refused = run(&temp, &vault, &into);
+    assert!(!refused.status.success(), "{}", format_output(&refused));
+    assert!(
+        stderr(&refused).contains("use its owner @sase"),
+        "{}",
+        format_output(&refused)
+    );
+    assert_eq!(read(&vault, "sase.md"), before);
+
+    // Without an owner to name, it still says what the note is.
+    let orphan = read(&vault, "sase_ideas.md").replace("[[sase]]", "[[gone]]");
+    write_file(&vault.join("sase_ideas.md"), &orphan);
+    let refused = run(&temp, &vault, &into);
+    assert!(
+        stderr(&refused).contains("choose an area or project"),
+        "{}",
+        format_output(&refused)
+    );
+}
+
 #[test]
 fn a_bank_task_cannot_start_in_an_idea_note() {
     let pair = Pair::parked();
@@ -433,4 +581,94 @@ fn a_bank_task_cannot_start_in_an_idea_note() {
         text.contains("sase_ideas holds parked tasks; use @sase"),
         "{text}"
     );
+}
+
+#[test]
+fn a_moved_task_gets_an_id_that_is_free_in_the_pair() {
+    let temp = TempDir::new("bob-cli-idea-notes-move-ids");
+    let vault = paired_vault(&temp);
+    write_file(
+        &vault.join("dev.md"),
+        &format!("{AREA}\n## Tasks\n\n- [ ] #task Other kite ^kite-plan\n"),
+    );
+    write_file(&vault.join("log.md"), "See [[dev#^kite-plan]].\n");
+    let moved = run(
+        &temp,
+        &vault,
+        &["task", "move", "-o", "dev", "sase", "-b", "kite-plan"],
+    );
+    assert_success(&moved);
+    assert!(read(&vault, "sase.md").contains("Other kite"));
+    assert!(read(&vault, "sase.md").contains("^kite-plan-1"));
+    assert_eq!(read(&vault, "log.md"), "See [[sase#^kite-plan-1]].\n");
+
+    // A task that only crosses the pair keeps its ID.
+    let moved = run(
+        &temp,
+        &vault,
+        &["task", "move", "-o", "sase_ideas", "sase", "-b", "Parked"],
+    );
+    assert_success(&moved);
+    assert!(
+        read(&vault, "sase.md").contains("^Parked\n"),
+        "{}",
+        read(&vault, "sase.md")
+    );
+}
+
+#[test]
+fn a_merge_finds_tasks_in_an_idea_note() {
+    let temp = TempDir::new("bob-cli-idea-notes-merge");
+    let vault = paired_vault(&temp);
+    let merged = run(
+        &temp,
+        &vault,
+        &[
+            "task",
+            "merge",
+            "-o",
+            "-i",
+            "sase_ideas:kite-plan",
+            "sase:live",
+        ],
+    );
+    assert_success(&merged);
+    let ideas = read(&vault, "sase_ideas.md");
+    assert!(ideas.contains("Live work"), "{ideas}");
+    assert!(read(&vault, "sase.md").contains("- [-] #task Live work"));
+}
+
+#[test]
+fn an_agent_on_a_parked_task_belongs_to_the_owner() {
+    let temp = TempDir::new("bob-cli-idea-notes-agents");
+    let vault = paired_vault(&temp);
+    let bound = run(
+        &temp,
+        &vault,
+        &["agents", "bind", "-t", "sase_ideas:kite-plan", "-a", "k3"],
+    );
+    assert_success(&bound);
+    let note = read(&vault, "agents/2026/k3.md");
+    assert!(note.contains("parent: \"[[sase]]\""), "{note}");
+    assert!(
+        note.contains("task: \"[[sase_ideas#^kite-plan]]\""),
+        "{note}"
+    );
+}
+
+#[test]
+fn closed_tasks_in_an_idea_note_are_not_archived_from_there() {
+    let temp = TempDir::new("bob-cli-idea-notes-archive");
+    let vault = paired_vault(&temp);
+    let done = "- [x] #task Old [completion:: 2026-09-01]";
+    let owner = format!("{}{done} ^old\n", read(&vault, "sase.md"));
+    let ideas = format!("{}{done} ^older\n", read(&vault, "sase_ideas.md"));
+    write_file(&vault.join("sase.md"), &owner);
+    write_file(&vault.join("sase_ideas.md"), &ideas);
+    let archived = run(&temp, &vault, &["task", "archive", "-t", "1"]);
+    assert_success(&archived);
+    // The owner shows that this run does archive.
+    assert!(read(&vault, "done/sase_done.md").contains("^old\n"));
+    assert_eq!(read(&vault, "sase_ideas.md"), ideas);
+    assert!(!vault.join("done/sase_ideas_done.md").exists());
 }

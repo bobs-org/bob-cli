@@ -2124,6 +2124,7 @@ fn plan_pomodoro_recurring_close(
         .strip_prefix(bob_dir)
         .unwrap_or(note_path)
         .to_path_buf();
+    used.extend(done::partner_ids_on_disk(bob_dir, &relative, contents));
     let archive_relative =
         done::done_tasks_archive_path(contents).or_else(|| {
             crate::native::collect_done::pair::canonical_archive_path(&relative)

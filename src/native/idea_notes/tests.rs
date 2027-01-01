@@ -55,6 +55,35 @@ impl PairSource for TextPairs<'_> {
     }
 }
 
+/// The partner lookups must agree with the two one-way ones.
+fn check_partners(case: &Case, vault: &Path) {
+    for (note, text) in &case.notes {
+        let expected = case
+            .owners
+            .get(note)
+            .map(|owner| (owner.clone(), true))
+            .or_else(|| Some((case.idea_notes.get(note)?.clone(), false)));
+        let label = format!("{}: partner of {}", case.id, note.display());
+        let found = partner_in_notes(
+            note,
+            text,
+            || NoteIndex::from_paths(case.notes.keys().cloned()),
+            |path| case.notes.get(path).map(String::as_str),
+        );
+        let on_disk = partner_on_disk(vault, note, text);
+        for found in [found, on_disk] {
+            if let Some(partner) = &found {
+                assert_eq!(
+                    partner.contents, case.notes[&partner.path],
+                    "{label}"
+                );
+            }
+            let found = found.map(|found| (found.path, found.is_owner));
+            assert_eq!(found, expected, "{label}");
+        }
+    }
+}
+
 fn check(case: &Case, source: &impl PairSource, backend: &str) {
     let label = format!("{} {} ({backend})", case.id, case.name);
     for (note, text) in &case.notes {
@@ -114,6 +143,7 @@ fn shared_vectors_match_text_and_disk() {
         }
         let links = VaultLinkResolver::new(vault.path());
         check(case, &DiskPairs::new(vault.path(), &links), "disk");
+        check_partners(case, vault.path());
     }
 }
 

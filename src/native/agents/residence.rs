@@ -1,13 +1,13 @@
 //! Bound tasks drag their agent notes along when they move.
 //!
-//! An agent note's frontmatter `parent` and `task` links name the bound
-//! task's residence. `bob task move` (and capture routing, which shares the
-//! engine) repairs body links vault-wide but treats frontmatter as data, so
-//! this rule re-points every agent note linked from a moved task's own line
-//! or from an entry of its Agent Log, in the same write batch, the way a
-//! moved reading task drags its reference note's `parent:`
-//! (`ref_residence`). It never refuses a move: a missing or damaged agent
-//! note stays a warning.
+//! An agent note's frontmatter `parent` and `task` links name the bound task's
+//! residence. `bob task move` (and capture routing, which shares the engine)
+//! repairs body links vault-wide but treats frontmatter as data, so this rule
+//! re-points every agent note linked from a moved task's own line or from an
+//! entry of its Agent Log, in the same write batch, the way a moved reading
+//! task drags its reference note's `parent:` (`ref_residence`). A task that
+//! moves into an idea note keeps its owner as the agent note's `parent`. The
+//! rule never refuses a move: a missing or damaged agent note stays a warning.
 //!
 //! A log entry is text that anybody can type. So it moves only an agent note
 //! that is logged and named the task before the move.
@@ -21,7 +21,10 @@ use super::{
     links::{agent_link_spans, configured_folder, parse_task_link},
     note::{parse_note, retarget},
 };
-use crate::native::{agent_log, walks::agents::is_agent_note};
+use crate::native::{
+    agent_log, idea_notes::partner_in_notes, vault_links::NoteIndex,
+    walks::agents::is_agent_note,
+};
 
 /// One moved task: where it was, its destination note, one-based landing line,
 /// and the block ID it carries there.
@@ -86,7 +89,13 @@ pub(crate) fn plan_agent_residence_in(
             continue;
         }
         let target = link_target(&task.dest_path, snapshot_notes, postimages);
-        let parent = format!("[[{target}]]");
+        // A parked task is still its owner's, so only the task link names the
+        // idea note.
+        let parent = match owner_of(&task.dest_path, contents, snapshot_notes) {
+            Some(owner) => link_target(&owner, snapshot_notes, postimages),
+            None => target.clone(),
+        };
+        let parent = format!("[[{parent}]]");
         let task_link = format!("[[{target}#^{}]]", task.block_id);
         let notes = linked
             .into_iter()
@@ -149,6 +158,22 @@ fn is_name_of(target: &str, path: &Path) -> bool {
     let stem = path.file_name().and_then(|stem| stem.to_str());
     Path::new(target) == path
         || stem.is_some_and(|stem| stem.eq_ignore_ascii_case(target))
+}
+
+/// The owner of the idea note at `path`. `None` for any other note.
+fn owner_of(
+    path: &Path,
+    contents: &str,
+    notes: &BTreeMap<PathBuf, String>,
+) -> Option<PathBuf> {
+    partner_in_notes(
+        path,
+        contents,
+        || NoteIndex::from_paths(notes.keys().cloned()),
+        |note| notes.get(note).map(String::as_str),
+    )
+    .filter(|partner| partner.is_owner)
+    .map(|owner| owner.path)
 }
 
 /// The shortest link target for `path`: its basename when no other note
@@ -253,6 +278,39 @@ mod tests {
             "agents",
         );
         assert_eq!(postimages, before);
+    }
+
+    #[test]
+    fn a_task_moved_into_an_idea_note_keeps_its_owner_as_parent() {
+        let mut snapshot = notes();
+        snapshot.insert(
+            PathBuf::from("work.md"),
+            "---\ntype: \"[[area]]\"\n---\n".to_owned(),
+        );
+        let ideas = PathBuf::from("work_ideas.md");
+        let mut postimages = BTreeMap::from([(
+            ideas.clone(),
+            "---\nparent: \"[[work]]\"\ntype: \"[[idea_note]]\"\n---\n\
+             - [?] #task Fix it [[agents/2026/k3|🤖 k3]] ^fix\n"
+                .to_owned(),
+        )]);
+        let warnings = plan_agent_residence_in(
+            &snapshot,
+            &mut postimages,
+            &[MovedBoundTask {
+                source_path: PathBuf::from("work.md"),
+                old_block_id: "fix".to_owned(),
+                dest_path: ideas,
+                dest_line: 5,
+                block_id: "fix".to_owned(),
+            }],
+            "agents",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            postimages[Path::new("agents/2026/k3.md")],
+            NOTE.replace("[[work#^fix]]", "[[work_ideas#^fix]]")
+        );
     }
 
     #[test]

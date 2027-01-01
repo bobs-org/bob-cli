@@ -811,6 +811,7 @@ fn parent_failure(error: ParentError) -> Failure {
         ParentError::Terminal { .. } => ("terminal_project", Vec::new()),
         ParentError::NotParent { .. }
         | ParentError::Notebook { .. }
+        | ParentError::IdeaNote { .. }
         | ParentError::Album { .. } => ("not_a_parent", Vec::new()),
     };
     Failure::new(

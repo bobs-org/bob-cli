@@ -523,15 +523,11 @@ fn mint_dependent_id(
         return Ok(None);
     };
     let mut reservations =
-        if crate::native::task_complete::is_recurring_task_line(line) {
-            crate::native::collect_done::BlockIdReservations::from_notes(
-                staged
-                    .iter()
-                    .map(|(path, text)| (path.as_path(), text.as_str())),
-            )
-        } else {
-            Default::default()
-        };
+        crate::native::collect_done::BlockIdReservations::from_notes(
+            staged
+                .iter()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        );
     let minted = capture_block_ids::mint_for_task_line(
         &title,
         line,

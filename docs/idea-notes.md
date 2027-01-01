@@ -8,10 +8,11 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 `sase` task.
 
 **What works today.** Bob recognizes idea notes, knows whose tasks they hold,
-finds a task by its owner's name wherever it sits, and blocks and recovers those
-tasks with their project. Nothing moves a task into one yet, no command turns
-the feature on, and the pickers do not list its tasks yet. The sections below
-marked *Not built yet* fix the rules that work will follow.
+finds a task by its owner's name wherever it sits, blocks and recovers those
+tasks with their project, and keeps block IDs unique across the pair. Nothing
+moves a task into one yet, no command turns the feature on, and the pickers do
+not list its tasks yet. The sections below marked *Not built yet* fix the rules
+that work will follow.
 
 ## The two links
 
@@ -103,6 +104,39 @@ An area has no `^prj`, so it never blocks its idea note.
 *Not built yet in `bob`:* finishing or canceling a project still looks only at
 the main note. Parked tasks do not stop it from offering to finish the project,
 and they are not canceled with it.
+
+## Block IDs
+
+The two notes of a pair share one set of block IDs, because a task keeps its ID
+when it moves between them. Case does not matter, as everywhere else.
+
+- **New IDs:** an ID that Bob makes or suggests is free in both notes. That
+  covers capture, agents, splits, dependency and relation links, reading tasks,
+  Google Keep, and the next turn of a recurring task.
+- **Typed IDs:** capture and `bob capture-task-id` refuse an ID that the other
+  note uses, and name that note.
+- **Arriving tasks:** a task that moves, splits, or is sent back into one note
+  of a pair takes a free name when either note has its ID. A task that only
+  crosses the pair keeps its ID.
+- **Archive:** closed tasks go home before they are archived, so an idea note
+  reserves the IDs in its owner's archive.
+
+Going from the owner follows its key. Without the key, new IDs in the owner
+avoid only its own. IDs in the idea note still avoid the owner's.
+
+## What works on an idea note
+
+| Action | In an idea note |
+| --- | --- |
+| [Merge](task-merge.md) a task into one there, or from there | Works as in an area or project |
+| [Put back](conflicts.md) a task that a sync set aside | Works. It goes under `## Tasks` when its old place is gone |
+| Status lanes and counts | None. The groups are by priority |
+| [Archive](task-archive.md) closed tasks | Skipped. They go home first |
+| [`bob task move`](task-move.md) into it | Refused. The message names the owner |
+| [`bob ref reparent`](ref.md) to it, or any other parent choice | Refused. The message names the owner |
+
+An [agent note](agents.md)'s `parent:` is always the owner. Only its `task:`
+link names the idea note.
 
 ## Pair problems
 

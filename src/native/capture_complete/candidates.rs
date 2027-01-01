@@ -25,8 +25,9 @@ use crate::native::{
         EditorItemParse, ProjectTaskMoveDetail, RelationDirection,
         RelationEntry, RouteScopeKind, SpanKind,
     },
-    capture_link_tasks, capture_targets, capture_tasks, config, note_catalog,
-    note_tasks, pomodoro, project_dependencies,
+    capture_link_tasks, capture_targets, capture_tasks,
+    collect_done::partner_ids_on_disk,
+    config, note_catalog, note_tasks, pomodoro, project_dependencies,
     relation_labels::{
         label_description, load_prefs, relation_label_key, Catalog,
         HiddenFilter, Standing,
@@ -1404,6 +1405,11 @@ pub(super) fn task_candidates(
         capture_block_ids::collect_used(&contents, &settings)
             .into_iter()
             .map(|entry| entry.id)
+            .chain(partner_ids_on_disk(
+                bob_dir,
+                Path::new(&capture::route_label(route)),
+                &contents,
+            ))
             .collect();
     let agents = task_agent_ids::shared(bob_dir);
     let agents_config = current_agents_config();
@@ -1645,8 +1651,13 @@ pub(super) fn project_task_move_candidates(
     let scan = note_tasks::scan(&contents, &settings);
     let roots = task_move::movable_roots(Path::new(&parent), &contents);
     let used_ids = capture_block_ids::collect_used(&contents, &settings);
-    let used: HashSet<&str> =
-        used_ids.iter().map(|entry| entry.id.as_str()).collect();
+    let partner_ids =
+        partner_ids_on_disk(bob_dir, Path::new(&parent), &contents);
+    let used: HashSet<&str> = used_ids
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .chain(partner_ids.iter().map(String::as_str))
+        .collect();
     let ledger = capture_active_tasks::read_ledger(
         &pomodoro::day_file_for(bob_dir),
         &mut warnings,

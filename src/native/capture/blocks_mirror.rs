@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::*;
 use crate::native::{
+    block_ids_in_use::BlockIdsInUse,
     capture_block_ids::mint_for_task_line,
     collect_done::block_ids_in_markdown,
     task_dependencies::{
@@ -271,6 +272,11 @@ pub(super) fn mint_staged_block_id(
     let mut used: BTreeSet<String> =
         block_ids_in_markdown(&base).into_iter().collect();
     used.extend(ctx.block_reservations_for(dep_relative));
+    if let Some(partner) = planner.partner_of(ctx.bob_dir(), absolute, &base) {
+        let ids = BlockIdsInUse::in_note(&partner.contents);
+        used.extend(ids.folded_ids().map(str::to_string));
+        used.extend(ctx.block_reservations_for(&partner.path));
+    }
     let used_refs: HashSet<&str> = used.iter().map(String::as_str).collect();
     let description = note_tasks::clean_description(
         &task_description_of(task_line),

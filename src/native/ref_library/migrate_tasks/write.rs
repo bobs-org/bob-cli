@@ -679,6 +679,11 @@ fn insert_follow_up(
         let taken: std::collections::BTreeSet<String> =
             crate::native::collect_done::block_ids_in_markdown(&contents)
                 .into_iter()
+                .chain(crate::native::collect_done::partner_ids_on_disk(
+                    bob_dir,
+                    dest_abs.strip_prefix(bob_dir).unwrap_or(dest_abs),
+                    &contents,
+                ))
                 .collect();
         if taken.contains(&existing) {
             let fresh = crate::native::ref_tasks::allocate_unique_block_id(

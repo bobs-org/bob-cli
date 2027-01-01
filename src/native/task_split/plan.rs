@@ -24,6 +24,7 @@ use crate::native::{
         trailing_block_id_in_line, vault_relative_link_target,
         MovedBlockTarget, MovedBlockTargets,
     },
+    idea_notes::partner_in_notes,
     markdown::MarkdownIndex,
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTaskSettings},
@@ -34,8 +35,8 @@ use crate::native::{
     task_move::{
         transplant::{
             carry_between_notes, live_block_ids, rebase_fragment,
-            rename_fragments, NoteToNote, OwnedRepairError, RenameRecord,
-            RepairedFile,
+            remove_line_ranges, rename_fragments, LineRange, NoteToNote,
+            OwnedRepairError, RenameRecord, RepairedFile,
         },
         IdCollisionPolicy, VaultSnapshot,
     },
@@ -307,10 +308,29 @@ pub(crate) fn plan_task_split(
         .collect();
     refuse_duplicate_ids(&source_in_use, &branches)?;
 
+    let note_index = || NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let dest_in_use = if destination_is_source {
-        source_in_use.clone()
+        let partner =
+            partner_in_notes(&request.owner_path, source, note_index, |path| {
+                snapshot.notes.get(path).map(String::as_str)
+            });
+        source_in_use.clone().with_partner(partner)
     } else {
-        BlockIdsInUse::in_note(&destination_before)
+        // A promoted row keeps its ID when it crosses to the other note of
+        // its pair.
+        let promoted: Vec<LineRange> = branches
+            .iter()
+            .map(|branch| LineRange {
+                start: *branch.start(),
+                end: branch.end() + 1,
+            })
+            .collect();
+        snapshot.ids_in_use(
+            note_index,
+            &destination_path,
+            &destination_before,
+            (&request.owner_path, &remove_line_ranges(source, &promoted)),
+        )
     };
     // A minted ID must be free where it lands, and must not take the name
     // of a row that travels there with it.

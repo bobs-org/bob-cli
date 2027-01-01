@@ -3,12 +3,19 @@ use super::*;
 use crate::native::block_ids_in_use::BlockIdsInUse;
 
 pub(super) fn reject_duplicate_block_id(
-    markdown: &str,
+    in_use: &BlockIdsInUse,
     block_id: &str,
     target: &Path,
 ) -> Result<(), CaptureError> {
-    if let Some(existing) = BlockIdsInUse::in_note(markdown).first_row(block_id)
-    {
+    if let Some(partner) = in_use.partner_with(block_id) {
+        return Err(CaptureError::io(format!(
+            "block ID ^{block_id} already exists in {}, which shares its IDs \
+             with {}; use another ID",
+            partner.display(),
+            target.display()
+        )));
+    }
+    if let Some(existing) = in_use.first_row(block_id) {
         // Teach the caret Go To: dropping the task text opens the
         // existing block instead of minting. The route is the target's
         // file stem, matching how minting resolved it, and the ID is

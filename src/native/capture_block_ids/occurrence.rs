@@ -112,15 +112,19 @@ pub(crate) fn mint_for_task_line(
     contents: &str,
     reservations: &mut BlockIdReservations<'_>,
 ) -> Result<String, String> {
+    let partner = reservations.partner_ids(relative, contents);
+    let mut combined = used.clone();
+    combined.extend(partner.iter().map(String::as_str));
     if !task_complete::is_recurring_task_line(line) {
-        return Ok(mint_block_id(description, used));
+        let id = mint_block_id(description, &combined);
+        reservations.note_minted(relative, &id);
+        return Ok(id);
     }
     let date = occurrence_date(line).ok_or_else(|| format!(
         "recurring_undated: cannot mint a block ID for {description:?} in {} without a due, scheduled, or start date",
         relative.display()
     ))?;
     let taken = reservations.for_note(relative, contents)?;
-    let mut combined = used.clone();
     combined.extend(taken.iter().map(String::as_str));
     // Some callers already supply a clean title, while others retain
     // Tasks metadata. Never take stem words from the recurrence rule.
@@ -131,9 +135,9 @@ pub(crate) fn mint_for_task_line(
     } else {
         description.to_owned()
     };
-    Ok(super::mint_occurrence_block_id(
-        &title, None, date, &combined,
-    ))
+    let id = super::mint_occurrence_block_id(&title, None, date, &combined);
+    reservations.note_minted(relative, &id);
+    Ok(id)
 }
 
 #[cfg(test)]

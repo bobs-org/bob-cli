@@ -360,14 +360,44 @@ fn a_row_id_is_checked_where_the_task_is() {
         "{report}"
     );
 
-    // `^live` is in the owner only, so the idea note is free to use it.
-    let free = "@sase+wash-car\n- [ ] Rinse ^live";
+    // `^live` is in the owner only, but a task keeps its ID when it moves
+    // between the two notes, so neither may use the other's.
+    let owners = "@sase+wash-car\n- [ ] Rinse ^live";
+    let message = fixture.refuse(&["--", owners], "block_id_in_use");
+    assert!(
+        message.contains("^live is already used in sase;"),
+        "{message}"
+    );
+
+    let free = "@sase+wash-car\n- [ ] Rinse ^suds";
     let output = fixture.bob(&["capture-parse", "-f", "json", "--", free]);
     assert_eq!(json(&output)["diagnostics"], serde_json::json!([]));
     fixture.ok(free);
     let ideas = fixture.read("sase_ideas.md");
     let row = ideas.lines().find(|line| line.contains("Rinse"));
-    assert!(row.is_some_and(|row| row.ends_with(" ^live")), "{ideas}");
+    assert!(row.is_some_and(|row| row.ends_with(" ^suds")), "{ideas}");
+}
+
+/// One draft that writes the same new ID into both notes of the pair.
+#[test]
+fn a_draft_cannot_use_one_new_id_in_both_notes() {
+    let fixture = Fixture::new();
+    for draft in [
+        "@sase+live\n- [ ] Dry ^suds\n\n@sase+wash-car\n- [ ] Rinse ^Suds",
+        "@sase+wash-car\n- [ ] Rinse ^suds\n\n@sase+live\n- [ ] Dry ^Suds",
+    ] {
+        let message = fixture.refuse(&["--", draft], "block_id_in_use");
+        let expected = "^Suds is already used on line 2";
+        assert!(message.contains(expected), "{message}");
+        let output = fixture.bob(&["capture-parse", "-f", "json", "--", draft]);
+        let report = json(&output);
+        let found = report["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(found.len(), 1, "{report}");
+        let message = found[0]["message"].as_str().expect("message");
+        assert!(message.contains(expected), "{message}");
+    }
+    let task = "New work @sase^suds\n\n@sase+wash-car\n- [ ] Rinse ^suds";
+    fixture.refuse(&["--", task], "block_id_in_use");
 }
 
 #[test]

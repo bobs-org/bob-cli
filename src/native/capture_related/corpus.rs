@@ -264,7 +264,7 @@ pub(super) fn discover_in(
 
 #[allow(clippy::too_many_arguments)]
 fn collect_from_note(
-    _bob_dir: &Path,
+    bob_dir: &Path,
     relative: &str,
     absolute: &Path,
     contents: &str,
@@ -289,6 +289,11 @@ fn collect_from_note(
         .tasks()
         .iter()
         .filter_map(|task| task.block_id.clone())
+        .chain(collect_done::partner_ids_on_disk(
+            bob_dir,
+            Path::new(relative),
+            contents,
+        ))
         .collect::<Vec<_>>();
     let lines: Vec<&str> = contents.lines().collect();
     let left_out = exclude

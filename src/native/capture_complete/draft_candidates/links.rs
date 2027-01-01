@@ -171,6 +171,11 @@ impl<'a> LinkScope<'a> {
         if self.vault_ids(note).any(|used| same_block_id(used, id)) {
             return Err(already_used(id, note));
         }
+        if let Some(partner) = self.discovered.partners.get(note)
+            && self.vault_ids(partner).any(|used| same_block_id(used, id))
+        {
+            return Err(already_used(id, partner));
+        }
         if self.discovered.used_block_ids.contains_key(note) {
             return match self.discovered.quoted_block_ids.get(note) {
                 Some(None) => Err(format!(
@@ -307,6 +312,9 @@ impl<'a> LinkScope<'a> {
         let mut avoided = self.named.clone();
         avoided.extend(parsed.items.iter().flat_map(authored_anchors));
         avoided.extend(self.vault_ids(note).cloned());
+        if let Some(partner) = self.discovered.partners.get(note) {
+            avoided.extend(self.vault_ids(partner).cloned());
+        }
         for step in self.moves.iter().filter(|step| step.to == note) {
             avoided.extend(self.vault_ids(&step.from).cloned());
         }

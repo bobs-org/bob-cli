@@ -307,6 +307,9 @@ pub(super) fn classify_source(
 /// Same rule — area/project frontmatter, not a canonical daily note, not
 /// today's day file — with the daily comparison answered from the captured
 /// canonical identity instead of a fresh filesystem canonicalization.
+///
+/// An idea note is not eligible. Its closed tasks go home first and are
+/// archived from there.
 fn grouping_eligible_for(
     relative_path: &Path,
     snapshot: &InputSnapshot,

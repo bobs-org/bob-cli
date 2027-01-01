@@ -481,6 +481,7 @@ pub(super) enum NoteKind {
 }
 
 impl NoteKind {
+    /// Lanes are for live work, so an idea note is never grouped into them.
     pub(super) fn is_area_or_project(self) -> bool {
         matches!(self, Self::Area | Self::Project)
     }

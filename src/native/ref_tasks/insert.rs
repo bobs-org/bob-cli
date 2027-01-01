@@ -31,6 +31,7 @@ use crate::native::capture::{
 use crate::native::collect_done::{
     trailing_block_id_in_line, used_block_ids, ArchivePairIndex,
 };
+use crate::native::idea_notes::partner_on_disk;
 use crate::native::note_queue::Queue;
 use crate::native::task_settle::SettleContext;
 
@@ -173,10 +174,15 @@ pub(crate) fn promised_ids(
     let Ok(relative) = destination.strip_prefix(bob_dir) else {
         return Ok(BTreeSet::new());
     };
-    let relative = relative.to_string_lossy().replace('\\', "/");
-    Ok(Queue::read(bob_dir)
-        .map_err(|error| format!("cannot read the note queue: {error}"))?
-        .promised_ids(&relative, None))
+    let slashes = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let queue = Queue::read(bob_dir)
+        .map_err(|error| format!("cannot read the note queue: {error}"))?;
+    let mut promised = queue.promised_ids(&slashes(relative), None);
+    let contents = read_destination(destination)?.unwrap_or_default();
+    if let Some(partner) = partner_on_disk(bob_dir, relative, &contents) {
+        promised.extend(queue.promised_ids(&slashes(&partner.path), None));
+    }
+    Ok(promised)
 }
 
 /// The ID a reading task gets in `destination` as given: the preferred one or

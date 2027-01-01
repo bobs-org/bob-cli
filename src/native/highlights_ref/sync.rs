@@ -1786,56 +1786,15 @@ fn preview_taken_for_destination(
             )));
         }
     };
-    taken.extend(crate::native::collect_done::block_ids_in_markdown(
-        &dest_contents,
-    ));
-    let Ok(relative) = destination.strip_prefix(bob_dir) else {
-        return Ok(taken);
-    };
-    let (archive_rel, required) = match pairs.for_source(relative) {
-        crate::native::collect_done::SourceLookup::Bound(pair) => {
-            (Some(pair.archive), true)
-        }
-        crate::native::collect_done::SourceLookup::Missing {
-            canonical_archive,
-        } => (canonical_archive, false),
-        crate::native::collect_done::SourceLookup::Refused {
-            reason,
-            related,
-            ..
-        } => {
-            return Err(CommandError::new(format!(
-                "refusing to reserve archive IDs for {}: {reason} ({})",
-                destination.display(),
-                related
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )));
-        }
-    };
-    if let Some(archive_rel) = archive_rel {
-        let archive_path = bob_dir.join(&archive_rel);
-        let archive_contents = match fs::read_to_string(&archive_path) {
-            Ok(contents) => contents,
-            Err(error)
-                if !required
-                    && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                return Ok(taken);
-            }
-            Err(error) => {
-                return Err(CommandError::new(format!(
-                    "read {} for archive ID reservation: {error}",
-                    archive_path.display()
-                )));
-            }
-        };
-        taken.extend(crate::native::collect_done::block_ids_in_markdown(
-            &archive_contents,
-        ));
-    }
+    taken.extend(
+        crate::native::collect_done::used_block_ids(
+            bob_dir,
+            destination,
+            &dest_contents,
+            pairs,
+        )
+        .map_err(CommandError::new)?,
+    );
     Ok(taken)
 }
 

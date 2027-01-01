@@ -193,8 +193,18 @@ pub(in crate::native) fn complete(
     is_whole(&joined).then_some(joined)
 }
 
-/// Whether new tasks are filed in this note, and grouped by status there.
+/// Whether a task that is put back can be filed in this note when its old
+/// place is gone: an area, a project, or an idea note.
 pub(in crate::native) fn is_task_home(text: &str) -> bool {
+    is_grouped_by_status(text)
+        || projects::parse_frontmatter(text).is_some_and(|frontmatter| {
+            projects::frontmatter_is_idea_note(&frontmatter)
+        })
+}
+
+/// Whether Bob groups the tasks of this note by status. An idea note groups
+/// its tasks by priority, and only the mover does that.
+fn is_grouped_by_status(text: &str) -> bool {
     projects::parse_frontmatter(text).is_some_and(|frontmatter| {
         projects::frontmatter_is_area(&frontmatter)
             || projects::frontmatter_is_project(&frontmatter)
@@ -213,7 +223,7 @@ pub(in crate::native) fn refresh_groups(
     let has_counts = after
         .lines()
         .any(|line| task_status_groups::is_badge_row(line.trim_end()));
-    if !has_counts && !is_task_home(&after) {
+    if !has_counts && !is_grouped_by_status(&after) {
         return after;
     }
     let was_grouped = regrouping(before, settings).is_none();
@@ -573,6 +583,18 @@ mod tests {
         assert!(grouped.contains("🔵 1 next/wip"), "{grouped}");
         let without = take_out(&grouped, &block(&grouped, "Water"));
         assert_eq!(refresh_groups(&grouped, without, &settings()), empty);
+    }
+
+    #[test]
+    fn an_idea_note_takes_a_task_back_and_is_never_grouped() {
+        let ideas = "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n\
+            \n## Tasks\n\n### P2\n\n- [?] #task Kite [p:: 2] ^kite\n";
+        assert!(is_task_home(ideas));
+        let (with, _) = crate::native::capture::insert_task_line(
+            ideas,
+            "- [*] #task Water ^water",
+        );
+        assert_eq!(refresh_groups(ideas, with.clone(), &settings()), with);
     }
 
     #[test]

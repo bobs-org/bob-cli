@@ -440,6 +440,10 @@ impl DependencyContext {
         self.closing_intents.insert((path, block), effect);
     }
 
+    pub(super) fn bob_dir(&self) -> &Path {
+        &self.bob_dir
+    }
+
     /// Remember a minted dependent `^block-id` so later mints in the
     /// same batch cannot collide with it.
     pub(super) fn reserve_block_id(&mut self, note: PathBuf, id: String) {

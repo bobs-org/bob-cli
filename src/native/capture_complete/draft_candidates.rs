@@ -8,10 +8,7 @@
 //! unnamed task: a relationship modifier (`&^id`), and a plain block link for
 //! `((`, whose address [`links`] works out.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 mod links;
 
@@ -29,6 +26,7 @@ use super::{
 use crate::native::{
     block_links::LiveProse,
     capture, capture_block_ids,
+    capture_dependency_tasks::DependencyTaskResult,
     capture_language::{
         self,
         draft_refs::{
@@ -91,9 +89,9 @@ pub(super) struct DraftRequest<'a> {
     pub(super) cursor: usize,
     pub(super) field: &'a CompletionField,
     pub(super) options: &'a EditorParseOptions<'a>,
-    /// Block IDs by note, from the vault discovery the same picker made.
+    /// The vault discovery the same picker made, for the block IDs by note.
     /// Absent for `&^` queries, which deliberately do no vault discovery.
-    pub(super) used_block_ids: Option<&'a HashMap<String, Vec<String>>>,
+    pub(super) inventory: Option<&'a DependencyTaskResult>,
     /// Whether a row may carry two edits.
     pub(super) allow_splices: bool,
 }
@@ -284,7 +282,7 @@ pub(super) fn shell_rows(
             cursor,
             field,
             options: &EditorParseOptions::routing_off(),
-            used_block_ids: None,
+            inventory: None,
             allow_splices: false,
         },
     )
@@ -810,11 +808,22 @@ impl Picker<'_> {
             used.extend(scope.avoided(&target.note(), &self.draft.parsed));
         }
         let mut take_note = |route: &str| {
-            let ids = self
-                .request
-                .used_block_ids
-                .and_then(|ids| ids.get(&capture::route_label(route)));
-            used.extend(ids.into_iter().flatten().cloned());
+            let Some(inventory) = self.request.inventory else {
+                return;
+            };
+            let note = capture::route_label(route);
+            let own = inventory.used_block_ids.get(&note);
+            used.extend(own.into_iter().flatten().cloned());
+            let partner = inventory
+                .partners
+                .get(&note)
+                .and_then(|partner| inventory.used_block_ids.get(partner));
+            used.extend(
+                partner
+                    .into_iter()
+                    .flatten()
+                    .map(|id| id.to_ascii_lowercase()),
+            );
         };
         take_note(note);
         // A moved task brings the IDs inside its block along.

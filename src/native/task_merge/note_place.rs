@@ -32,8 +32,9 @@ use super::{
         pomodoro_homes::{HomeResolver, IndexedHomeSource},
         projects::{
             self, frontmatter_is_album, frontmatter_is_area,
-            frontmatter_is_notebook, frontmatter_is_project,
-            frontmatter_is_prose, frontmatter_type_names,
+            frontmatter_is_idea_note, frontmatter_is_notebook,
+            frontmatter_is_project, frontmatter_is_prose,
+            frontmatter_type_names,
         },
         records::{
             area::AreaLookup,
@@ -218,8 +219,9 @@ pub(crate) fn record_album_folder(
     }
 }
 
-/// Whether `contents` is an area or project. A bare `> @note` moves tasks
-/// into one of those and merges them into any other note.
+/// Whether `contents` is an area, a project, or an idea note. A bare
+/// `> @note` moves tasks into one of those and merges them into any other
+/// note. The move then refuses an idea note and names its owner.
 pub(crate) fn note_holds_tasks(contents: &str) -> bool {
     holds_tasks(contents)
 }
@@ -1006,10 +1008,13 @@ fn describe_note(path: &Path, contents: &str) -> String {
     }
 }
 
+/// Whether a merge may find or add a task in this note: an area, a project, or
+/// the idea note that holds their parked tasks.
 pub(super) fn holds_tasks(contents: &str) -> bool {
     projects::parse_frontmatter(contents).is_some_and(|frontmatter| {
         frontmatter_is_area(&frontmatter)
             || frontmatter_is_project(&frontmatter)
+            || frontmatter_is_idea_note(&frontmatter)
     })
 }
 

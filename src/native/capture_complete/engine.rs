@@ -327,7 +327,7 @@ fn draft_wikilink_task_result(
                 cursor: request.cursor,
                 field: &picked,
                 options: &options,
-                used_block_ids: Some(&discovered.used_block_ids),
+                inventory: Some(&discovered),
                 allow_splices: request.draft_splices_allowed,
             },
             &scope,
@@ -971,7 +971,7 @@ fn build_result_inner(
     let mut auto_configured_types = None;
     let mut auto_today_names = Vec::new();
     let mut scope_domain = None;
-    let draft_rows = |used_block_ids| {
+    let draft_rows = |inventory| {
         picker_draft.as_ref().map_or_else(Vec::new, |draft| {
             super::draft_candidates::rows(
                 draft,
@@ -981,7 +981,7 @@ fn build_result_inner(
                     cursor,
                     field: &field,
                     options: &editor_options,
-                    used_block_ids,
+                    inventory,
                     allow_splices: request.draft_candidates
                         && request.draft_splices_allowed,
                 },
@@ -1250,9 +1250,7 @@ fn build_result_inner(
                 let discovered = (!explicit_draft_query).then(|| {
                     capture_dependency_tasks::discover_for_search(bob_dir)
                 });
-                let draft_rows = draft_rows(
-                    discovered.as_ref().map(|found| &found.used_block_ids),
-                );
+                let draft_rows = draft_rows(discovered.as_ref());
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings, omitted) =
                         super::candidates::dependency_candidates_with_discovered(
@@ -1342,9 +1340,7 @@ fn build_result_inner(
                         bob_dir,
                     )
                 });
-                let draft_rows = draft_rows(
-                    discovered.as_ref().map(|found| &found.used_block_ids),
-                );
+                let draft_rows = draft_rows(discovered.as_ref());
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings) =
                         super::candidates::blocked_task_candidates_with_discovered(
@@ -1406,9 +1402,7 @@ fn build_result_inner(
                 let discovered = (!explicit_draft_query).then(|| {
                     capture_dependency_tasks::discover_for_search(bob_dir)
                 });
-                let draft_rows = draft_rows(
-                    discovered.as_ref().map(|found| &found.used_block_ids),
-                );
+                let draft_rows = draft_rows(discovered.as_ref());
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings, omitted) =
                         super::candidates::relation_candidates_with_discovered(

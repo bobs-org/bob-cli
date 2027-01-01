@@ -5,10 +5,17 @@
 //! because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
 //! Frontmatter, code fences, and multiline comments are not live. A quoted
 //! row is, since a link opens it too.
+//!
+//! The two notes of an idea-note pair share one set of IDs, because a task
+//! keeps its ID when it moves between them (`docs/idea-notes.md`).
 
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+};
 
-use super::task_move::transplant::live_block_id_rows;
+use super::{idea_notes::Partner, task_move::transplant::live_block_id_rows};
 
 /// One live row that ends in a block ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +31,14 @@ pub(crate) struct BlockIdRow {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BlockIdsInUse {
     rows_by_id: BTreeMap<String, Vec<BlockIdRow>>,
+    partner: Option<PartnerIds>,
+}
+
+/// The IDs, in lower case, of the other note of an idea-note pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PartnerIds {
+    note: PathBuf,
+    ids: BTreeSet<String>,
 }
 
 fn fold(id: &str) -> String {
@@ -37,6 +52,66 @@ impl BlockIdsInUse {
             in_use.add_row(&id, line);
         }
         in_use
+    }
+
+    /// Also take every ID of the other note of this note's pair. They have no
+    /// rows here.
+    pub(crate) fn with_partner(self, partner: Option<Partner<'_>>) -> Self {
+        match partner {
+            Some(partner) => {
+                let ids = Self::in_note(&partner.contents);
+                self.with_partner_ids(partner.path, ids.folded_ids())
+            }
+            None => self,
+        }
+    }
+
+    /// [`Self::with_partner`] for a caller that has only the other note's IDs.
+    pub(crate) fn with_partner_ids<S: AsRef<str>>(
+        mut self,
+        note: PathBuf,
+        ids: impl IntoIterator<Item = S>,
+    ) -> Self {
+        let ids = ids.into_iter().map(|id| fold(id.as_ref())).collect();
+        self.partner = Some(PartnerIds { note, ids });
+        self
+    }
+
+    /// The other note of the pair, when that is the note that uses `id`.
+    pub(crate) fn partner_with(&self, id: &str) -> Option<&Path> {
+        let partner = self.partner.as_ref()?;
+        let is_only_there =
+            self.rows(id).is_empty() && partner.ids.contains(&fold(id));
+        is_only_there.then_some(partner.note.as_path())
+    }
+
+    /// The other note of the pair.
+    pub(crate) fn partner_note(&self) -> Option<&Path> {
+        Some(self.partner.as_ref()?.note.as_path())
+    }
+
+    /// The other note of the pair, when both notes have a row with `id`.
+    pub(crate) fn shared_with_partner(&self, id: &str) -> Option<&Path> {
+        let partner = self.partner.as_ref()?;
+        let is_shared =
+            !self.rows(id).is_empty() && partner.ids.contains(&fold(id));
+        is_shared.then_some(partner.note.as_path())
+    }
+
+    /// The first row whose ID is new since `before` and taken by the other
+    /// note of the pair, with that note.
+    pub(crate) fn newly_shared_since(
+        &self,
+        before: &Self,
+    ) -> Option<(&BlockIdRow, &Path)> {
+        let partner = self.partner.as_ref()?;
+        partner
+            .ids
+            .iter()
+            .filter(|id| before.rows(id).is_empty())
+            .filter_map(|id| self.first_row(id))
+            .min_by_key(|row| row.line)
+            .map(|row| (row, partner.note.as_path()))
     }
 
     /// Record that the row at `line` ends in `id`.
@@ -56,7 +131,12 @@ impl BlockIdsInUse {
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {
-        self.rows_by_id.contains_key(&fold(id))
+        let id = fold(id);
+        self.rows_by_id.contains_key(&id)
+            || self
+                .partner
+                .as_ref()
+                .is_some_and(|partner| partner.ids.contains(&id))
     }
 
     /// Every row that ends in `id`, in the order they were added.
@@ -71,7 +151,8 @@ impl BlockIdsInUse {
 
     /// Every ID in use, in lower case, which is how Bob mints new ones.
     pub(crate) fn folded_ids(&self) -> impl Iterator<Item = &str> {
-        self.rows_by_id.keys().map(String::as_str)
+        let partner = self.partner.iter().flat_map(|partner| &partner.ids);
+        self.rows_by_id.keys().chain(partner).map(String::as_str)
     }
 
     /// The IDs of the rows in `ranges`, as spelled.
@@ -220,6 +301,33 @@ mod tests {
             Some((&row("same", 1), &row("same", 3)))
         );
         assert_eq!(in_use.duplicate_in(&(4..=4)), None);
+    }
+
+    #[test]
+    fn the_partner_note_takes_ids_without_making_duplicates() {
+        let in_use = BlockIdsInUse::in_note("- a ^docs\n- b ^both\n")
+            .with_partner(Some(Partner {
+                path: PathBuf::from("sase_ideas.md"),
+                contents: "- c ^Parked\n- d ^both\n".into(),
+                is_owner: false,
+            }));
+        assert!(in_use.contains("PARKED") && in_use.contains("docs"));
+        assert!(in_use.folded_ids().any(|id| id == "parked"));
+        let partner = Path::new("sase_ideas.md");
+        assert_eq!(in_use.partner_with("parked"), Some(partner));
+        // This note uses it too, so this note is the one to name.
+        assert_eq!(in_use.partner_with("both"), None);
+        assert_eq!(in_use.shared_with_partner("Both"), Some(partner));
+        assert_eq!(in_use.shared_with_partner("docs"), None);
+        assert_eq!(in_use.shared_with_partner("parked"), None);
+        assert_eq!(in_use.duplicate_in(&(0..=1)), None);
+        let before = BlockIdsInUse::default();
+        assert_eq!(in_use.repeated_since(&before), None);
+        assert_eq!(
+            in_use.newly_shared_since(&before),
+            Some((&row("both", 1), partner))
+        );
+        assert_eq!(in_use.newly_shared_since(&in_use), None);
     }
 
     #[test]

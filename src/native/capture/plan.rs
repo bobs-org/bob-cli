@@ -2189,7 +2189,7 @@ fn plan_capture_batch_once(
     questions.locate(&items);
     refuse_repeated_row_ids(&planner, &request.bob_dir, &row_claims)?;
     if items.iter().any(|item| !item.clip_plans.is_empty()) {
-        refuse_repeated_pasted_ids(&planner)?;
+        refuse_repeated_pasted_ids(&planner, &request.bob_dir)?;
     }
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
@@ -2498,7 +2498,14 @@ fn refuse_taken_row_ids(
             .filter_map(|note| {
                 let path = bob_dir.join(relative_target(Some(note)));
                 let contents = fs::read_to_string(path).ok()?;
-                Some((note.to_string(), BlockIdsInUse::in_note(&contents)))
+                let partner = crate::native::idea_notes::partner_on_disk(
+                    bob_dir,
+                    &relative_target(Some(note)),
+                    &contents,
+                );
+                let in_use =
+                    BlockIdsInUse::in_note(&contents).with_partner(partner);
+                Some((note.to_string(), in_use))
             })
             .collect()
     });
@@ -2527,9 +2534,21 @@ fn refuse_repeated_row_ids(
             let Some(text) = planner.staged_text(&path) else {
                 continue;
             };
-            finished.insert(note, BlockIdsInUse::in_note(text));
+            finished.insert(note, planner.ids_in_use(bob_dir, &path, text));
         }
         let in_note = &finished[note];
+        if let Some(partner) = in_note.shared_with_partner(&claim.id) {
+            let free = row_ids::free_name(&claim.id, owner.as_deref(), in_note);
+            return Err(CaptureError::usage_code(
+                format!(
+                    "this capture would leave ^{} in both {note} and {}; try \
+                     ^{free}",
+                    claim.id,
+                    crate::native::idea_notes::route_of(partner)
+                ),
+                row_ids::BLOCK_ID_IN_USE,
+            ));
+        }
         if let [_, _, ..] = in_note.rows(&claim.id) {
             let free = row_ids::free_name(&claim.id, owner.as_deref(), in_note);
             return Err(CaptureError::usage_code(
@@ -2545,17 +2564,37 @@ fn refuse_repeated_row_ids(
     Ok(())
 }
 
-/// Refuse a paste that leaves two rows of one note with the same ID. The
-/// draft does not hold the copied text, so no earlier check has seen it.
+/// Refuse a paste that leaves two rows of one note, or of the two notes of a
+/// pair, with the same ID. The draft does not hold the copied text, so no
+/// earlier check has seen it.
 fn refuse_repeated_pasted_ids(
     planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
 ) -> Result<(), CaptureError> {
     use capture_language::row_ids::BLOCK_ID_IN_USE;
     for (path, before, after) in planner.note_changes() {
-        let in_note = BlockIdsInUse::in_note(after);
+        let in_note = planner.ids_in_use(bob_dir, path, after);
         let before = BlockIdsInUse::in_note(before);
+        let stem = |path: &Path| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        if let Some((row, partner)) = in_note.newly_shared_since(&before) {
+            return Err(CaptureError::usage_code(
+                format!(
+                    "this capture would end a line of {} in ^{}, which {} \
+                     already uses; take it off the copied text",
+                    stem(path),
+                    row.id,
+                    stem(partner)
+                ),
+                BLOCK_ID_IN_USE,
+            ));
+        }
         if let Some(row) = in_note.repeated_since(&before) {
-            let note = path.file_stem().unwrap_or_default().to_string_lossy();
+            let note = stem(path);
             return Err(CaptureError::usage_code(
                 format!(
                     "this capture would end two lines of {note} in ^{}; take \
@@ -8809,6 +8848,7 @@ fn plan_capture_item_body(
                 }
                 plan_capture_to_target(
                     planner,
+                    &request.bob_dir,
                     &target,
                     &capture_block,
                     &parsed.kind,
@@ -8827,6 +8867,7 @@ fn plan_capture_item_body(
         _ => {
             let write = plan_capture_to_target(
                 planner,
+                &request.bob_dir,
                 &target,
                 &capture_block,
                 &parsed.kind,

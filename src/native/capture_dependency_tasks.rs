@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     agents::links::strip_agent_links_in,
     block_links, capture_block_ids, capture_link_tasks, capture_tasks,
+    idea_notes::{partner_from_facts, PairFacts},
     is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
     task_agent_ids::{self, TaskScore},
@@ -38,8 +39,8 @@ use super::{
 };
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
-const DEPENDENCY_TASK_SCHEMA: u32 = 5;
-const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v5";
+const DEPENDENCY_TASK_SCHEMA: u32 = 6;
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v6";
 
 #[cfg(test)]
 thread_local! {
@@ -146,6 +147,8 @@ pub(crate) struct DependencyTaskResult {
     /// lines, for the notes that have any. `None` marks a note whose IDs an
     /// unclosed fence may hide.
     pub(crate) quoted_block_ids: HashMap<String, Option<Vec<String>>>,
+    /// The other note of an idea-note pair, by note path.
+    pub(crate) partners: HashMap<String, String>,
 }
 
 /// Exact task identity used by dependency completion: vault-relative note
@@ -159,6 +162,7 @@ struct DependencyTaskFileFact {
     used_block_ids: Vec<String>,
     /// See [`block_links::quoted_block_ids`].
     quoted_block_ids: Option<Vec<String>>,
+    pair: PairFacts,
     tasks: Vec<DependencyTaskFact>,
 }
 
@@ -349,6 +353,7 @@ fn discover_with_archive_policy(
         )));
     }
 
+    let partners = partners(&index, &facts_by_path);
     let mut tasks = Vec::new();
     let mut used_block_ids = HashMap::new();
     let mut quoted_block_ids = HashMap::new();
@@ -392,6 +397,7 @@ fn discover_with_archive_policy(
             agent_ids: Vec::new(),
         }));
     }
+    suggest_around_partners(&mut tasks, &partners, &used_block_ids);
     let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
     for relative in &relative_paths {
         if let Some(stem) = relative.file_stem().and_then(OsStr::to_str) {
@@ -412,6 +418,57 @@ fn discover_with_archive_policy(
         settings,
         used_block_ids,
         quoted_block_ids,
+        partners,
+    }
+}
+
+/// The other note of each note that is in an idea-note pair.
+fn partners(
+    index: &NoteIndex,
+    facts: &std::collections::BTreeMap<String, Vec<DependencyTaskFileFact>>,
+) -> HashMap<String, String> {
+    let pair_of = |note: &str| Some(&facts.get(note)?.first()?.pair);
+    facts
+        .keys()
+        .filter_map(|note| {
+            let found = partner_from_facts(
+                Path::new(note),
+                pair_of(note)?,
+                |from, target| index.resolve_detailed(Some(from), target),
+                |path| Some((pair_of(&display_path(path))?.clone(), ())),
+            );
+            Some((note.clone(), display_path(&found?.0)))
+        })
+        .collect()
+}
+
+/// A cached suggestion knows only its own note. Suggest again for a task whose
+/// partner note uses one of them.
+fn suggest_around_partners(
+    tasks: &mut [DependencyTask],
+    partners: &HashMap<String, String>,
+    used_block_ids: &HashMap<String, Vec<String>>,
+) {
+    for task in tasks {
+        let Some(theirs) = partners
+            .get(&task.note_path)
+            .and_then(|partner| used_block_ids.get(partner))
+        else {
+            continue;
+        };
+        if !task.block_id_suggestions.iter().any(|id| {
+            theirs
+                .iter()
+                .any(|used| block_links::same_block_id(used, id))
+        }) {
+            continue;
+        }
+        let own = used_block_ids.get(&task.note_path).into_iter().flatten();
+        let theirs: Vec<String> =
+            theirs.iter().map(|id| id.to_ascii_lowercase()).collect();
+        let used = own.chain(&theirs).map(String::as_str).collect();
+        task.block_id_suggestions =
+            capture_block_ids::suggest_ids_with_used(&task.text, ':', &used);
     }
 }
 
@@ -551,6 +608,7 @@ fn parse_dependency_task_file(
             &scan.markdown,
         ),
         used_block_ids,
+        pair: PairFacts::parse(contents),
         tasks,
     })
 }

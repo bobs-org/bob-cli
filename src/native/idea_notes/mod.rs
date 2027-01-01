@@ -22,6 +22,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     projects::{
         frontmatter_is_area, frontmatter_is_idea_note, frontmatter_is_project,
@@ -32,6 +34,7 @@ use super::{
 };
 
 mod locate;
+mod partner;
 
 #[cfg(test)]
 mod tests;
@@ -40,12 +43,16 @@ pub(crate) use locate::{
     note_with_task, note_with_task_in, note_with_task_on_disk, route_of,
     InBothNotes, NoCaptures, HOLDS_NO_CAPTURES_CODE,
 };
+pub(crate) use partner::{
+    home_on_disk, partner_from_facts, partner_in_notes, partner_on_disk,
+    partner_on_disk_with, Partner,
+};
 
 /// The owner's frontmatter key, which links to its idea note.
 pub(crate) const PROPERTY: &str = "idea_note";
 
 /// What a note is to a pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Side {
     /// An area or a project, open or closed.
     Owner,
@@ -54,7 +61,7 @@ enum Side {
 }
 
 /// What an owner's `idea_note:` key says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Key {
     /// Missing, blank, or null.
     Unset,
@@ -64,7 +71,7 @@ enum Key {
 }
 
 /// The frontmatter a pair is judged by.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PairFacts {
     side: Side,
     parent: Option<String>,
@@ -72,6 +79,10 @@ pub(crate) struct PairFacts {
 }
 
 impl PairFacts {
+    pub(crate) fn is_idea_note(&self) -> bool {
+        self.side == Side::IdeaNote
+    }
+
     pub(crate) fn parse(contents: &str) -> Self {
         let Some(frontmatter) = parse_frontmatter(contents) else {
             return Self {
@@ -100,6 +111,18 @@ impl PairFacts {
             _ => wikilink_path_target(raw).map_or(Key::NotALink, Key::Link),
         };
         Self { side, parent, key }
+    }
+}
+
+/// Why a command that files a task by hand refuses an idea note. Follows the
+/// note's name and a colon.
+pub(crate) fn refusal_detail(owner: Option<&Path>) -> String {
+    let reason = "it is an idea note, and only Bob moves tasks into it";
+    match owner {
+        Some(owner) => {
+            format!("{reason}; use its owner @{}", route_of(owner))
+        }
+        None => format!("{reason}; choose an area or project"),
     }
 }
 

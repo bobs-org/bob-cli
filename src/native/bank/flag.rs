@@ -701,7 +701,8 @@ fn resolve_home(
     }
     let resolved =
         parent_notes::resolve_parent(vault, &normalized).map_err(|error| {
-            if let parent_notes::ParentError::NotParent { ref label } = error
+            if let parent_notes::ParentError::NotParent { ref label }
+            | parent_notes::ParentError::IdeaNote { ref label, .. } = error
                 && let Ok(contents) = fs::read_to_string(vault.join(label))
                 && let Some(specific) =
                     non_task_home_frontmatter_error(vault, label, &contents)
@@ -771,7 +772,8 @@ fn parent_error_code(error: &parent_notes::ParentError) -> &'static str {
     match error {
         parent_notes::ParentError::Notebook { .. } => "notebook_holds_no_tasks",
         parent_notes::ParentError::Album { .. } => "album_holds_no_tasks",
-        parent_notes::ParentError::NotParent { .. } => "route_not_task_home",
+        parent_notes::ParentError::NotParent { .. }
+        | parent_notes::ParentError::IdeaNote { .. } => "route_not_task_home",
         parent_notes::ParentError::Terminal { .. } => "route_terminal",
         _ => "route_invalid",
     }

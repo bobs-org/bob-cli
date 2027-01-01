@@ -1,5 +1,7 @@
 //! Staged batch planning and shared plan/detail types.
 use super::*;
+use crate::native::block_ids_in_use::BlockIdsInUse;
+use crate::native::idea_notes::{partner_on_disk_with, Partner};
 use crate::native::notebooks::VaultSnapshot;
 use crate::native::task_settle::SettleContext;
 use std::collections::HashSet;
@@ -172,6 +174,34 @@ impl CaptureBatchPlanner {
         self.note_changes()
             .map(|(path, _, current)| (path.to_path_buf(), current.to_string()))
             .collect()
+    }
+
+    /// The other note of the idea-note pair of the note at `path`, as this
+    /// capture leaves it.
+    pub(super) fn partner_of(
+        &self,
+        bob_dir: &Path,
+        path: &Path,
+        contents: &str,
+    ) -> Option<Partner<'static>> {
+        let relative = path.strip_prefix(bob_dir).unwrap_or(path);
+        partner_on_disk_with(bob_dir, relative, contents, |partner| {
+            let partner = bob_dir.join(partner);
+            self.peek_text(&partner)
+                .or_else(|| fs::read_to_string(partner).ok())
+        })
+    }
+
+    /// The block IDs that a new row in the note at `path`, with this text,
+    /// cannot take.
+    pub(super) fn ids_in_use(
+        &self,
+        bob_dir: &Path,
+        path: &Path,
+        contents: &str,
+    ) -> BlockIdsInUse {
+        BlockIdsInUse::in_note(contents)
+            .with_partner(self.partner_of(bob_dir, path, contents))
     }
 
     /// Each changed Markdown note, before and after this capture.
@@ -1245,6 +1275,7 @@ pub(super) struct TargetWrite {
 /// Plan `capture_block` into `target`.
 pub(super) fn plan_capture_to_target(
     planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
     target: &Path,
     capture_block: &str,
     kind: &CaptureKind,
@@ -1292,15 +1323,14 @@ pub(super) fn plan_capture_to_target(
     }
 
     let contents = planner.read_existing(target)?;
-    if let CaptureKind::TaskWithBlockId { block_id } = kind {
-        reject_duplicate_block_id(&contents, block_id, target)?;
-    }
-    if let CaptureKind::Bullet {
+    if let CaptureKind::TaskWithBlockId { block_id }
+    | CaptureKind::Bullet {
         block_id: Some(block_id),
         ..
     } = kind
     {
-        reject_duplicate_block_id(&contents, block_id, target)?;
+        let in_use = planner.ids_in_use(bob_dir, target, &contents);
+        reject_duplicate_block_id(&in_use, block_id, target)?;
     }
     let mut created_section = None;
     let mut task_line = None;

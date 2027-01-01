@@ -15,7 +15,10 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use sha2::{Digest, Sha256};
 
 use crate::native::{
-    collect_done::{block_ids_in_markdown, ArchivePairIndex, SourceLookup},
+    collect_done::{
+        block_ids_in_markdown, partner_ids_on_disk, ArchivePairIndex,
+        SourceLookup,
+    },
     config as bob_config,
     highlights_ref::{
         recapture::preflight_for_meeting_note,
@@ -923,6 +926,11 @@ fn preview_task_block_id(
     if let Some(archive) = archive {
         taken.extend(block_ids_in_markdown(&archive));
     }
+    taken.extend(partner_ids_on_disk(
+        &config.bob_dir,
+        &destination,
+        &destination_contents,
+    ));
     taken.extend(promised_ids(&config.bob_dir, &destination_abs).map_err(
         |error| PrepareError::new("task_destination_unavailable", error, 1),
     )?);

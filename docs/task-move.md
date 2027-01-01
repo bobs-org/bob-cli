@@ -101,6 +101,9 @@ required identity such as a path that cannot be encoded; and a selected task
 whose managed Depends-On child targets the destination's `^prj`. Code fences,
 frontmatter, and inline code are not live identities.
 
+An [idea note](idea-notes.md) is never a destination, and the refusal names its
+owner. Moving a task out of one works.
+
 The destination must be an area, or a project with frontmatter status `wip` or
 `waiting` whose `^prj` is still open. A closed `^prj` (Done or Canceled) is
 refused with a hint to reopen the project first, matching the
@@ -146,7 +149,8 @@ not stamp freshness, change lanes, promote prerequisites, consume ledger links,
 or run reconcile. A task without `[id::]` remains without it.
 
 If an incoming block id collides with an anchor already in the destination, the
-moved block gets the next available suffix. Ids that differ only in case collide,
+moved block gets the next available suffix. In an
+[idea-note pair](idea-notes.md#block-ids), an id in either note collides. Ids that differ only in case collide,
 because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link. The report
 lists every rename.
 Capture move bullets use refuse-on-collision so the authored destination IDs

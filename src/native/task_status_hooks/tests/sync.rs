@@ -159,6 +159,11 @@ fn note_kind_uses_shared_area_and_project_frontmatter_predicates() {
     );
     assert_eq!(note_kind("---\ntype: '[[area]]'\n---\n"), NoteKind::Area);
     assert_eq!(note_kind("---\ntype: [[Area]]\n---\n"), NoteKind::Other);
+    // Lanes are for live work, which an idea note does not hold.
+    assert_eq!(
+        note_kind("---\ntype: \"[[idea_note]]\"\n---\n"),
+        NoteKind::Other
+    );
 }
 
 #[test]

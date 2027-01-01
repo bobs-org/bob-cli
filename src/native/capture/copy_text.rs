@@ -171,6 +171,14 @@ fn suggest_rewrite_id(
         crate::native::capture_block_ids::collect_used(&text, &settings)
             .into_iter()
             .map(|entry| entry.id)
+            .chain(crate::native::collect_done::partner_ids_on_disk(
+                bob_dir,
+                located
+                    .absolute
+                    .strip_prefix(bob_dir)
+                    .unwrap_or(&located.absolute),
+                &text,
+            ))
             .collect();
     if let Some(first) =
         crate::native::capture_block_ids::suggest_ids(&item.text, '^', &used)

@@ -3006,6 +3006,11 @@ fn recurring_used_ids_for_capture(
     for id in done::block_ids_in_markdown(staged_contents) {
         used.insert(id);
     }
+    used.extend(done::partner_ids_on_disk(
+        bob_dir,
+        relative,
+        staged_contents,
+    ));
     let archive_relative = done::done_tasks_archive_path(staged_contents)
         .or_else(|| {
             crate::native::collect_done::pair::canonical_archive_path(relative)

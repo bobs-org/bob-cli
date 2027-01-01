@@ -22,6 +22,7 @@ use super::project_tasks::{
 use super::req_bullets::ReqHost;
 use crate::native::block_ids_in_use::BlockIdsInUse;
 use crate::native::collect_done::trailing_block_id_in_line;
+use crate::native::idea_notes::route_of;
 
 /// `bob capture` and `capture-parse` code for a name that is taken.
 pub(crate) const BLOCK_ID_IN_USE: &str = "block_id_in_use";
@@ -207,10 +208,17 @@ pub(crate) fn find_clashes(
     for name in notes {
         let here = || claims.iter().filter(|claim| claim.note == name);
         let written = written_in.remove(name).unwrap_or_default();
+        // The other note of an idea-note pair shares this note's IDs.
+        let partner = written.partner_note().map(route_of);
+        let there = || {
+            claims
+                .iter()
+                .filter(|claim| Some(&claim.note) == partner.as_ref())
+        };
         // Every suggestion has to be free of the whole draft, later lines
         // and earlier suggestions included.
         let mut taken = written.clone();
-        taken.extend(here().map(|claim| claim.id.as_str()));
+        taken.extend(here().chain(there()).map(|claim| claim.id.as_str()));
         let mut drafted: BTreeMap<String, usize> = BTreeMap::new();
         for claim in here().filter(|c| c.names == ClaimedLine::Task) {
             drafted
@@ -224,6 +232,16 @@ pub(crate) fn find_clashes(
             let id = &claim.id;
             let place = if let Some(row) = written.first_row(id) {
                 format!("in {name} (line {})", row.line + 1)
+            } else if let Some(partner) = written.partner_with(id) {
+                let stem = partner.file_stem().unwrap_or_default();
+                format!("in {}", stem.to_string_lossy())
+            } else if let Some(other) = there().find(|other| {
+                // Of two rows, only the later one has to change.
+                other.id.eq_ignore_ascii_case(id)
+                    && (other.names == ClaimedLine::Task
+                        || other.line < claim.line)
+            }) {
+                format!("on line {}", other.line)
             } else {
                 match drafted.entry(id.to_ascii_lowercase()) {
                     std::collections::btree_map::Entry::Vacant(free) => {

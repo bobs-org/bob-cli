@@ -1060,3 +1060,38 @@ fn command_settle_leaves_split_with_nothing_note_local() {
         "{settled_src}"
     );
 }
+
+#[test]
+fn a_split_names_tasks_around_the_other_note_of_a_pair() {
+    let owner = "---\ntype: \"[[area]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n\
+        \n## Tasks\n\n- [ ] #task Kites ^kites\n  - Fly kite\n";
+    let notes = [
+        ("sase.md", owner),
+        (
+            "sase_ideas.md",
+            "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n\
+             \n## Tasks\n\n- [?] #task Fly kite ^fly-kite\n",
+        ),
+    ];
+    let snapshot = VaultSnapshot::from_notes(
+        notes.map(|(path, text)| (PathBuf::from(path), text.to_string())),
+    );
+    let plan = plan_task_split(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("sase.md"),
+            owner_line: 8,
+            selection: SplitSelection::Cursor { line: 9 },
+        },
+        "2026-10-11",
+        None,
+        &SplitSettings {
+            linked_from_lines: true,
+            linked_from_mentions: true,
+            inbox_route: "inbox.md".to_string(),
+        },
+        &note_tasks::read_settings(&PathBuf::from("/missing-vault")),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(plan.tasks[0].block_id, "fly-kite-2");
+}

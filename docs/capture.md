@@ -2168,7 +2168,8 @@ and a lone `^` there stays text.
 An ID is in use when any live row of the note ends in it, ignoring case,
 because Obsidian opens `[[db#^QA]]` and `[[db#^qa]]` as one link. Frontmatter,
 code fences, and `%%` comments do not count. A row whose ID the note or another
-line of the draft already uses is refused as `block_id_in_use` before anything
+line of the draft already uses, or the other note of an
+[idea-note pair](idea-notes.md#block-ids), is refused as `block_id_in_use` before anything
 is written:
 
 ```text
@@ -15346,7 +15347,8 @@ This is the only write needed to turn a missing-ID `capture-complete --all-tasks
 ID; routes also allow `_`), resolves `--task-ref` with the same stale-safe
 `<line>:<digest>` recovery as `bob capture --task-ref`, and then confirms the
 task is still open and still lacks an ID, or the note is an eligible note bullet and still lacks an ID. An ID already used anywhere in the
-target note — including a non-task `^anchor`, headings, and plain bullets — is rejected. Success appends
+target note — including a non-task `^anchor`, headings, and plain bullets — is rejected, and so is one used by the other note of an
+[idea-note pair](idea-notes.md#block-ids). Success appends
 ` ^<id>` to the resolved physical task or note line, preserves that line's ending and
 every unrelated byte, and replaces the note with one same-directory temporary
 file rename. The write is observable only after that rename completes.

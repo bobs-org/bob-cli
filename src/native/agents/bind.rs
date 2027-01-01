@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use crate::native::{
     agent_tags, capture_block_ids, capture_work_log,
     gmail::body::inert_single_line,
+    idea_notes::{home_on_disk, partner_on_disk},
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_fields, task_status_hooks,
     vault_links::NoteIndex,
@@ -419,7 +420,10 @@ pub(crate) fn plan_bind(
                 format!("{PICKUP_EVENT} (after {})", replaced.join(", "))
             }
         };
-        let parent = format!("[[{target}]]");
+        let home =
+            home_on_disk(&vault.root, &resolved.relative, &resolved.contents);
+        let parent =
+            format!("[[{}]]", link_target(&home, &resolved.note_index));
         let (state, origin) = if claim.is_some() {
             (AgentState::Claimed, AgentOrigin::Dispatch)
         } else {
@@ -894,7 +898,12 @@ pub(crate) fn mint_id(
 ) -> Result<String, AgentsError> {
     let folder = &vault.folder;
     let used = capture_block_ids::collect_used(&resolved.contents, settings);
-    let queued = vault.queued_ids(&slash_path(&resolved.relative));
+    let mut queued = vault.queued_ids(&slash_path(&resolved.relative));
+    if let Some(partner) =
+        partner_on_disk(&vault.root, &resolved.relative, &resolved.contents)
+    {
+        queued.extend(vault.queued_ids(&slash_path(&partner.path)));
+    }
     let used: HashSet<&str> = used
         .iter()
         .map(|entry| entry.id.as_str())

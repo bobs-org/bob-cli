@@ -7,17 +7,18 @@
 //! capture-target set: root area notes, non-terminal root project notes,
 //! and the inboxes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{
     capture_language::album_holds_no_tasks_error,
     capture_targets::{self, CaptureTargetKind},
+    idea_notes::{partner_on_disk, refusal_detail},
     note_tasks::bounded_levenshtein,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     projects::{
-        frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
-        frontmatter_is_project, frontmatter_value, parse_frontmatter,
-        ProjectStatus,
+        frontmatter_is_album, frontmatter_is_area, frontmatter_is_idea_note,
+        frontmatter_is_notebook, frontmatter_is_project, frontmatter_value,
+        parse_frontmatter, ProjectStatus,
     },
 };
 
@@ -167,6 +168,10 @@ pub(crate) enum ParentError {
         label: String,
         owner: Option<String>,
     },
+    IdeaNote {
+        label: String,
+        owner: Option<PathBuf>,
+    },
     Album {
         label: String,
         owner: Option<String>,
@@ -240,6 +245,9 @@ impl ParentError {
                     "{label} is a notebook and holds no tasks — choose an area or project and repair it with `bob notebooks check`"
                 ),
             },
+            Self::IdeaNote { label, owner } => {
+                format!("{label}: {}", refusal_detail(owner.as_deref()))
+            }
             Self::Album { label, owner, noun } => {
                 let stem = label
                     .strip_suffix(".md")
@@ -296,6 +304,7 @@ impl From<&ParentError> for ParentProblem {
             ParentError::Unknown { .. } => ParentProblemKind::Unknown,
             ParentError::NotParent { .. }
             | ParentError::Notebook { .. }
+            | ParentError::IdeaNote { .. }
             | ParentError::Album { .. } => ParentProblemKind::NotParent,
             ParentError::Terminal { .. } => ParentProblemKind::Closed,
             ParentError::Ambiguous { .. } => ParentProblemKind::Ambiguous,
@@ -491,6 +500,11 @@ fn check_non_candidate_note(
         let owner = notebook_owner_route(bob_dir, lowered);
         return Some(Err(ParentError::Notebook { label, owner }));
     }
+    if frontmatter_is_idea_note(&frontmatter) {
+        let owner = partner_on_disk(bob_dir, Path::new(&label), &contents)
+            .map(|owner| owner.path);
+        return Some(Err(ParentError::IdeaNote { label, owner }));
+    }
     if frontmatter_is_album(&frontmatter) {
         let owner = notebook_owner_route(bob_dir, lowered);
         let noun = album_noun(bob_dir, lowered, &contents);
@@ -674,6 +688,29 @@ mod tests {
             "---\ntype: [[ref]]\n---\n",
         );
         temp
+    }
+
+    #[test]
+    fn an_idea_note_is_no_parent_and_names_its_owner() {
+        let temp = vault();
+        let ideas = temp.path().join("sase_ideas.md");
+        for (parent, advice) in [
+            ("sase", "use its owner @sase"),
+            ("gone", "choose an area or project"),
+        ] {
+            let contents = format!(
+                "---\nparent: \"[[{parent}]]\"\ntype: \"[[idea_note]]\"\n---\n"
+            );
+            write_file(&ideas, &contents);
+            let error = resolve_parent(temp.path(), "sase_ideas").unwrap_err();
+            assert_eq!(
+                error.message(),
+                format!(
+                    "sase_ideas.md: it is an idea note, and only Bob moves \
+                     tasks into it; {advice}"
+                )
+            );
+        }
     }
 
     #[test]

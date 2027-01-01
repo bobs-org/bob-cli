@@ -220,7 +220,12 @@ pub(crate) fn discover_at(
     let mut ordered: Vec<(LinkTask, (u8, usize, usize))> = Vec::new();
     for (target_index, (target, contents)) in notes.iter().enumerate() {
         let scan = note_tasks::scan(contents, &settings);
-        let used_ids = collect_done::block_ids_in_markdown(contents);
+        let mut used_ids = collect_done::block_ids_in_markdown(contents);
+        used_ids.extend(collect_done::partner_ids_on_disk(
+            bob_dir,
+            Path::new(&target.relative_path),
+            contents,
+        ));
         // One used-ID set per note: rebuilding it per ID-less task would
         // re-hash the same list hundreds of times on large notes.
         let used: HashSet<&str> = used_ids.iter().map(String::as_str).collect();

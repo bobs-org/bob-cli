@@ -126,7 +126,8 @@ reference gets the status `abandoned`, or `read` if it was read before. The choi
 
 A task goes back under its old heading and its old parent task: below the nearest task that
 was above it and is still there, else above the nearest one that was below it, else to the
-top. When an area or project note no longer has that heading, a top-level task goes in with
+top. When an area, project, or [idea note](idea-notes.md) no longer has that
+heading, a top-level task goes in with
 the other tasks, as a new one would. `reason` says so, and `-A` leaves it alone. Counts and
 status lanes are brought up to date in the same write.
 

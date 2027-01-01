@@ -88,7 +88,7 @@ existing owned key keeps its position.
 
 | Key | Meaning |
 | --- | --- |
-| `parent` | The task's residence note, per the vault rule that notes carry a `parent` |
+| `parent` | The task's residence note, per the vault rule that notes carry a `parent`. For a task in an [idea note](idea-notes.md), its owner |
 | `agent` | The agent's name (the file stem) |
 | `run` | The run key of the current generation |
 | `task` | `[[note#^block-id]]` link to the bound task |

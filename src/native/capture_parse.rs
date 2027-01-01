@@ -4606,7 +4606,7 @@ fn taken_row_id_diagnostics(
             .iter()
             .zip(&files)
             .filter_map(|(note, file)| {
-                Some((note.to_string(), note_ids::in_use(used.get(file)?)))
+                Some((note.to_string(), used.get(file)?.in_use.clone()))
             })
             .collect()
     });

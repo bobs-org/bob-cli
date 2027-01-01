@@ -20,7 +20,8 @@ pub(super) fn plan_capture_with_pomodoro_link(
 ) -> Result<CaptureWritePlan, CaptureError> {
     let target_existed = planner.currently_exists(target)?;
     let original_target = planner.current_contents(target)?.unwrap_or_default();
-    reject_duplicate_block_id(&original_target, block_id, target)?;
+    let in_use = planner.ids_in_use(bob_dir, target, &original_target);
+    reject_duplicate_block_id(&in_use, block_id, target)?;
 
     let (updated_target, placement) = if target_existed {
         insert_task_line(&original_target, capture_block)

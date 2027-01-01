@@ -23,6 +23,8 @@ In capture, `@inbox+bench > @dev` [moves](task-move.md) the task if `dev`
 is an area or open project. The task keeps its identity and Bob repairs its
 links. Adding a section, as in `@inbox+bench > @dev#Ideas`, files it there.
 
+Tasks in an [idea note](idea-notes.md) merge like those in its owner.
+
 [Capture `<`](reference/capture-syntax.md#merge-in) creates the target task.
 [Merge labels](task-relations.md#21-merge-labels) in capture or Obsidian's
 Links stage also trigger a merge. Obsidian's [Send task to…](reference/plugins/send-task.md)

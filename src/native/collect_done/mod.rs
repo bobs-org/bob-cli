@@ -22,7 +22,9 @@ pub(crate) mod pair;
 mod plan;
 mod report;
 mod reservations;
-pub(crate) use reservations::{used_block_ids, BlockIdReservations};
+pub(crate) use reservations::{
+    partner_ids_on_disk, used_block_ids, BlockIdReservations,
+};
 mod snapshot;
 #[cfg(test)]
 mod tests;

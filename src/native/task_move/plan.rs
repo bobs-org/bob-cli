@@ -25,13 +25,14 @@ use super::super::{
         MovedBlockTarget, MovedBlockTargets,
     },
     config::{self, relations::merge_hold_keys, PlanConfig},
+    idea_notes::{self, partner_in_notes, PairFacts},
     markdown,
     note_tasks::clean_description,
     pomodoro_homes::{HomeResolver, IndexedHomeSource},
     projects::{
-        frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
-        frontmatter_is_project, frontmatter_value, parse_frontmatter,
-        trim_yaml_scalar, ProjectStatus,
+        frontmatter_is_album, frontmatter_is_area, frontmatter_is_idea_note,
+        frontmatter_is_notebook, frontmatter_is_project, frontmatter_value,
+        parse_frontmatter, trim_yaml_scalar, ProjectStatus,
     },
     questions::is_question_task,
     ref_residence::MovedReadingTask,
@@ -67,6 +68,28 @@ impl VaultSnapshot {
         Self {
             notes: notes.into_iter().collect(),
         }
+    }
+
+    /// Every block ID that a row arriving in `path` cannot take: those of
+    /// `contents`, its text, and those of the other note of its pair.
+    /// `leaving` is the note the row comes from, without the row, so that a
+    /// row keeps its ID when it moves within a pair.
+    pub(crate) fn ids_in_use(
+        &self,
+        note_index: impl FnOnce() -> NoteIndex,
+        path: &Path,
+        contents: &str,
+        leaving: (&Path, &str),
+    ) -> BlockIdsInUse {
+        let text = |note: &Path| {
+            if note == leaving.0 {
+                Some(leaving.1)
+            } else {
+                self.notes.get(note).map(String::as_str)
+            }
+        };
+        let partner = partner_in_notes(path, contents, note_index, text);
+        BlockIdsInUse::in_note(contents).with_partner(partner)
     }
 }
 
@@ -871,6 +894,21 @@ pub(crate) fn plan_task_move_with(
     let dest_contents = snapshot_note(snapshot, &dest_path)?;
     let dest_kind = match classify_dest(&dest_path, dest_contents) {
         Ok(kind) => kind,
+        Err(PlanError::DestKind { path, .. })
+            if PairFacts::parse(dest_contents).is_idea_note() =>
+        {
+            let owner = partner_in_notes(
+                &path,
+                dest_contents,
+                || note_index.clone(),
+                |note| snapshot.notes.get(note).map(String::as_str),
+            );
+            let owner = owner.map(|owner| owner.path);
+            return Err(PlanError::DestKind {
+                path,
+                detail: idea_notes::refusal_detail(owner.as_deref()),
+            });
+        }
         Err(PlanError::DestKind { path, detail })
             if detail.contains("is a notebook and holds no tasks") =>
         {
@@ -1023,7 +1061,20 @@ pub(crate) fn plan_task_move_with(
 
     let raw_fragments: Vec<String> =
         blocks.iter().map(|block| block.fragment.clone()).collect();
-    let dest_used = BlockIdsInUse::in_note(dest_contents);
+    let ranges: Vec<transplant::LineRange> = blocks
+        .iter()
+        .map(|block| transplant::LineRange {
+            start: block.task.line_index,
+            end: block.end,
+        })
+        .collect();
+    let source_after = transplant::remove_line_ranges(source_contents, &ranges);
+    let dest_used = snapshot.ids_in_use(
+        || note_index.clone(),
+        &dest_path,
+        dest_contents,
+        (&source_path, &source_after),
+    );
     let (fragments, renames, id_map) = transplant::rename_fragments(
         &raw_fragments,
         &dest_path,
@@ -1036,7 +1087,10 @@ pub(crate) fn plan_task_move_with(
             block_id,
         } => PlanError::BlockIdCollision {
             candidate: selected[fragment_index].candidate(),
-            path: dest_path.clone(),
+            path: dest_used
+                .partner_with(&block_id)
+                .unwrap_or(&dest_path)
+                .to_path_buf(),
             block_id,
         },
     })?;
@@ -1078,20 +1132,12 @@ pub(crate) fn plan_task_move_with(
         );
     }
 
-    let ranges: Vec<transplant::LineRange> = blocks
-        .iter()
-        .map(|block| transplant::LineRange {
-            start: block.task.line_index,
-            end: block.end,
-        })
-        .collect();
     let moved_old_ids: BTreeSet<String> = id_map.keys().cloned().collect();
-    let stayed_source_ids: BTreeSet<String> = transplant::live_block_ids(
-        &transplant::remove_line_ranges(source_contents, &ranges),
-    )
-    .into_iter()
-    .filter(|id| !moved_old_ids.contains(id))
-    .collect();
+    let stayed_source_ids: BTreeSet<String> =
+        transplant::live_block_ids(&source_after)
+            .into_iter()
+            .filter(|id| !moved_old_ids.contains(id))
+            .collect();
 
     let transplanted = transplant::carry_between_notes(
         transplant::NoteToNote {
@@ -1099,10 +1145,7 @@ pub(crate) fn plan_task_move_with(
             note_index: &note_index,
             source: &source_path,
             source_target: &source_target,
-            source_after: transplant::remove_line_ranges(
-                source_contents,
-                &ranges,
-            ),
+            source_after,
             destination: &dest_path,
             destination_before: dest_contents,
             fragments: &fragments,
@@ -1544,6 +1587,12 @@ fn classify_dest(path: &Path, contents: &str) -> Result<DestKind, PlanError> {
         return Err(PlanError::DestKind {
             path: path.to_path_buf(),
             detail: album_teaching_detail(path, None, None),
+        });
+    }
+    if frontmatter_is_idea_note(&frontmatter) {
+        return Err(PlanError::DestKind {
+            path: path.to_path_buf(),
+            detail: idea_notes::refusal_detail(None),
         });
     }
     if frontmatter_is_project(&frontmatter) {

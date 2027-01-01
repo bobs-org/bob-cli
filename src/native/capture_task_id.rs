@@ -15,8 +15,10 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
+    block_ids_in_use::BlockIdsInUse,
     capture, capture_dependency_tasks, capture_language,
     capture_task_wikilinks, capture_tasks, collect_done, env as bob_env,
+    idea_notes::partner_on_disk,
     note_tasks::{self, RefLookup, TaskRef},
     style::Styler,
     task_status_hooks,
@@ -82,7 +84,8 @@ grammar, block-ID grammar, task and note scans, and duplicate-ID rules as \
 `bob capture`. The selected task must still be open and must not already \
 have an ID; the selected note must be an eligible note bullet and must not \
 already have an ID. An ID already used anywhere in the target note \
-is rejected, including non-task anchors, headings, and plain bullets.\n\n\
+is rejected, including non-task anchors, headings, and plain bullets. So is \
+an ID in the other note of an idea-note pair.\n\n\
 Use --route for a routable vault-root file, or --note-path for the exact \
 vault-relative path of any task- or note-bearing note (nested, case-sensitive, \
 or quoted paths round-trip exactly; the lowercasing route parser is \
@@ -483,6 +486,20 @@ fn plan_assignment(
         return Err(CaptureTaskIdError::io(format!(
             "block ID ^{} already exists in {relative_target}",
             request.block_id
+        )));
+    }
+    if let Some(partner) = partner_on_disk(
+        &request.bob_dir,
+        Path::new(&relative_target),
+        &original,
+    ) && BlockIdsInUse::in_note(&partner.contents)
+        .contains(&request.block_id)
+    {
+        return Err(CaptureTaskIdError::io(format!(
+            "block ID ^{} already exists in {}, which shares its IDs with \
+             {relative_target}",
+            request.block_id,
+            partner.path.display()
         )));
     }
 

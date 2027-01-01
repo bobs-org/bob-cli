@@ -250,15 +250,20 @@ fn into_other_note(
     insert: impl FnOnce(&str, &str) -> Result<(String, usize), DemoteError>,
     context: &DemoteContext<'_>,
 ) -> Result<Landing, DemoteError> {
+    let source_after =
+        remove_line_ranges(source.contents, &[source_lines(source)]);
     let (fragments, renames, final_ids) = rename_fragments(
         &[block],
         destination,
-        &BlockIdsInUse::in_note(before),
+        &snapshot.ids_in_use(
+            || context.note_index.clone(),
+            destination,
+            before,
+            (source.path(), &source_after),
+        ),
         IdCollisionPolicy::Rename,
     )
     .expect("the rename policy never refuses a collision");
-    let source_after =
-        remove_line_ranges(source.contents, &[source_lines(source)]);
     let stayed_ids: BTreeSet<String> =
         live_block_ids(&source_after).into_iter().collect();
     let moved_targets =

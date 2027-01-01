@@ -26,7 +26,8 @@ use super::{
         row_ids::{ClaimedLine, RowIdPrompt},
         CompletionContext,
     },
-    collect_done, note_tasks,
+    collect_done::{self, partner_ids_on_disk},
+    note_tasks,
     task_move::transplant::live_block_id_rows,
 };
 
@@ -241,7 +242,11 @@ pub(crate) fn build_block_id_field_with_notebooks(
     {
         Vec::new()
     } else {
-        suggest_ids(&body, marker, &used_ids)
+        let mut taken = used_ids;
+        taken.extend(contents.iter().flat_map(|contents| {
+            partner_ids_on_disk(bob_dir, Path::new(&relative_target), contents)
+        }));
+        suggest_ids(&body, marker, &taken)
     };
     // `used` is `[]` for `project_note` intent.
     let used = if intent == BlockIdIntent::ProjectNote {
@@ -327,8 +332,10 @@ pub(crate) fn build_row_block_id_field(
     );
     let in_note = written.remove(&relative_target);
     let note_exists = in_note.is_some();
-    let mut used = in_note.unwrap_or_default();
-    let mut taken = note_ids::in_use(&used);
+    let note_ids::NoteIds {
+        mut used,
+        in_use: mut taken,
+    } = in_note.unwrap_or_default();
     for claim in prompt.drafted {
         if taken.contains(&claim.id) {
             continue;
@@ -445,6 +452,9 @@ fn build_project_task_block_id_field(
     let used_ids: Vec<String> =
         used.iter().map(|entry| entry.id.clone()).collect();
     let mut suggestion_ids = used_ids.clone();
+    suggestion_ids.extend(contents.iter().flat_map(|contents| {
+        partner_ids_on_disk(bob_dir, Path::new(&relative_target), contents)
+    }));
     let mut suggestions = Vec::new();
     if let Some(owner_id) = detail.owner_id
         && !suggestion_ids.iter().any(|id| id == &owner_id)
