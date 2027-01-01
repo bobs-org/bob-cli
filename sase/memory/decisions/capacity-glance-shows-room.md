@@ -10,7 +10,9 @@ aliases:
 metadata:
   status: superseded-in-part
   decided: 2026-12-28
-  superseded_by: decisions:capacity-stays-out-of-the-footer
+  superseded_by:
+    - decisions:capacity-stays-out-of-the-footer
+    - decisions:capacity-pacing-picks-at-capture
 ---
 
 **Applies to.** Every place that shows a machine's capacity: `bob agents capacity`, the
@@ -60,3 +62,6 @@ follows [[decisions:mac-capture-is-a-thin-client]], and
 
 Only the Obsidian footer item is retired; see
 [[decisions:capacity-stays-out-of-the-footer]].
+
+Clause 3, "Room informs and never decides", no longer holds for `%sase:auto` alone; see
+[[decisions:capacity-pacing-picks-at-capture]].

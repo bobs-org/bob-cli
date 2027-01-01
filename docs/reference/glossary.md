@@ -441,6 +441,27 @@ write, and never a bob spawn. Not a [Task Drawer](#task-drawer), an Obsidian hea
 callout fold, the compact details chevron, or the stored H2 section itself.
 See `docs/reference/plugins/cabinets.md`.
 
+### Capacity Pacing {#capacity-pacing}
+
+*Aliases: auto machine, %sase:auto.*
+
+Letting Bob choose a new task's [Agent Machine](#machine) by how much of each machine is free.
+
+In [Capture](#capture), `%sase:auto` compares the machines that allow automatic work. Among
+those with room for one more agent, Bob picks the one with the highest percentage of
+its capacity free. If all are full, it picks the shortest line for the machine's size.
+Earlier agents in the same draft count against their machines. If it can't check any of
+them, it uses the default machine, or the first allowed one when the default is kept
+out, and says so. Bob then writes the machine's name into the [SASE Block](#sase-block)
+(`sase @<machine>`). It chooses once, when the capture is saved, and the task never
+moves by itself.
+
+`agents.capacity_pacing` turns it on. `capacity_pacing: false` on a machine's row keeps
+that machine out, though you can still name it.
+
+Not SASE's usage pacing, which picks a _model_ from spare weekly allowance. Not a
+queue: SASE still decides when the agent starts.
+
 ### Capture {#capture}
 
 One `bob capture` run over one draft: its arguments, piped stdin, or the [Capture Panel](#capture-panel),
