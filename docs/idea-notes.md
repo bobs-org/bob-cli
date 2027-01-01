@@ -9,10 +9,11 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 
 **What works today.** Bob recognizes idea notes, knows whose tasks they hold,
 finds a task by its owner's name wherever it sits, blocks, cancels, and counts
-those tasks with their project, and keeps block IDs unique across the pair.
-Nothing moves a task into one yet, no command turns the feature on, and the
-pickers do not list its tasks yet. The sections below marked *Not built yet* fix
-the rules that work will follow.
+those tasks with their project, keeps block IDs unique across the pair, and
+shows the open tasks' counts on the cards of both notes in Obsidian. Nothing
+moves a task into one yet, no command turns the feature on, and the pickers do
+not list its tasks yet. The sections below marked *Not built yet* fix the rules
+that work will follow.
 
 ## The two links
 
@@ -260,6 +261,18 @@ The plugins show a parked task as its owner's:
   from either side of the pair. An empty filter lists them too.
 - The review interval is the owner's `task_refresh`.
 - The `=` settings editor works with and without an *Idea note* row from `bob`.
+
+The owner's card has a row for its parked tasks, such as
+`💡 sase ideas   P1 11   P2 14   P3 55   ·  5 due`:
+
+- Each count is every open task of that priority in the idea note, due ones
+  included. A priority with no tasks is left out. `due` counts the tasks that
+  belong in `Due today`.
+- A count opens the idea note at that heading. The name opens the note.
+- The idea note has a small card with a link to its owner, the number of open
+  tasks, the same counts, and the next date after today.
+- The counts come from the Tasks plugin. Until it has loaded, the row is only the
+  link, never zeros.
 
 They also treat a project and its idea note as one project:
 
