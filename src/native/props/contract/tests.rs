@@ -91,6 +91,7 @@ fn context(kind: NoteKind, note: &str) -> InspectContext {
             },
             plan: PlanConfig::default(),
             freshness: FreshnessConfig::default(),
+            no_moves: None,
         }),
     }
 }
@@ -508,12 +509,11 @@ fn area(frontmatter: &str) -> String {
 }
 
 #[test]
-fn agent_instructions_are_the_last_row_of_areas_and_projects() {
+fn agent_instructions_have_a_row_on_areas_and_projects() {
     for kind in [NoteKind::Area, NoteKind::Project] {
         let note = area("");
         let report = inspect(&note, &context(kind, &note)).report;
-        let row = report.contract.as_ref().unwrap().settings.last().unwrap();
-        assert_eq!(row.id, "agent_instructions");
+        let row = setting(&report, "agent_instructions");
         assert_eq!(row.label, "Agent instructions");
         assert_eq!(row.keys, ["agent_instructions"]);
         assert_eq!(row.stage, "list");

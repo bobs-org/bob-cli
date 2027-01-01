@@ -14,7 +14,8 @@
 //! moves tasks: [`place`] says where each one belongs, [`groups`] orders an
 //! idea note, [`plan`] works out a whole run without writing, and [`run`]
 //! writes it. [`sync`], [`list`], [`check`] and [`switch`], which turns a pair
-//! on and off, are the commands of `bob ideas` ([`cli`]).
+//! on and off, are the commands of `bob ideas` ([`cli`]). [`setting`] reports
+//! a pair to the `=` settings editor.
 //!
 //! Two rules keep a half-broken pair harmless. Reading follows the idea
 //! note's own `type` and `parent:`, so its tasks stay the owner's even when
@@ -51,6 +52,7 @@ mod partner;
 mod place;
 mod plan;
 mod run;
+mod setting;
 mod switch;
 mod sync;
 
@@ -64,7 +66,8 @@ pub(crate) use cli::{
     build_cli_sync, run_check, run_disable, run_enable, run_list, run_sync,
 };
 
-pub(crate) use machine::{nothing_to_sync, NOT_THE_MOVING_MACHINE};
+pub(crate) use machine::{may_move, nothing_to_sync, NOT_THE_MOVING_MACHINE};
+pub(crate) use setting::{setting_of, IdeaNoteSetting};
 
 pub(crate) use locate::{
     contents_with_task, idea_note_on_disk, note_with_task, note_with_task_in,

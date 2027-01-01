@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::{
     look::Look,
     place::Half,
-    plan::{PairPlan, PairState, IN_BOTH_NOTES},
+    plan::{PairState, IN_BOTH_NOTES},
     sync::counted,
     PairProblem,
 };
@@ -30,9 +30,8 @@ pub(super) struct Report {
     warnings: Vec<String>,
 }
 
-fn explain(problem: PairProblem, pair: &PairPlan) -> String {
-    let named = |half: Half| pair.note(half).unwrap_or_default();
-    let (owner, idea) = (named(Half::Main), named(Half::Idea));
+/// `owner` and `idea` are paths, empty when the pair has no such note.
+pub(super) fn explain(problem: PairProblem, owner: &str, idea: &str) -> String {
     match problem {
         PairProblem::LinkInvalid => "idea_note: must be one wikilink".into(),
         PairProblem::NoteMissing => "idea_note: names no note".into(),
@@ -66,6 +65,7 @@ pub(super) fn read(vault: &Path) -> Result<Report, TxnFailure> {
     let mut findings = Vec::new();
     for pair in &look.plan.pairs {
         if let PairState::Unsound(problem) = pair.state {
+            let named = |half: Half| pair.note(half).unwrap_or_default();
             findings.push(Finding {
                 path: pair
                     .note(Half::Main)
@@ -74,7 +74,11 @@ pub(super) fn read(vault: &Path) -> Result<Report, TxnFailure> {
                 line: None,
                 code: problem.code(),
                 is_error: true,
-                message: explain(problem, pair),
+                message: explain(
+                    problem,
+                    &named(Half::Main),
+                    &named(Half::Idea),
+                ),
             });
         }
         for left in &pair.left {

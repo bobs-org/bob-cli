@@ -6,7 +6,10 @@ use std::{
 
 use serde::Deserialize;
 
-use super::*;
+use super::{
+    setting::{DISABLE_ACTION as DISABLE, ENABLE_ACTION as ENABLE},
+    *,
+};
 use crate::native::{
     pomodoro_homes::{
         effective_clock, HomeKind, HomeResolver, IndexedHomeSource, TypeRules,
@@ -222,4 +225,84 @@ fn a_parked_task_keeps_its_owners_home() {
         .as_deref(),
         Some("sase")
     );
+}
+
+/// The settings row says what is there and runs the command that helps.
+#[test]
+fn the_settings_row_offers_the_command_that_gets_somewhere() {
+    const OWNER: &str = "type: \"[[project]]\"\n";
+    const IDEAS: &str = "type: \"[[idea_note]]\"\nparent: \"[[sase]]\"\n";
+    let key = |link: &str| format!("{OWNER}idea_note: {link}\n");
+    let linked = key("\"[[sase_ideas]]\"");
+    let other = format!("{OWNER}idea_note: \"[[sase_ideas]]\"\n");
+    let cases: [(&str, &str, &[(&str, &str)], _); 10] = [
+        ("no key", OWNER, &[], (None, None, ENABLE)),
+        ("blank key", &key(""), &[], (None, None, ENABLE)),
+        (
+            "a start cut short",
+            OWNER,
+            &[("sase_ideas.md", IDEAS)],
+            (Some("sase_ideas.md"), Some("one_way"), ENABLE),
+        ),
+        (
+            "sound",
+            &linked,
+            &[("sase_ideas.md", IDEAS)],
+            (Some("sase_ideas.md"), None, DISABLE),
+        ),
+        (
+            "sound, with another idea note",
+            &linked,
+            &[("sase_ideas.md", IDEAS), ("a_ideas.md", IDEAS)],
+            (Some("sase_ideas.md"), None, DISABLE),
+        ),
+        (
+            "archived copies do not count",
+            &linked,
+            &[("sase_ideas.md", IDEAS), ("done/old.md", &other)],
+            (Some("sase_ideas.md"), None, DISABLE),
+        ),
+        (
+            "no note",
+            &linked,
+            &[],
+            (None, Some("note_missing"), ENABLE),
+        ),
+        (
+            "no link",
+            &key("sase_ideas"),
+            &[("sase_ideas.md", IDEAS)],
+            (None, Some("link_invalid"), DISABLE),
+        ),
+        (
+            "a notebook",
+            &linked,
+            &[("sase_ideas.md", "type: \"[[notebook]]\"\n")],
+            (Some("sase_ideas.md"), Some("wrong_type"), DISABLE),
+        ),
+        (
+            "two owners",
+            &linked,
+            &[("sase_ideas.md", IDEAS), ("bob.md", &other)],
+            (Some("sase_ideas.md"), Some("two_owners"), DISABLE),
+        ),
+    ];
+    for (name, owner, others, (idea_note, problem, action)) in cases {
+        let notes: BTreeMap<PathBuf, String> = [("sase.md", owner)]
+            .iter()
+            .chain(others)
+            .map(|(path, text)| (path.into(), format!("---\n{text}---\n")))
+            .collect();
+        let index = NoteIndex::from_paths(notes.keys().cloned());
+        let found = setting_of(
+            notes
+                .iter()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+            &index,
+            Path::new("sase.md"),
+        );
+        assert_eq!(found.idea_note, idea_note.map(PathBuf::from), "{name}");
+        assert_eq!(found.problem.map(|(code, _)| code), problem, "{name}");
+        assert_eq!(found.action, action, "{name}");
+    }
 }

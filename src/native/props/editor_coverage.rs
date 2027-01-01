@@ -37,6 +37,8 @@ enum Coverage {
     Op(&'static str),
     Derived(&'static str),
     Identity(&'static str),
+    /// A command of its own makes the change, and `=` runs it.
+    Command(&'static str),
     Migration,
     Generic,
     Deferred(&'static str),
@@ -119,6 +121,11 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         "agent_instructions",
         Coverage::Op("setting.set"),
     ),
+    (
+        "props.area",
+        "idea_note",
+        Coverage::Command("bob ideas enable"),
+    ),
     ("props.project", "parent", Coverage::Op("setting.set")),
     ("props.project", "color", Coverage::Op("setting.set")),
     ("props.project", "task_type", Coverage::Op("setting.set")),
@@ -141,6 +148,11 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         "props.project",
         "agent_instructions",
         Coverage::Op("setting.set"),
+    ),
+    (
+        "props.project",
+        "idea_note",
+        Coverage::Command("bob ideas enable"),
     ),
     ("props.reference", "title", Coverage::Op("setting.set")),
     ("props.reference", "summary", Coverage::Op("setting.set")),
@@ -368,6 +380,14 @@ fn every_authored_property_card_key_has_one_live_editor_classification() {
                         setting.stage,
                     );
                 }
+            }
+            Coverage::Command(command) => {
+                assert!(command.starts_with("bob "), "{command:?}");
+                let kind = settings_kind_for_family(family_name)
+                    .expect("only settings have a command");
+                let setting = settings::for_key(kind, key)
+                    .expect("props family keys come from the contract");
+                assert_eq!(setting.stage, "command", "{family_name}.{key}");
             }
             Coverage::Migration | Coverage::Generic => {}
         }

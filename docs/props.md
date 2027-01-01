@@ -276,9 +276,9 @@ projects, and `done/` or `_conflicts/` targets. A note with only
 Settings have this stable order:
 
 - Area: Summary, Lives under, Hue, Default type, Clock, Ready cap, Review,
-  Capture names, Agent instructions.
+  Capture names, Agent instructions, Idea note.
 - Project: Lives under, Hue, Default type, Clock, Stats root, Ready cap,
-  Review, Capture names, Agent instructions.
+  Review, Capture names, Agent instructions, Idea note.
 - Prose: Title, Summary, Lives under, Section numbers.
 
 | Setting id | Keys | Valid values |
@@ -295,6 +295,7 @@ Settings have this stable order:
 | `task_refresh` | `task_refresh` | 1–365 days. |
 | `project_name_aliases` | `project_name_aliases` | A list of nonblank, distinct strings; duplicates are case-insensitive. Cross-note collisions and stem shadows warn. |
 | `agent_instructions` | `agent_instructions` | One string or a list of one-line strings, by the rules in [Agent instructions](agents.md#agent-instructions). Over 1,000 characters in one note warns. |
+| `idea_note` | `idea_note` | None. Only [`bob ideas enable`](idea-notes.md#bob-ideas-enable) and [`disable`](idea-notes.md#bob-ideas-disable) change it, because they also move the tasks. |
 
 Clearing a setting removes its local key(s). Ready cap and Review use Bob's
 configuration by residence; they never inherit from a parent. Other inherited
@@ -329,6 +330,10 @@ double quotes, so a later hand edit cannot turn ` #` or `: ` into YAML syntax.
 Items are trimmed and blank ones dropped. A value with nothing left removes the
 key. Generic writes keep the YAML they are given, but every route refuses a
 value that [agents could not read](agents.md#agent-instructions), and says why.
+
+No operation changes `idea_note` on an area or project: not `setting.set` or
+`setting.clear`, and not a generic set, unset, or rename. Each refuses with
+`prop_setting_disabled`, and the hint has the command to run.
 
 Clock values are strict objects:
 
@@ -424,7 +429,20 @@ a prose-kind `contract` and `props_prose_contract_v1`. Ordinary notes omit both.
   `agent_instructions` value that agents cannot read is an error here. Its code
   is `agent_instructions_` plus the
   [diagnostic code](agents.md#agent-instructions).
-- `help` and `disabled` (Stats root is disabled on a top-level project).
+- `help` and `disabled` (Stats root is disabled on a top-level project). A
+  disabled row can say why in `reason`.
+
+The `idea_note` row has the stage `command`, and `action` names what choosing it
+runs on the note:
+
+- `ideas_enable` is [`bob ideas enable`](idea-notes.md#bob-ideas-enable). It is
+  there when the note has no key, or the key names no note. The label is `Off`.
+- `ideas_disable` is [`bob ideas disable`](idea-notes.md#bob-ideas-disable). The
+  label is the idea note's name, or `not linked` when the key leads to no one note.
+- An `issues[]` code is `idea_note_` plus the
+  [pair problem](idea-notes.md#pair-problems).
+- The row is `disabled` on a machine that may not move tasks, and `reason` says
+  which machine does.
 
 Projects also report `prj`: `{line, criterion, scheduled, depends_on[],
 blocks[]}` from the first `^prj` line before the first H2.

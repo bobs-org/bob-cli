@@ -48,6 +48,9 @@ type: "[[idea_note]]"
 
 `idea_note` is a reserved record type name, like `notebook`.
 
+`bob props update` refuses to change the key on an area or project, because
+linking or unlinking alone would leave the tasks behind.
+
 ## Who owns the tasks
 
 Two rules keep a half-broken pair harmless.
@@ -492,7 +495,10 @@ The plugins show a parked task as its owner's:
 - Tasks of the other note come right after this note's own in those pickers,
   from either side of the pair. An empty filter lists them too.
 - The review interval is the owner's `task_refresh`.
-- The `=` settings editor works with and without an *Idea note* row from `bob`.
+- The *Idea note* row of the `=` settings editor turns the idea note on or off. It
+  shows the name or `Off`. Choosing it says how many tasks would move and how many
+  notes would change, and Enter then runs `bob ideas enable` or `disable`. On a
+  machine that may not move tasks the row is locked and says why.
 
 The owner's card has a row for its parked tasks, such as
 `💡 sase ideas   P1 11   P2 14   P3 55   ·  5 due`:

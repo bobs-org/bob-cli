@@ -12,6 +12,7 @@ use crate::native::{
     agent_instructions::{self, AgentInstructions, Diagnostic},
     capture_targets::alias_conflict_warnings,
     freshness::state::parse_note_refresh,
+    idea_notes,
     note_ready::{parse_ready_cap, CapSource},
     plan_budget::normalize_component,
     pomodoro_homes::{
@@ -52,6 +53,23 @@ fn unreadable_instructions(index: usize, found: &[Diagnostic]) -> PropsError {
         index,
         message,
         "Use a list of one-line items, each in double quotes.",
+    )
+}
+
+/// Linking or unlinking an idea note by itself would leave its tasks behind, so
+/// only `bob ideas` does it.
+fn only_by_command(
+    context: &InspectContext,
+    index: usize,
+    verb: &str,
+) -> PropsError {
+    let note = context.normalized_path.trim_end_matches(".md");
+    error(
+        "prop_setting_disabled",
+        idea_notes::PROPERTY,
+        index,
+        "bob ideas changes idea_note, because it also moves the tasks",
+        &format!("Run `bob ideas {verb} {note}`."),
     )
 }
 
@@ -225,6 +243,9 @@ pub(crate) fn value(
             }
             Value::Sequence(items.into_iter().map(Value::String).collect())
         }
+        idea_notes::PROPERTY => {
+            return Err(only_by_command(context, index, "enable"));
+        }
         _ => value.clone(),
     };
     Ok((canonical, warnings))
@@ -321,9 +342,13 @@ pub(crate) fn removal(
     key: &str,
     index: usize,
 ) -> Result<(), PropsError> {
-    if key == "parent"
-        && settings::for_key(context.roles.note_kind, key).is_some()
-    {
+    if settings::for_key(context.roles.note_kind, key).is_none() {
+        return Ok(());
+    }
+    if key == idea_notes::PROPERTY {
+        return Err(only_by_command(context, index, "disable"));
+    }
+    if key == "parent" {
         Err(error(
             "prop_required",
             key,

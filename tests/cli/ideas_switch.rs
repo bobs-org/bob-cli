@@ -410,3 +410,106 @@ fn only_the_moving_machine_switches() {
     }
     assert!(athena.read("sase.md").contains("^park"));
 }
+
+/// The last row of the `=` settings editor.
+fn row(shown: &Value) -> &Value {
+    let rows = shown["contract"]["settings"].as_array().expect("settings");
+    let row = rows.last().expect("a row");
+    assert_eq!(row["id"], "idea_note", "{shown:#}");
+    row
+}
+
+#[test]
+fn the_settings_row_follows_the_switch_and_takes_no_value() {
+    let vault = Vault::without_pair("row", PARK);
+    let show =
+        || json_of(&vault.run(&["props", "show", "sase.md", "-f", "json"]));
+    let refused = |op: Value, command: &str| {
+        let shown = show();
+        let before = vault.read("sase.md");
+        let input = json!({
+            "schema_version": 1, "expect": shown["fingerprint"], "ops": [op],
+        });
+        let output = run_with_stdin(
+            &mut vault
+                .bob(&["props", "update", "sase.md", "-i", "-", "-f", "json"]),
+            &input.to_string(),
+        );
+        assert_eq!(output.status.code(), Some(2), "{op}");
+        let error = &json_of(&output)["error"];
+        assert_eq!(error["code"], "prop_setting_disabled", "{op}: {error}");
+        assert!(
+            error["hint"].as_str().unwrap().contains(command),
+            "{op}: {error}"
+        );
+        assert_eq!(vault.read("sase.md"), before, "{op}");
+    };
+
+    let shown = show();
+    let off = row(&shown);
+    assert_eq!(off["effective"]["label"], "Off");
+    assert_eq!(off["effective"]["value"], Value::Null);
+    assert_eq!(off["action"], "ideas_enable");
+    assert_eq!(
+        (&off["declared"], &off["disabled"]),
+        (&json!(false), &json!(false))
+    );
+    let link = "[[sase_ideas]]";
+    for op in [
+        json!({"op": "setting.set", "setting": "idea_note", "value": link}),
+        json!({"op": "prop.set", "key": "idea_note", "value": link}),
+        json!({"op": "prop.set_yaml", "key": "idea_note", "yaml": "x"}),
+    ] {
+        refused(op, "bob ideas enable sase");
+    }
+
+    successful(vault.switch(&["enable", "sase.md"]));
+    let shown = show();
+    let on = row(&shown);
+    assert_eq!(on["value"], link);
+    assert_eq!(on["effective"]["value"], "sase_ideas");
+    assert_eq!(on["effective"]["label"], "sase_ideas");
+    assert_eq!(on["effective"]["from"], "sase_ideas.md");
+    assert_eq!(on["action"], "ideas_disable");
+    assert!(on.get("issues").is_none(), "{on}");
+    for op in [
+        json!({"op": "setting.clear", "setting": "idea_note"}),
+        json!({"op": "prop.unset", "key": "idea_note"}),
+        json!({"op": "prop.rename", "key": "idea_note", "to": "spare"}),
+    ] {
+        refused(op, "bob ideas disable sase");
+    }
+
+    // The key alone is gone, so the other half says what is wrong.
+    vault.put("sase.md", &vault.read("sase.md").replace(KEY, ""));
+    let shown = show();
+    let broken = row(&shown);
+    assert_eq!(broken["effective"]["label"], "Off");
+    assert_eq!(broken["action"], "ideas_enable");
+    assert_eq!(broken["issues"][0]["code"], "idea_note_one_way");
+
+    successful(vault.switch(&["enable", "sase"]));
+    successful(vault.switch(&["disable", "sase"]));
+    assert_eq!(row(&show())["effective"]["label"], "Off");
+}
+
+#[test]
+fn the_settings_row_is_locked_where_no_task_may_move() {
+    let fleet = Fleet::enrolled("switch-row");
+    for host in [&fleet.mac, &fleet.athena] {
+        configure(host, "[]");
+        add_pair(host);
+    }
+    let row_on = |host: &crate::note_queue::Host| {
+        let output = host.run(&["props", "show", "sase.md", "-f", "json"]);
+        assert_success(&output);
+        row(&json_of(&output)).clone()
+    };
+    let locked = row_on(&fleet.athena);
+    assert_eq!(locked["disabled"], true);
+    assert_eq!(locked["reason"], "mac moves tasks, not this machine");
+    assert_eq!(locked["effective"]["label"], "sase_ideas");
+    let open = row_on(&fleet.mac);
+    assert_eq!(open["disabled"], false);
+    assert!(open.get("reason").is_none(), "{open}");
+}

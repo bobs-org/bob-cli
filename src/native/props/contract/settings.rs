@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::native::{agent_instructions, props::roles::NoteKind};
+use crate::native::{agent_instructions, idea_notes, props::roles::NoteKind};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Setting {
@@ -140,6 +140,15 @@ const AGENT_INSTRUCTIONS: Setting = Setting {
     stage: "list",
     kinds: &["list"],
 };
+/// Turning it on or off also moves tasks, so a command does it and no setting
+/// operation can.
+const IDEA_NOTE: Setting = Setting {
+    id: idea_notes::PROPERTY,
+    label: "Idea note",
+    keys: &[idea_notes::PROPERTY],
+    stage: "command",
+    kinds: &["text"],
+};
 const PROSE_SECTION_NUMBERS: Setting = Setting {
     id: "section_numbers",
     label: "Section numbers",
@@ -160,6 +169,7 @@ pub(crate) fn for_kind(kind: NoteKind) -> &'static [Setting] {
             REVIEW,
             ALIASES,
             AGENT_INSTRUCTIONS,
+            IDEA_NOTE,
         ],
         NoteKind::Project => &[
             PARENT,
@@ -171,6 +181,7 @@ pub(crate) fn for_kind(kind: NoteKind) -> &'static [Setting] {
             REVIEW,
             ALIASES,
             AGENT_INSTRUCTIONS,
+            IDEA_NOTE,
         ],
         NoteKind::Reference => &[
             REF_TITLE,

@@ -21,7 +21,7 @@ pub(crate) struct ContractIssue {
 }
 
 impl ContractIssue {
-    fn warning(
+    pub(super) fn warning(
         code: &str,
         line: Option<usize>,
         message: impl Into<String>,

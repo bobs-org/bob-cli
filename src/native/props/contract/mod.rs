@@ -19,10 +19,11 @@ use crate::native::{
         load_freshness_config, load_plan_config, load_theme_sources,
         themes::ThemeSources, FreshnessConfig, PlanConfig,
     },
+    idea_notes,
     notebooks::snapshot::VaultSnapshot,
 };
 
-use super::PropsError;
+use super::{roles::NoteKind, PropsError};
 
 /// Read-only dependencies, refreshed along with the note under the write lock.
 #[derive(Debug, Clone)]
@@ -32,10 +33,12 @@ pub(crate) struct Context {
     pub(crate) types: ThemeSources,
     pub(crate) plan: PlanConfig,
     pub(crate) freshness: FreshnessConfig,
+    /// Why this machine may not move tasks between a note and its idea note.
+    pub(crate) no_moves: Option<String>,
 }
 
 impl Context {
-    pub(crate) fn load(vault: &Path) -> Self {
+    pub(crate) fn load(vault: &Path, kind: NoteKind) -> Self {
         let config = crate::native::config::config_path();
         Self {
             snapshot: VaultSnapshot::load(vault),
@@ -43,6 +46,9 @@ impl Context {
             types: load_theme_sources(),
             plan: load_plan_config(&config).unwrap_or_default(),
             freshness: load_freshness_config(&config).unwrap_or_default(),
+            no_moves: settings::by_id(kind, idea_notes::PROPERTY)
+                .and_then(|_| idea_notes::may_move(vault).err())
+                .map(|failure| failure.message),
         }
     }
 }

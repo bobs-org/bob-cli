@@ -10,6 +10,7 @@ use crate::native::{
     agent_instructions::{self, AgentInstructions},
     config::{PlanConfig, ThemesConfig},
     freshness::state::parse_note_refresh,
+    idea_notes::{self, IdeaNoteSetting},
     markdown,
     note_ready::{parse_ready_cap, CapSource},
     notebooks::snapshot::{display_slash, LiteKind, VaultSnapshot},
@@ -100,6 +101,7 @@ pub(super) struct View<'a> {
     pub types: &'a crate::native::config::themes::ThemeSources,
     pub plan: &'a PlanConfig,
     pub freshness: &'a crate::native::config::FreshnessConfig,
+    pub no_moves: Option<&'a str>,
 }
 
 impl<'a> View<'a> {
@@ -120,6 +122,7 @@ impl<'a> View<'a> {
             types: &context.types,
             plan: &context.plan,
             freshness: &context.freshness,
+            no_moves: context.no_moves.as_deref(),
         }
     }
 
@@ -276,10 +279,10 @@ fn setting_report(
     if kind == NoteKind::Reference {
         return reference_setting_report(setting, path, contents, document);
     }
-    let declared = setting
-        .keys
-        .iter()
-        .any(|key| document.entries.iter().any(|entry| entry.key == *key));
+    if setting.id == idea_notes::PROPERTY {
+        return idea_note_report(view, setting, path, document);
+    }
+    let declared = is_declared(setting, document);
     let value = declared_value(setting, document);
     let (effective, disabled) = match setting.id {
         "title" if kind == NoteKind::Prose => {
@@ -341,10 +344,7 @@ fn reference_setting_report(
     contents: &str,
     document: &PropsDocument,
 ) -> SettingReport {
-    let declared = setting
-        .keys
-        .iter()
-        .any(|key| document.entries.iter().any(|entry| entry.key == *key));
+    let declared = is_declared(setting, document);
     let mut value = declared_value(setting, document);
     let body = contents.get(document.body_range.clone()).unwrap_or("");
     let managed_embed = crate::native::ref_tasks::find_managed_embed(body);
@@ -457,6 +457,70 @@ fn reference_setting_report(
         target,
         action,
     }
+}
+
+/// The pair this note is half of. Its own command turns it on or off, so the
+/// row names that command instead of taking a value.
+fn idea_note_report(
+    view: &View<'_>,
+    setting: &Setting,
+    path: &Path,
+    document: &PropsDocument,
+) -> SettingReport {
+    let notes = view
+        .buffers
+        .iter()
+        .map(|(note, text)| (Path::new(note), text.as_str()));
+    let found = idea_notes::setting_of(notes, &view.index, path);
+    let declared = is_declared(setting, document);
+    let idea_note = found.idea_note.as_deref().filter(|_| found.is_on());
+    let name = idea_note.map(View::stem);
+    let label = match &name {
+        Some(name) => name.clone(),
+        None if found.is_on() => "not linked".to_owned(),
+        None => "Off".to_owned(),
+    };
+    let IdeaNoteSetting {
+        problem, action, ..
+    } = &found;
+    SettingReport {
+        id: setting.id,
+        label: setting.label,
+        keys: setting.keys,
+        stage: setting.stage,
+        declared,
+        value: declared_value(setting, document),
+        effective: Effective {
+            value: json!(name),
+            source: if declared { "self" } else { "none" },
+            from: idea_note.map(View::slash),
+            label,
+        },
+        choices: Vec::new(),
+        issues: problem
+            .iter()
+            .map(|(code, message)| {
+                issues::ContractIssue::warning(
+                    &format!("{}_{code}", setting.id),
+                    None,
+                    message.as_str(),
+                )
+            })
+            .collect(),
+        help: "A second note that holds this note's parked tasks.".to_owned(),
+        disabled: view.no_moves.is_some(),
+        reason: view.no_moves.map(str::to_owned),
+        route: None,
+        target: None,
+        action: Some(*action),
+    }
+}
+
+fn is_declared(setting: &Setting, document: &PropsDocument) -> bool {
+    setting
+        .keys
+        .iter()
+        .any(|key| document.entries.iter().any(|entry| entry.key == *key))
 }
 
 fn declared_value(setting: &Setting, document: &PropsDocument) -> JsonValue {

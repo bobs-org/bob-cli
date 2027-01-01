@@ -544,7 +544,10 @@ fn inspect_note(
 fn load_contract(vault: &Path, context: &mut InspectContext) {
     if !super::contract::settings::for_kind(context.roles.note_kind).is_empty()
     {
-        context.contract = Some(super::contract::Context::load(vault));
+        context.contract = Some(super::contract::Context::load(
+            vault,
+            context.roles.note_kind,
+        ));
     }
 }
 
