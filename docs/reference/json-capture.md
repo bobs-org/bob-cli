@@ -28,16 +28,18 @@ Preview ID and name writes with `-d`.
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row, optional `sase_project`); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
 | `bob capture-task-id` | `-f json` | ID write (or `-d` plan) plus `note_path` and picker `*_replacement` strings; notebook notes add `item_kind: "note"` and `parent_replacement: "@nb+ID"` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-draft` | `-f json` | [Task draft](#capture-draft) | `schema_version: 1` | [Capture draft](../capture.md#bob-capture-draft) |
-| `bob capture-drawers` | `-f json` | Whole-bold direct-child drawers plus catalog recents; rows include `marker` (`bold`) and project-note sections use `section` | `schema_version: 1` | [Task drawers](../task-drawers.md) |
+| `bob capture-drawers` | `-f json` | Whole-bold direct-child drawers, catalog recents; rows include `marker` (`bold`) and project-note sections use `section` | `schema_version: 1` | [Task drawers](../task-drawers.md) |
 | `bob capture-tasks` | `-f json` | Note’s open tasks, block IDs and statuses | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
 | `bob capture-templates list` | `-f json` | Saved-template shelf entries | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
-| `bob capture-templates save` | `-f json` | Saved definition plus shelf position | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
+| `bob capture-templates save` | `-f json` | Saved definition, shelf position | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates show` | `-f json` | One saved definition | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
-| `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
+| `bob capture-templates delete` | `-f json` | Removed entries, remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
+[Parked tasks](../idea-notes.md#finding-a-task) return their idea note's `route`.
+
 `preview_rows[]` give `text`, `depth` and `role` (`section` for headings
-and their blank lines). Edits use `task_blocks`, `pomodoro_blocks` or `section_blocks`.
+and blank lines). Edits use `task_blocks`, `pomodoro_blocks` or `section_blocks`.
 
 [`todo_marks`](../capture.md#preview-todos) locates [TODOs](../task-todos.md)
 by preview or task-block line (`todo`, `task_line_todo_marks`).
@@ -56,10 +58,10 @@ Each `%c:<name>` clip adds `pinned` (`name`, UTC `at`).
 doesn't.
 
 Only real Gap Note captures add `gap_note`
-(`threshold_minutes`, `offer`, `written`, plus `moved` when non-empty);
+(`threshold_minutes`, `offer`, `written`, `moved` when non-empty);
 both nullable keys stay. `moved[]` carries `from`, `at`, `text`,
-`line`, `start`, `end`, `minutes`, and `open`. Line numbers reflect final
-block ordering, including dry runs.
+`line`, `start`, `end`, `minutes`, and `open`. Line numbers are final,
+even in dry runs.
 Body-free Gmail previews follow the [Gmail-link contract](../capture.md#gmail-links).
 
 ### Capture draft

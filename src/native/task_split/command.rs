@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::native::{
     capture::{self},
     collect_done::link_repair_markdown_files,
-    config, env as bob_env,
+    config, env as bob_env, idea_notes,
     note_tasks::{self, BlockIdLookup},
     req_instants::req_birth_suffix,
     rerun_line::RerunLine,
@@ -39,6 +39,7 @@ use crate::native::{
         card::ArmGesture,
         confirm::{self, AgentTodoReport, Approval, Landed, TaskOrigin},
     },
+    vault_links::NoteIndex,
 };
 
 use super::plan::{
@@ -391,15 +392,31 @@ fn resolve_request(
     selection: SplitSelection,
     task_settings: &note_tasks::NoteTaskSettings,
 ) -> Result<SplitRequest, super::plan::SplitError> {
-    let contents = snapshot.notes.get(&owner.path).ok_or_else(|| {
-        super::plan::SplitError {
-            code: "split_owner_missing",
-            message: format!(
-                "{} does not exist in the vault",
-                owner.path.display()
-            ),
-        }
-    })?;
+    let path = match &owner.block_id {
+        Some(id) => idea_notes::note_with_task_in(
+            &NoteIndex::from_paths(snapshot.notes.keys().cloned()),
+            &snapshot.notes,
+            &owner.path,
+            id,
+            task_settings,
+        )
+        .map_err(|both| super::plan::SplitError {
+            code: both.code(),
+            message: both.to_string(),
+        })?,
+        None => owner.path.clone(),
+    };
+    let contents =
+        snapshot
+            .notes
+            .get(&path)
+            .ok_or_else(|| super::plan::SplitError {
+                code: "split_owner_missing",
+                message: format!(
+                    "{} does not exist in the vault",
+                    path.display()
+                ),
+            })?;
     let line = if let Some(id) = &owner.block_id {
         match note_tasks::scan(contents, task_settings).by_block_id(id) {
             BlockIdLookup::Found(task) => task.line_index + 1,
@@ -408,7 +425,7 @@ fn resolve_request(
                     code: "split_owner_missing",
                     message: format!(
                         "no task with block ID ^{id} in {}",
-                        owner.path.display()
+                        path.display()
                     ),
                 })
             }
@@ -417,7 +434,7 @@ fn resolve_request(
                     code: "split_owner_ambiguous",
                     message: format!(
                         "block ID ^{id} appears {count} times in {}",
-                        owner.path.display()
+                        path.display()
                     ),
                 })
             }
@@ -435,7 +452,7 @@ fn resolve_request(
         1
     };
     Ok(SplitRequest {
-        owner_path: owner.path.clone(),
+        owner_path: path,
         owner_line: line,
         selection,
     })

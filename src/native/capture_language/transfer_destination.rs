@@ -252,13 +252,18 @@ fn judge_destination(
     }
     let note = route.to_ascii_lowercase();
     let taskless = notebook_policy.and_then(|policy| policy.taskless(route));
-    if taskless == Some(TasklessNote::Album)
+    if taskless == Some(&TasklessNote::Album)
         || record_policy.is_some_and(|policy| policy.is_album_route(route))
     {
         return Judgement::Refuse(
             TRANSFER_DESTINATION_ALBUM_CODE,
             refusals::album(&note),
         );
+    }
+    if let Some(TasklessNote::Idea(refusal)) = taskless
+        && !names_task(line)
+    {
+        return Judgement::Refuse(refusal.code(), refusal.to_string());
     }
     let names_section = matches!(
         line,
@@ -271,7 +276,7 @@ fn judge_destination(
         TransferScan::Valid { destination, .. }
             if destination.kind == TransferDestinationKind::Section
     );
-    if taskless == Some(TasklessNote::Prose) && !names_section {
+    if taskless == Some(&TasklessNote::Prose) && !names_section {
         return Judgement::Refuse(
             TRANSFER_DESTINATION_PROSE_CODE,
             refusals::prose(&note),
@@ -295,6 +300,22 @@ fn judge_destination(
         );
     }
     Judgement::Accept
+}
+
+/// Whether the line names a task that is already in the note, or a drawer of
+/// one, or is on its way to.
+fn names_task(line: &TransferScan) -> bool {
+    match line {
+        TransferScan::Valid { destination, .. } => matches!(
+            destination.kind,
+            TransferDestinationKind::Task | TransferDestinationKind::Drawer
+        ),
+        TransferScan::Incomplete { need, .. } => matches!(
+            need,
+            TransferNeed::Task | TransferNeed::BlockId | TransferNeed::Drawer
+        ),
+        _ => false,
+    }
 }
 
 /// Judge what follows `@album/`.

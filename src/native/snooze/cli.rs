@@ -22,7 +22,8 @@ use crate::native::{
     capture::line_spans,
     capture_dependency_tasks,
     config::{self, NotifyMode, PlanConfig},
-    env as bob_env, event_task, note_tasks,
+    env as bob_env, event_task, idea_notes,
+    note_tasks::{self, NoteTaskSettings},
     plan_budget::{self, off_clock::DiskCloseVault},
     pomodoro,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
@@ -31,7 +32,7 @@ use crate::native::{
     task_locator::TaskLocator,
     task_settle::SettleContext,
     task_status_hooks::TaskStatusType,
-    vault_links::LinkResolution,
+    vault_links::{LinkResolution, NoteIndex},
 };
 
 use super::{
@@ -480,7 +481,9 @@ fn drop_task(request: &Request, locator_text: &str) -> Result<Value, CliError> {
     let initial_now = clock_now()?;
     let initial_day = day(&request.bob_dir, &initial_snapshot, &initial_now)?;
     ensure_today(&initial_day, &initial_now)?;
-    let _initial = drop_plan(&initial_snapshot, &initial_day, locator_text)?;
+    let settings = note_tasks::read_settings(&request.bob_dir);
+    let _initial =
+        drop_plan(&initial_snapshot, &initial_day, &settings, locator_text)?;
     if request.dry_run {
         return Ok(drop_report(&initial_day, &initial_now, true));
     }
@@ -505,7 +508,7 @@ fn drop_task(request: &Request, locator_text: &str) -> Result<Value, CliError> {
             return Ok(deferred_drop_report(&day, &now));
         }
         ensure_today(&day, &now)?;
-        let plan = drop_plan(&snapshot, &day, locator_text)?;
+        let plan = drop_plan(&snapshot, &day, &settings, locator_text)?;
         let files = [FilePostimage {
             path: day.relative.clone(),
             contents: plan.day,
@@ -532,8 +535,13 @@ fn wake(request: &Request, task_texts: &[String]) -> Result<Value, CliError> {
     let initial_day = day(&request.bob_dir, &initial_snapshot, &initial_now)?;
     ensure_today(&initial_day, &initial_now)?;
     let plan_config = load_plan_config()?;
-    let initial_explicit =
-        explicit_identities(&initial_snapshot, &initial_day, task_texts)?;
+    let settings = note_tasks::read_settings(&request.bob_dir);
+    let initial_explicit = explicit_identities(
+        &initial_snapshot,
+        &initial_day,
+        &settings,
+        task_texts,
+    )?;
     let initial = wake_plan(
         &request.bob_dir,
         &initial_snapshot,
@@ -670,7 +678,7 @@ fn wake(request: &Request, task_texts: &[String]) -> Result<Value, CliError> {
             ));
         }
         let explicit_identities =
-            explicit_identities(&snapshot, &day, task_texts)?;
+            explicit_identities(&snapshot, &day, &settings, task_texts)?;
         let fresh = wake_plan(
             &request.bob_dir,
             &snapshot,
@@ -783,22 +791,7 @@ fn add_plan(
     let note_index = snapshot.note_index();
     let (mut identities, _) =
         ledger_identities(&day.contents, &day.relative, &note_index);
-    let target_path =
-        match note_index.resolve_detailed(Some(&day.relative), &locator.note) {
-            LinkResolution::Found(path) => path,
-            LinkResolution::Ambiguous => {
-                return Err(CliError::refusal(
-                    "ambiguous_note",
-                    format!("`{}` matches more than one note", locator.note),
-                ));
-            }
-            LinkResolution::Missing => {
-                return Err(CliError::refusal(
-                    "task_not_found",
-                    format!("no note matches `{}`", locator.note),
-                ));
-            }
-        };
+    let target_path = note_of(snapshot, &note_index, day, &locator, &settings)?;
     let contents = snapshot.notes.get(&target_path).ok_or_else(|| {
         CliError::runtime(format!(
             "cannot read task note {}",
@@ -920,9 +913,44 @@ fn settle_changed_notes(
     }
 }
 
+/// The note that holds the task `locator` names, read from today's note.
+fn note_of(
+    snapshot: &InputSnapshot,
+    note_index: &NoteIndex,
+    day: &Day,
+    locator: &TaskLocator,
+    settings: &NoteTaskSettings,
+) -> Result<PathBuf, CliError> {
+    let note =
+        match note_index.resolve_detailed(Some(&day.relative), &locator.note) {
+            LinkResolution::Found(path) => path,
+            LinkResolution::Ambiguous => {
+                return Err(CliError::refusal(
+                    "ambiguous_note",
+                    format!("`{}` matches more than one note", locator.note),
+                ));
+            }
+            LinkResolution::Missing => {
+                return Err(CliError::refusal(
+                    "task_not_found",
+                    format!("no note matches `{}`", locator.note),
+                ));
+            }
+        };
+    idea_notes::note_with_task_in(
+        note_index,
+        &snapshot.notes,
+        &note,
+        &locator.block_id,
+        settings,
+    )
+    .map_err(|both| CliError::refusal(both.code(), both.to_string()))
+}
+
 fn drop_plan(
     snapshot: &InputSnapshot,
     day: &Day,
+    settings: &NoteTaskSettings,
     locator_text: &str,
 ) -> Result<plan::DropPlan, CliError> {
     let locator = TaskLocator::parse(locator_text).ok_or_else(|| {
@@ -932,22 +960,7 @@ fn drop_plan(
         )
     })?;
     let note_index = snapshot.note_index();
-    let target_path =
-        match note_index.resolve_detailed(Some(&day.relative), &locator.note) {
-            LinkResolution::Found(path) => path,
-            LinkResolution::Ambiguous => {
-                return Err(CliError::refusal(
-                    "ambiguous_note",
-                    format!("`{}` matches more than one note", locator.note),
-                ))
-            }
-            LinkResolution::Missing => {
-                return Err(CliError::refusal(
-                    "task_not_found",
-                    format!("no note matches `{}`", locator.note),
-                ))
-            }
-        };
+    let target_path = note_of(snapshot, &note_index, day, &locator, settings)?;
     let identity = TaskIdentity {
         route: target_path,
         block_id: locator.block_id.clone(),
@@ -1010,6 +1023,7 @@ fn wake_plan(
 fn explicit_identities(
     snapshot: &InputSnapshot,
     day: &Day,
+    settings: &NoteTaskSettings,
     task_texts: &[String],
 ) -> Result<Option<Vec<TaskIdentity>>, CliError> {
     if task_texts.is_empty() {
@@ -1027,26 +1041,8 @@ fn explicit_identities(
                     ),
                 )
             })?;
-            let route = match note_index
-                .resolve_detailed(Some(&day.relative), &locator.note)
-            {
-                LinkResolution::Found(path) => path,
-                LinkResolution::Ambiguous => {
-                    return Err(CliError::refusal(
-                        "ambiguous_note",
-                        format!(
-                            "`{}` matches more than one note",
-                            locator.note
-                        ),
-                    ));
-                }
-                LinkResolution::Missing => {
-                    return Err(CliError::refusal(
-                        "task_not_found",
-                        format!("no note matches `{}`", locator.note),
-                    ));
-                }
-            };
+            let route =
+                note_of(snapshot, &note_index, day, &locator, settings)?;
             Ok(TaskIdentity {
                 route,
                 block_id: locator.block_id,

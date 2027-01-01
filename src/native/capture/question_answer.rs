@@ -162,11 +162,12 @@ impl DraftQuestions {
         for (at, BangItem { target, .. }) in self.items.iter().enumerate() {
             // Completing the task walks the same notes, so this is free, and
             // it says what is wrong with a note that is not found.
-            let Ok(note) = resolve_prerequisite_note(
+            let Ok(note) = resolve_typed_task(
                 dependency_ctx,
                 planner,
                 root,
                 &target.note,
+                &target.block_id,
             ) else {
                 continue;
             };

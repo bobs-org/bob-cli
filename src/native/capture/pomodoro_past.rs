@@ -33,7 +33,7 @@ use crate::native::{
         CloseSelection, LedgerClosePolicy, RunningPomodoro,
     },
     capture_pomodoros::{self, PomodoroState},
-    capture_task_toggle,
+    capture_task_toggle, idea_notes,
     ledger_place::{self, LedgerInsert},
     pomodoro,
 };
@@ -1878,13 +1878,34 @@ pub(super) fn record_one_member(
             crate::native::parent_notes::parent_candidates(&request.bob_dir);
         let mut seen = HashSet::new();
         for requested in &member.spec.links {
-            let parent = crate::native::parent_notes::resolve_parent_in(
-                &request.bob_dir,
-                &candidates,
-                &requested.route,
-            )
-            .map_err(|error| CaptureError::usage(error.message()))?;
-            let identity = (parent.route.clone(), requested.block_id.clone());
+            let named = super::plan::relative_target(Some(&requested.route));
+            // An idea note is no home, but Bob's own links name one.
+            let note =
+                if super::idea_home::is_idea_note(&request.bob_dir, &named) {
+                    named
+                } else {
+                    let parent =
+                        crate::native::parent_notes::resolve_parent_in(
+                            &request.bob_dir,
+                            &candidates,
+                            &requested.route,
+                        )
+                        .map_err(|error| {
+                            CaptureError::usage(error.message())
+                        })?;
+                    super::plan::relative_target(Some(&parent.route))
+                };
+            // `@sase:x` and `@sase_ideas:x` can be one task, so look it up
+            // before the duplicate check.
+            let route =
+                idea_notes::route_of(&super::idea_home::staged_note_with_task(
+                    dependency_ctx,
+                    planner,
+                    &request.bob_dir,
+                    &note,
+                    &requested.block_id,
+                )?);
+            let identity = (route.clone(), requested.block_id.clone());
             if !seen.insert(identity) {
                 continue;
             }
@@ -1905,7 +1926,6 @@ pub(super) fn record_one_member(
                 })?
                 .pomodoro_ref
                 .clone();
-            let route = parent.route;
             let task_target = request
                 .bob_dir
                 .join(super::plan::relative_target(Some(&route)));

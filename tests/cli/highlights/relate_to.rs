@@ -636,3 +636,19 @@ printf '200\ntext/html; charset=utf-8\n\n'
         assert_eq!(warnings(&run(&["-k"])), [NOT_KEPT]);
     }
 }
+
+#[test]
+fn a_parked_task_is_linked_in_its_idea_note() {
+    let files = files("parked");
+    let keyed =
+        "---\ntype: \"[[project]]\"\nidea_note: \"[[bob_ideas]]\"\n---\n";
+    write_file(&files.vault.join("sase_bob.md"), keyed);
+    write_file(
+        &files.vault.join("bob_ideas.md"),
+        "---\ntype: \"[[idea_note]]\"\nparent: \"[[sase_bob]]\"\n---\n\
+         - [ ] #task Link the reports ^link-refs\n",
+    );
+    files.commit();
+    let report = files.preview(&["-R", TASK]);
+    assert_eq!(report["link"], "[[bob_ideas#^link-refs]]", "{report}");
+}

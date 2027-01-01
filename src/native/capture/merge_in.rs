@@ -59,7 +59,8 @@ pub(super) fn preflight_marker_conflicts(
 
     let snapshot =
         relations_merge::load_staged_snapshot(planner, &request.bob_dir)?;
-    let sources = resolve_sources(&snapshot, clause, item_number)?;
+    let settings = note_tasks::read_settings(&request.bob_dir);
+    let sources = resolve_sources(&snapshot, clause, &settings, item_number)?;
 
     let mut markers = Vec::new();
     markers.extend(item.parsed.dependencies.iter().map(|marker| {
@@ -76,7 +77,9 @@ pub(super) fn preflight_marker_conflicts(
         // If a modifier's note cannot be resolved, its own planner will
         // report that established error. It cannot be the same canonical
         // source unless both names resolve to the same staged note.
-        let Ok(path) = transfer::resolve_transfer_note(&snapshot, note) else {
+        let Ok(path) = transfer::resolve_transfer_task(
+            &snapshot, note, block_id, &settings,
+        ) else {
             continue;
         };
         if let Some((source, _)) =
@@ -107,9 +110,9 @@ pub(super) fn execute(
 ) -> Result<MergeInExecution, CaptureError> {
     let snapshot =
         relations_merge::load_staged_snapshot(planner, &request.bob_dir)?;
-    let sources = resolve_sources(&snapshot, clause, item_number)?;
-
     let settings = note_tasks::read_settings(&request.bob_dir);
+    let sources = resolve_sources(&snapshot, clause, &settings, item_number)?;
+
     let duplicate_index = first_resolved_duplicate(&sources);
     transfer::refuse_resolved_duplicates(&sources).map_err(|error| {
         error.with_item_span(
@@ -187,6 +190,7 @@ pub(super) fn execute(
 fn resolve_sources(
     snapshot: &VaultSnapshot,
     clause: &MergeInClause,
+    settings: &note_tasks::NoteTaskSettings,
     item_number: usize,
 ) -> Result<Vec<(lexer::TransferSource, PathBuf)>, CaptureError> {
     clause
@@ -194,11 +198,15 @@ fn resolve_sources(
         .iter()
         .map(|source| {
             let transfer_source = source_as_transfer(source);
-            let path = transfer::resolve_transfer_note(snapshot, &source.route)
-                .map_err(|error| {
-                    CaptureError::usage_code(error.to_string(), error.code())
-                        .with_item_span(item_number, (source.start, source.end))
-                })?;
+            let path = transfer::resolve_transfer_task(
+                snapshot,
+                &source.route,
+                &source.block_id,
+                settings,
+            )
+            .map_err(|error| {
+                error.with_item_span(item_number, (source.start, source.end))
+            })?;
             Ok((transfer_source, path))
         })
         .collect()

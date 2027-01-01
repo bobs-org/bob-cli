@@ -130,6 +130,7 @@ anything is written, and any failure rolls the whole batch back.
 | `Buy stamps @bank` | The bank hub holds no tasks: `@bank` refuses with `bank_holds_no_tasks` and teaches `@cash` |
 | `Buy stamps @root` | The vault root (`root.md` by default; configured by `vault.root_file`) holds no tasks: capturing to it refuses with `root_holds_no_tasks` and teaches `@mac_inbox` |
 | `test idea @sase_blog_contents` | A prose note holds no tasks: `@sase_blog_contents` refuses with `prose_holds_no_tasks` and teaches `@sase_blog_contents#section <text>` |
+| `Buy milk @sase_ideas` | An [idea note](idea-notes.md#capture-routes) takes no new content: it refuses with `idea_note_holds_no_captures` and teaches `@sase` |
 | `@route+id @route+id <note>` | Apply the same note, child bullets, and item operations to each named existing task (see [Several tasks on one line](#several-tasks-on-one-line)) |
 | `@route` alone on its line, with no bullets or other markers | Pull the note's unlinked, unblocked Pending, Next, and Ready tasks into today's Pomodoros through the explicit Pull-In choice; see [Pulling ready tasks from a note](#pulling-ready-tasks-from-a-note) |
 | `- ^<id>` in a sealed project-note item | Move that open top-level task from the parent note into this slot in the new project's `## Tasks` section; see [Moving parent tasks in](#moving-parent-tasks-in) |
@@ -9336,6 +9337,15 @@ and writes nothing. `capture-parse` reports the same code with an `@essay#`
 rewrite. Identity is the destination note's frontmatter, from a bounded read
 of that one file. Section bullets (`@prose#section …`), Note Go To, and other
 non-task kinds keep working.
+
+An [idea note](idea-notes.md) (`type: "[[idea_note]]"`) takes no new content of
+any kind. Tasks, section bullets, project notes, reading-queue links, and `>`
+destinations there refuse with `idea_note_holds_no_captures`
+("sase_ideas holds parked tasks; use @sase"), and `capture-parse` offers the
+owner's route as the rewrite. Name a task in it by the owner instead:
+`@sase+id`, `@sase:id`, and `note:id` markers
+[find the task in either note](idea-notes.md#finding-a-task), and an ID that
+both notes use refuses with `task_in_both_notes`.
 
 `--dry-run` prints `would create` or `would update` plus the exact Markdown
 that commit writes. Album-backed drafts also print the staged album index

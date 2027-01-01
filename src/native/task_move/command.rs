@@ -1,6 +1,7 @@
 //! Live command adapter for the snapshot-only task-move planner.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     iter,
@@ -16,7 +17,8 @@ use crate::native::{
     capture_pomodoros::{self},
     collect_done::link_repair_markdown_files,
     config::{self},
-    env as bob_env,
+    env as bob_env, idea_notes,
+    note_tasks::{self, BlockIdLookup, NoteTaskSettings},
     ob::ChildEnv,
     pomodoro,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
@@ -39,8 +41,8 @@ use crate::native::{
 };
 
 use super::{
-    plan_task_move, IdCollisionPolicy, MovePlacement, MovePlan, MoveRequest,
-    MoveSelector, VaultSnapshot,
+    plan::resolve_note, plan_task_move, IdCollisionPolicy, MovePlacement,
+    MovePlan, MoveRequest, MoveSelector, VaultSnapshot,
 };
 
 use crate::native::task_locator::TaskLocator;
@@ -1037,15 +1039,104 @@ fn plan_once(
 ) -> Result<(Scan, MovePlan), (String, String)> {
     let scan = scan_vault(vault)
         .map_err(|error| ("move_scan_failed".to_string(), error.message()))?;
-    plan_from_scan(&scan, request).map(|plan| (scan, plan))
+    plan_from_scan(vault, &scan, request).map(|plan| (scan, plan))
 }
 
 fn plan_from_scan(
+    vault: &Path,
     scan: &Scan,
     request: &MoveRequest,
 ) -> Result<MovePlan, (String, String)> {
+    let request = &from_holding_note(vault, &scan.snapshot, request)?;
     plan_task_move(&scan.snapshot, request)
         .map_err(|error| (error.code().to_string(), error.to_string()))
+}
+
+/// The request with its source set to the note that holds the `-b` tasks:
+/// the note it names, or that note's idea note. Every other selector reads
+/// the note it was given.
+fn from_holding_note<'a>(
+    vault: &Path,
+    snapshot: &VaultSnapshot,
+    request: &'a MoveRequest,
+) -> Result<Cow<'a, MoveRequest>, (String, String)> {
+    let index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+    // The planner reports a source it cannot find, and restores from done/.
+    let Ok(named) = resolve_note(&index, &request.source) else {
+        return Ok(Cow::Borrowed(request));
+    };
+    if request.restore {
+        return Ok(Cow::Borrowed(request));
+    }
+    let settings = note_tasks::read_settings(vault);
+    let mut parked = None;
+    let mut stays = None;
+    for selector in &request.selectors {
+        let MoveSelector::Block(id) = selector else {
+            stays.get_or_insert(None);
+            continue;
+        };
+        let holder = idea_notes::note_with_task_in(
+            &index,
+            &snapshot.notes,
+            &named,
+            id,
+            &settings,
+        )
+        .map_err(|both| (both.code().to_string(), both.to_string()))?;
+        if holder == named {
+            stays.get_or_insert(Some(id));
+        } else {
+            parked.get_or_insert((holder, id));
+        }
+    }
+    let Some((holder, parked_id)) = parked else {
+        return Ok(Cow::Borrowed(request));
+    };
+    if let Some(stays) = stays {
+        let other = match stays {
+            Some(id) if !has_block_id(snapshot, &named, id, &settings) => {
+                return Err((
+                    "move_selector_zero".to_string(),
+                    format!(
+                        "no task ^{id} in {} or {}",
+                        named.display(),
+                        holder.display()
+                    ),
+                ));
+            }
+            Some(id) => format!("^{id}"),
+            None => "the -m tasks".to_string(),
+        };
+        return Err((
+            "move_two_sources".to_string(),
+            format!(
+                "^{parked_id} is in {} and {other} in {}; move them together \
+                 with `bob task move --to {} NOTE:ID...`",
+                holder.display(),
+                named.display(),
+                request.dest,
+            ),
+        ));
+    }
+    Ok(Cow::Owned(MoveRequest {
+        source: holder.to_string_lossy().into_owned(),
+        ..request.clone()
+    }))
+}
+
+fn has_block_id(
+    snapshot: &VaultSnapshot,
+    note: &Path,
+    block_id: &str,
+    settings: &NoteTaskSettings,
+) -> bool {
+    snapshot.notes.get(note).is_some_and(|text| {
+        !matches!(
+            note_tasks::scan(text, settings).by_block_id(block_id),
+            BlockIdLookup::Missing
+        )
+    })
 }
 
 fn scan_vault(vault: &Path) -> Result<Scan, ScanError> {
@@ -1153,7 +1244,7 @@ fn plan_and_apply_with_hooks(
                 return None;
             }
         };
-        let mut plan = match plan_from_scan(&scan, request) {
+        let mut plan = match plan_from_scan(&report.vault, &scan, request) {
             Ok(plan) => plan,
             Err((code, error)) => {
                 report.fail("plan", &code, error, None);

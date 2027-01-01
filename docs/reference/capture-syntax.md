@@ -178,7 +178,7 @@ Clock pins preserve exact minutes and planned placeholders, creating fresh rows.
 The pin must lie in or border uncovered time before now; today needs timed rows.
 Explicit durations use the `!` trimming rule. Completion offers whole-gap clock rows.
 
-To annotate a gap without recording time, use `bob gaps note -- lunch`.
+To annotate a gap, use `bob gaps note -- lunch`.
 An eligible start or late close offers a note; `bob capture -g 'lunch' '=focus'`
 writes it with the capture. Without an offer, `-g` refuses. See
 [Gap Notes](../gap-notes.md#capture).
@@ -195,13 +195,14 @@ off-clock. See the
 
 ### `@route` {#at-route}
 
-Write a `#task` into `<route>.md` at the vault root, or a plain note for a
+Write a `#task` into `<route>.md` at the vault root, or a note for a
 [notebook](../notebooks.md#capture). Routes use `A–Z a–z 0–9 _ -`, lower-cased
 (default `mac_inbox`). The [vault root](vault-format.md#vault-root)
 ([`vault.root_file`](configuration.md#vault), default `@root`) refuses tasks
 (`root_holds_no_tasks` → `@mac_inbox`). Prose routes require `@route#Section`.
+[Idea notes](../idea-notes.md#capture-routes) take no captures.
 
-Configured [route scopes](../capture.md#route-scopes) filter by kind;
+[Route scopes](../capture.md#route-scopes) filter by kind;
 `root` means [root notes](glossary.md#root-note), not the vault root. `@10` stays ordinary;
 `--route` reaches literal digit-leading names. With `capture.route_scope_expand: unique`,
 any scope can expand a unique filename-stem or `_`/`-` segment prefix.
@@ -1321,10 +1322,9 @@ Contract: [Project notes](../capture.md#project-notes),
 
 ### `@route+block-id` {#plus-child}
 
-Ordinary child bullet under an existing task. Editors that run
-[`capture-rewrite`](../capture.md#bob-capture-rewrite), including the Mac
-capture panel, turn `+` typed immediately after `@route:block-id` into
-`@route+block-id`.
+Child bullet under an existing task. The Mac panel and editors running
+[`capture-rewrite`](../capture.md#bob-capture-rewrite) turn `+` typed right after
+`@route:block-id` into `@route+block-id`.
 
 ```bash
 bob capture 'Check the parser @work+prep'
@@ -1336,8 +1336,10 @@ bob capture 'Check the parser @work+prep'
   - Check the parser
 ```
 
-A note-less `@route+id` with only `%c` files the clipboard as notes directly
-under that task: `bob capture '@work+prep %c'`.
+Task addresses find [parked tasks](../idea-notes.md#finding-a-task).
+
+A note-less `@route+id` with only `%c` files the clipboard as notes
+under it: `bob capture '@work+prep %c'`.
 
 Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-existing-tasks).
 

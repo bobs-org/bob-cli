@@ -129,10 +129,15 @@ impl RelateTo {
     fn resolve(&self, config: &Config, child_env: &ob::ChildEnv) -> Relation {
         let vault = &config.bob_dir;
         let index = meetings::vault_index(vault);
-        let path = task_locator::resolve_note(&index, &self.locator)
-            .map_err(|error| error.message)?;
-        let text = note_text(vault, child_env, &path)?;
         let settings = note_tasks::read_settings(vault);
+        let path = task_locator::resolve_note(
+            &index,
+            &self.locator,
+            &settings,
+            |path| note_text(vault, child_env, path).ok(),
+        )
+        .map_err(|error| error.message)?;
+        let text = note_text(vault, child_env, &path)?;
         let task =
             task_locator::find_task(&text, path, &self.locator, &settings)
                 .map_err(|error| error.message)?;

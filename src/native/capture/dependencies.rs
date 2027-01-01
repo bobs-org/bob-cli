@@ -1509,7 +1509,7 @@ fn absorb_pair_plain_links(
 /// Resolve a typed `&note` identity against the on-disk catalog, with a
 /// staged fallback for notes this batch created but has not committed.
 /// Returns the vault-relative path with extension.
-pub(super) fn resolve_prerequisite_note(
+fn resolve_prerequisite_note(
     ctx: &DependencyContext,
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
@@ -1538,6 +1538,21 @@ pub(super) fn resolve_prerequisite_note(
     }
 }
 
+/// The note that holds the task a typed `note:block-id` names: the note
+/// [`resolve_prerequisite_note`] finds, or its idea note.
+pub(super) fn resolve_typed_task(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    typed: &str,
+    block_id: &str,
+) -> Result<PathBuf, CaptureError> {
+    let note = resolve_prerequisite_note(ctx, planner, bob_dir, typed)?;
+    Ok(super::idea_home::staged_note_with_task(
+        ctx, planner, bob_dir, &note, block_id,
+    )?)
+}
+
 /// The note one dependency modifier names. A task this capture created
 /// carries its proven path; a typed locator goes through the vault lookup.
 pub(super) fn resolve_dependency_home(
@@ -1548,7 +1563,9 @@ pub(super) fn resolve_dependency_home(
 ) -> Result<PathBuf, CaptureError> {
     match &dep.home {
         Some(home) => Ok(home.clone()),
-        None => resolve_prerequisite_note(ctx, planner, bob_dir, &dep.note),
+        None => {
+            resolve_typed_task(ctx, planner, bob_dir, &dep.note, &dep.block_id)
+        }
     }
 }
 

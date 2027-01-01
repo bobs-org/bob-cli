@@ -16,6 +16,7 @@ use crate::native::{
     albums::{index::IndexState, parse_album_declaration},
     capture_language::transfer as lexer,
     capture_record::{AlbumIndexEdit, CaptureRecordContext},
+    idea_notes,
     records::{area::AreaLookup, FolderIndex},
     task_locator::TaskLocator,
     task_merge::{
@@ -30,6 +31,13 @@ use crate::native::{
 
 pub(super) const TRANSFER_OVERLAPPING_SOURCES_CODE: &str =
     "transfer_overlapping_sources";
+
+impl From<PlanError> for CaptureError {
+    fn from(error: PlanError) -> Self {
+        CaptureError::usage_code(error.to_string(), error.code())
+    }
+}
+
 /// One moved task in a transfer item result. This mirrors the
 /// `bob task move` `MoveRecord` JSON shape exactly (same keys, same
 /// nulls for absent optionals) so Mac clients share one decoder.
@@ -114,7 +122,8 @@ pub(super) fn plan_transfer_item(
     {
         let snapshot =
             super::batch_move::destination_snapshot(&request.bob_dir, planner)?;
-        let path = resolve_destination(&snapshot, &destination)?;
+        let path = resolve_transfer_note(&snapshot, &destination.route)
+            .map_err(CaptureError::from)?;
         snapshot
             .notes
             .get(&path)
@@ -134,20 +143,23 @@ pub(super) fn plan_transfer_item(
         )?,
     };
     // The merge engine finds a record itself, to offer the nearest name.
+    let settings = note_tasks::read_settings(&request.bob_dir);
     let mut dest_path =
         if destination.kind == lexer::TransferDestinationKind::Record {
             PathBuf::from(format!("{}.md", destination.route))
         } else {
-            resolve_destination(&snapshot, &destination)?
+            resolve_destination(&snapshot, &destination, &settings)?
         };
     let mut resolved_sources = Vec::with_capacity(sources.len());
     for source in &sources {
-        let path = resolve_transfer_note(&snapshot, &source.route).map_err(
-            |error| CaptureError::usage_code(error.to_string(), error.code()),
+        let path = resolve_transfer_task(
+            &snapshot,
+            &source.route,
+            &source.block_id,
+            &settings,
         )?;
         resolved_sources.push((source.clone(), path));
     }
-    let settings = note_tasks::read_settings(&request.bob_dir);
     refuse_resolved_duplicates(&resolved_sources)?;
     refuse_overlapping_sources(&snapshot, &resolved_sources, &settings)?;
     // A source already moved by an earlier item in this batch gets the
@@ -686,10 +698,18 @@ pub(super) fn mark_created_merge_targets(
 fn resolve_destination(
     snapshot: &VaultSnapshot,
     destination: &lexer::TransferDestination,
+    settings: &note_tasks::NoteTaskSettings,
 ) -> Result<PathBuf, CaptureError> {
-    resolve_transfer_note(snapshot, &destination.route).map_err(|error| {
-        CaptureError::usage_code(error.to_string(), error.code())
-    })
+    use lexer::TransferDestinationKind as Kind;
+    match (destination.kind, destination.block_id.as_deref()) {
+        (Kind::Task | Kind::Drawer, Some(block_id)) => resolve_transfer_task(
+            snapshot,
+            &destination.route,
+            block_id,
+            settings,
+        ),
+        _ => Ok(resolve_transfer_note(snapshot, &destination.route)?),
+    }
 }
 
 /// What a merge into a record needs beyond the note snapshot.
@@ -775,12 +795,39 @@ fn first_new_bullet(before: &str, after: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The note that holds the task a transfer route and ID name: the note the
+/// route resolves to, or its idea note.
+pub(super) fn resolve_transfer_task(
+    snapshot: &VaultSnapshot,
+    query: &str,
+    block_id: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> Result<PathBuf, CaptureError> {
+    let index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+    let note = resolve_note_in(&index, query)?;
+    Ok(idea_notes::note_with_task_in(
+        &index,
+        &snapshot.notes,
+        &note,
+        block_id,
+        settings,
+    )?)
+}
+
 /// Resolve one transfer route against the staged snapshot's vault
 /// index. This adapts route resolution instead of assuming routes
 /// equal filesystem paths: basename stems match case-insensitively
 /// across subdirectories, mirroring `plan_task_move`.
 pub(super) fn resolve_transfer_note(
     snapshot: &VaultSnapshot,
+    query: &str,
+) -> Result<PathBuf, PlanError> {
+    let index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+    resolve_note_in(&index, query)
+}
+
+fn resolve_note_in(
+    index: &NoteIndex,
     query: &str,
 ) -> Result<PathBuf, PlanError> {
     use std::path::Component;
@@ -794,7 +841,6 @@ pub(super) fn resolve_transfer_note(
             query: query.to_string(),
         });
     }
-    let index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     if query.contains('/')
         || Path::new(query)
             .extension()
@@ -902,10 +948,20 @@ fn missing_source(
     snapshot: &VaultSnapshot,
     settings: &note_tasks::NoteTaskSettings,
     source: &lexer::TransferSource,
-) -> Option<(&'static str, String)> {
-    let path = match resolve_transfer_note(snapshot, &source.route) {
+) -> Option<(String, String)> {
+    let path = match resolve_transfer_task(
+        snapshot,
+        &source.route,
+        &source.block_id,
+        settings,
+    ) {
         Ok(path) => path,
-        Err(error) => return Some((error.code(), error.to_string())),
+        Err(error) => {
+            return Some((
+                error.code.unwrap_or_else(|| "task_not_found".to_string()),
+                error.message,
+            ));
+        }
     };
     let contents = snapshot.notes.get(&path)?;
     matches!(
@@ -914,7 +970,7 @@ fn missing_source(
     )
     .then(|| {
         (
-            "task_not_found",
+            "task_not_found".to_string(),
             format!("no task `^{}` in `{}`", source.block_id, path.display()),
         )
     })

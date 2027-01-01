@@ -9,6 +9,8 @@
 //! - [`idea_note_of`]: which idea note does this owner name?
 //! - [`pairs`]: which pairs does the vault have, and is each one sound?
 //!
+//! [`locate`] builds on the second to find a task in either note.
+//!
 //! Two rules keep a half-broken pair harmless. Reading follows the idea
 //! note's own `type` and `parent:`, so its tasks stay the owner's even when
 //! the owner's key is gone. Moving a task needs a sound pair, where both
@@ -29,8 +31,15 @@ use super::{
     vault_links::{LinkResolution, VaultLinkResolver},
 };
 
+mod locate;
+
 #[cfg(test)]
 mod tests;
+
+pub(crate) use locate::{
+    note_with_task, note_with_task_in, note_with_task_on_disk, route_of,
+    InBothNotes, NoCaptures, HOLDS_NO_CAPTURES_CODE,
+};
 
 /// The owner's frontmatter key, which links to its idea note.
 pub(crate) const PROPERTY: &str = "idea_note";
@@ -152,7 +161,6 @@ fn owner_from(
 
 /// The idea note `owner` names, when that note says it belongs to `owner`.
 /// Follows one link and never scans the vault.
-#[cfg_attr(not(test), allow(dead_code))] // The locate and blocking phases of bob-cli-1bq.1 read it.
 pub(crate) fn idea_note_of(
     source: &impl PairSource,
     owner: &Path,
@@ -297,10 +305,7 @@ pub(crate) fn pairs<'a>(
         });
     }
 
-    let text = |path: &Option<PathBuf>| {
-        path.as_ref()
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-    };
+    let text = |path: &Option<PathBuf>| path.as_deref().map(display);
     rows.sort_by_key(|row| (text(&row.owner), text(&row.idea_note)));
     rows
 }
@@ -325,4 +330,9 @@ fn parent_owner(
         Some(_) => Err(PairProblem::OwnerKind),
         None => Err(PairProblem::OwnerMissing),
     }
+}
+
+/// A vault-relative path as messages and JSON spell it.
+fn display(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }

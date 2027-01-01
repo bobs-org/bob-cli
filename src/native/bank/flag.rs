@@ -24,6 +24,7 @@ use crate::native::{
     capture::{self, StagedTextFile},
     env as bob_env,
     freshness::placement,
+    idea_notes::{self, NoCaptures},
     note_tasks::{self, BlockIdLookup, NoteTask},
     ob, parent_notes,
     projects::{self, frontmatter_value, parse_frontmatter},
@@ -32,6 +33,7 @@ use crate::native::{
         card::ArmGesture,
         confirm::{self, AgentTodoReport, Landed, TaskOrigin},
     },
+    vault_links::VaultLinkResolver,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -702,7 +704,7 @@ fn resolve_home(
             if let parent_notes::ParentError::NotParent { ref label } = error
                 && let Ok(contents) = fs::read_to_string(vault.join(label))
                 && let Some(specific) =
-                    non_task_home_frontmatter_error(label, &contents)
+                    non_task_home_frontmatter_error(vault, label, &contents)
             {
                 return specific;
             }
@@ -728,13 +730,16 @@ fn resolve_home(
         };
         FlagError::new(code, format!("read {path}: {error}"))
     })?;
-    if let Some(specific) = non_task_home_frontmatter_error(&path, &contents) {
+    if let Some(specific) =
+        non_task_home_frontmatter_error(vault, &path, &contents)
+    {
         return Err(specific);
     }
     Ok((path, resolved.route))
 }
 
 fn non_task_home_frontmatter_error(
+    vault: &Path,
     path: &str,
     contents: &str,
 ) -> Option<FlagError> {
@@ -757,7 +762,9 @@ fn non_task_home_frontmatter_error(
             format!("{path} is an album and cannot hold tasks"),
         ));
     }
-    None
+    let links = VaultLinkResolver::new(vault);
+    NoCaptures::for_text(&links, Path::new(path), contents)
+        .map(|refusal| FlagError::new(refusal.code(), refusal.to_string()))
 }
 
 fn parent_error_code(error: &parent_notes::ParentError) -> &'static str {
@@ -796,8 +803,25 @@ fn resolve_task_target(
             "append target needs a task block ID",
         ));
     }
+    let links = VaultLinkResolver::new(vault);
+    // An idea note is no home for a new task, but its tasks take rows.
+    let named = format!("{}.md", parent_notes::normalize_parent_input(route));
+    if NoCaptures::for_note(&links, Path::new(&named)).is_some() {
+        return Ok((named, id.to_owned()));
+    }
     let (path, _) = resolve_home(vault, route)?;
-    Ok((path, id.to_owned()))
+    let settings = note_tasks::read_settings(vault);
+    let holder = idea_notes::note_with_task_on_disk(
+        &links,
+        Path::new(&path),
+        id,
+        &settings,
+    )
+    .map_err(|both| FlagError::new(both.code(), both.to_string()))?;
+    Ok((
+        format!("{}.md", idea_notes::route_of(&holder)),
+        id.to_owned(),
+    ))
 }
 
 fn sanitize_prose(text: &str) -> Result<String, FlagError> {

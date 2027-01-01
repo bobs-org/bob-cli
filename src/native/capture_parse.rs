@@ -1,7 +1,7 @@
 pub(crate) mod remap;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     ffi::OsString,
     io::{self, IsTerminal, Read},
     iter,
@@ -35,10 +35,12 @@ use super::{
     config::{
         agents::AgentsConfig, capture::RouteScopesConfig, TaskTagsConfig,
     },
+    idea_notes, note_tasks,
     pomodoro_themes::{ThemeLookup as ThemeCatalog, ThemeRef},
     style::Styler,
     task_todos::display::TodoMark,
     url_routing::UrlRoutingPolicy,
+    vault_links::VaultLinkResolver,
 };
 
 const COMMAND_NAME: &str = "bob capture-parse";
@@ -2095,7 +2097,7 @@ impl CaptureParseResult {
             vault.routes,
         ));
         diagnostics.extend(taken_row_id_diagnostics(
-            &row_ids::editor_claims(&parse.items),
+            row_ids::editor_claims(&parse.items),
             vault.row_ids,
         ));
         diagnostics.extend(parse.diagnostics.into_iter().filter(
@@ -2539,7 +2541,7 @@ impl CaptureParseResult {
         }
 
         instance_diagnostics
-            .extend(taken_row_id_diagnostics(&row_claims, vault.row_ids));
+            .extend(taken_row_id_diagnostics(row_claims, vault.row_ids));
 
         // Wikilinks are intentionally scanned on the masked copy: row text
         // is data and must never be interpreted as editor syntax.
@@ -4543,13 +4545,55 @@ fn single_colon_diagnostics(
     diagnostics
 }
 
+/// Point each row at the idea note when the task it goes under is parked
+/// there, as `bob capture` does. A task that is in both notes keeps the typed
+/// note, and the capture itself refuses it.
+fn follow_parked_tasks(claims: &mut [row_ids::DraftIdClaim], bob_dir: &Path) {
+    let new_tasks: BTreeSet<(usize, String)> = claims
+        .iter()
+        .filter(|claim| claim.names == row_ids::ClaimedLine::Task)
+        .map(|claim| (claim.item, claim.id.clone()))
+        .collect();
+    let links = VaultLinkResolver::new(bob_dir);
+    let mut settings = None;
+    let mut found: BTreeMap<(String, String), String> = BTreeMap::new();
+    for claim in claims {
+        let row_ids::ClaimedLine::Row { owner: Some(owner) } = &claim.names
+        else {
+            continue;
+        };
+        if new_tasks.contains(&(claim.item, owner.clone())) {
+            continue;
+        }
+        claim.note = found
+            .entry((claim.note.clone(), owner.clone()))
+            .or_insert_with(|| {
+                let typed =
+                    Path::new(&super::capture::route_label(&claim.note))
+                        .to_path_buf();
+                let settings = settings
+                    .get_or_insert_with(|| note_tasks::read_settings(bob_dir));
+                match idea_notes::note_with_task_on_disk(
+                    &links, &typed, owner, settings,
+                ) {
+                    Ok(note) if note != typed => idea_notes::route_of(&note),
+                    _ => claim.note.clone(),
+                }
+            })
+            .clone();
+    }
+}
+
 /// A nested row whose `^id` its note or the draft already uses. This is the
 /// check `bob capture` runs before it writes, over the notes' warm IDs.
 fn taken_row_id_diagnostics(
-    claims: &[row_ids::DraftIdClaim],
+    mut claims: Vec<row_ids::DraftIdClaim>,
     bob_dir: Option<&Path>,
 ) -> Vec<Diagnostic> {
-    let clashes = row_ids::find_clashes(claims, |notes| {
+    if let Some(bob_dir) = bob_dir {
+        follow_parked_tasks(&mut claims, bob_dir);
+    }
+    let clashes = row_ids::find_clashes(&claims, |notes| {
         let Some(bob_dir) = bob_dir else {
             return BTreeMap::new();
         };

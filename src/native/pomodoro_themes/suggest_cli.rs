@@ -17,9 +17,10 @@ use super::{
 use crate::native::{
     capture,
     capture_language::is_block_id,
-    config, env as bob_env, note_tasks,
+    config, env as bob_env, idea_notes, note_tasks,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     style::Styler,
+    vault_links::VaultLinkResolver,
 };
 
 const COMMAND: &str = "bob types suggest";
@@ -146,11 +147,26 @@ fn explain(root: &Path, input: &str) -> Result<Report, Error> {
             "route must contain only A-Z, a-z, 0-9, '_' or '-'",
         ));
     }
-    let route = route.to_ascii_lowercase();
-    let path = capture::route_label(&route);
+    let mut route = route.to_ascii_lowercase();
     let root = root
         .canonicalize()
         .map_err(|error| Error::io(format!("read vault: {error}")))?;
+    let settings = note_tasks::read_settings(&root);
+    if let Some(id) = block_id {
+        let holder = idea_notes::note_with_task_on_disk(
+            &VaultLinkResolver::new(&root),
+            Path::new(&capture::route_label(&route)),
+            id,
+            &settings,
+        )
+        .map_err(|both| Error {
+            code: both.code(),
+            message: both.to_string(),
+            exit: 1,
+        })?;
+        route = idea_notes::route_of(&holder);
+    }
+    let path = capture::route_label(&route);
     let target = root
         .join(&path)
         .canonicalize()
@@ -160,7 +176,6 @@ fn explain(root: &Path, input: &str) -> Result<Report, Error> {
     }
     let contents = fs::read_to_string(&target)
         .map_err(|error| Error::io(format!("read target {path}: {error}")))?;
-    let settings = note_tasks::read_settings(&root);
     let scan = note_tasks::scan(&contents, &settings);
     let task = block_id
         .map(|id| scan.lookup_capture_task(&route, id))

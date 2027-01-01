@@ -450,8 +450,13 @@ pub(crate) fn prepare_close_after(
                 "task_not_found",
             )
         })?;
-        let path = task_locator::resolve_note(&ctx.catalog().index, &locator)
-            .map_err(lookup_error)?;
+        let path = task_locator::resolve_note(
+            &ctx.catalog().index,
+            &locator,
+            ctx.settings(),
+            |path| fs::read_to_string(root.join(path)).ok(),
+        )
+        .map_err(lookup_error)?;
         let text = planner.read_existing(&root.join(&path))?;
         let found = task_locator::find_task(
             &text,

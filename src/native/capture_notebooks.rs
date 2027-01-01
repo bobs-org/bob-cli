@@ -12,6 +12,7 @@ use super::{
         discover_notebook_creates, notebook::TasklessNote,
         DiscoveredNotebookCreate, NotebookRouteInfo, NotebookRoutePolicy,
     },
+    idea_notes::NoCaptures,
     notebooks::scan::{derive_title, first_alias},
     notebooks::snapshot::VaultSnapshot,
     projects::{
@@ -140,6 +141,10 @@ fn build_notebook_policy(
                 policy.insert_taskless(route, TasklessNote::Album);
             } else if frontmatter_is_prose(&frontmatter) {
                 policy.insert_taskless(route, TasklessNote::Prose);
+            } else if let Some(refusal) =
+                NoCaptures::for_text(&links, &path, &contents)
+            {
+                policy.insert_taskless(route, TasklessNote::Idea(refusal));
             }
             continue;
         }

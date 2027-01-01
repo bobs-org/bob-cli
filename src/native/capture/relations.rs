@@ -442,12 +442,20 @@ fn resolve_relation_target(
     }
     let relative = match &typed.home {
         Some(home) => home.clone(),
-        None => resolve_prerequisite_note(ctx, planner, bob_dir, &typed.note)
-            .map_err(|error| {
-            CaptureError::usage(format!(
+        None => resolve_typed_task(
+            ctx,
+            planner,
+            bob_dir,
+            &typed.note,
+            &typed.block_id,
+        )
+        .map_err(|error| {
+            let mut refused = CaptureError::usage(format!(
                 "cannot relate {token}: {}",
                 error.message
-            ))
+            ));
+            refused.code = error.code;
+            refused
         })?,
     };
     if typed.direction == RelationDirection::From {

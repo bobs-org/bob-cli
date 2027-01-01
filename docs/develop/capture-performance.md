@@ -1618,6 +1618,63 @@ These ran 120 times each in a throwaway vault with one small note:
 **The 20% gate passes.** No p50 rises more than 4%, and no p95 more than 11%,
 against either the build before or the parent.
 
+## Finding a task in either note {#idea-note-lookup}
+
+A [task address](../idea-notes.md#finding-a-task) such as `@sase+wash-car` is looked up in
+the owner and, when the owner names an idea note, in that note too. A note without
+`idea_note:` is read once more and nothing else. A draft that names no existing task skips
+the lookup.
+
+Release A/B, Apollo, 2027-01-01: `7211db531` versus this change. The vault was a clone of
+the live one, which has no idea notes yet. `bench_capture` (10 runs) found the same bytes
+for both binaries in every lane. It times all of one binary first, and the host got quieter
+halfway, so the times below come from the same commands in random order, 14 runs each (4 for
+lanes over 500 ms), with a cache per binary:
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| `parse-plain` | 16.2 / 21.3 | 15.8 / 19.2 |
+| `parse-typed` | 51.6 / 67.2 | 41.1 / 62.8 |
+| `parse-link` | 16.1 / 21.7 | 15.2 / 19.5 |
+| `parse-transfer` | 15.8 / 22.1 | 16.6 / 21.8 |
+| `parse-long` | 67.8 / 98.3 | 45.6 / 97.2 |
+| `dry-run-plain` | 27.9 / 36.6 | 22.7 / 37.4 |
+| `dry-run-routed` | 55.6 / 68.2 | 51.2 / 67.4 |
+| `dry-run-typed` | 53.2 / 75.3 | 52.1 / 69.2 |
+| `dry-run-start` | 59.3 / 72.5 | 61.2 / 73.2 |
+| `dry-run-link` | 70.5 / 94.9 | 70.4 / 101.2 |
+| `dry-run-relation-label`, 14 pairs | 672.0 / 784.7 | 669.1 / 784.7 |
+| `dry-run-transfer-section` | 1376.6 / 1513.1 | 1424.5 / 1486.3 |
+| `dry-run-note-edit`, `--note-vault 1500`, 20 runs | 133.9 / 153.0 | 125.8 / 140.9 |
+| `complete-at` | 266.2 / 363.1 | 286.6 / 366.4 |
+| `complete-plus` | 279.9 / 339.8 | 282.7 / 344.2 |
+| `complete-colon` | 282.4 / 324.3 | 276.2 / 383.1 |
+| `complete-amp` | 285.4 / 333.9 | 281.7 / 335.3 |
+| `complete-star` | 250.1 / 338.3 | 230.8 / 279.2 |
+| `complete-bang` | 252.9 / 320.9 | 222.5 / 253.9 |
+| `complete-tilde` | 292.9 / 371.1 | 282.4 / 355.1 |
+| `complete-tag-chain`, 60 pairs | 24.1 / 29.6 | 22.4 / 28.1 |
+| `complete-wikilink-note`, 14 pairs | 1335.3 / 1731.3 | 1432.8 / 1976.7 |
+| `complete-wikilink-note-query`, 12 pairs | 1463.8 / 1526.5 | 1652.9 / 2023.3 |
+
+The four lanes marked `pairs` had looked slowest, so they ran again with the binaries
+taking turns. `complete-wikilink-note` runs none of the changed code, and its median
+CPU time rose 3% (1,391 to 1,432 ms, 20 pairs).
+
+A scratch vault holds a pair with 5,000 tasks in each note, and 3,000 other notes. Each dry
+run files a note on task 4,000, and ran 15 times in turn:
+
+| Draft | Before p50 (ms) | After p50 (ms) |
+| --- | ---: | ---: |
+| `@sase+live-4000`, no `idea_note:` | 205.2 | 203.1 |
+| `@sase+live-4000`, with the pair | 225.1 | 219.1 |
+| `@sase_ideas+idea-4000`, the note's own name | 197.6 | 217.4 |
+| `@sase+idea-4000`, found in the idea note | refused | 226.3 |
+
+**The 20% gate passes on p50.** The largest rise is 13%. One p95 rose by more than
+20%: `complete-wikilink-note-query`, by 33% over 12 pairs on a busy host. That lane runs none
+of the changed code either. Neither the Mac nor Athena was measured.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

@@ -1246,7 +1246,10 @@ fn snapshot_note<'a>(
     })
 }
 
-fn resolve_note(index: &NoteIndex, query: &str) -> Result<PathBuf, PlanError> {
+pub(super) fn resolve_note(
+    index: &NoteIndex,
+    query: &str,
+) -> Result<PathBuf, PlanError> {
     if query.trim().is_empty()
         || vault_links::target_to_markdown_path(query).is_none()
         || Path::new(query)

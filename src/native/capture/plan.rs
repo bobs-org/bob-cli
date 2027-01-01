@@ -554,6 +554,17 @@ fn plan_capture_batch_once(
             }
         }
     }
+    super::idea_home::refuse_new_content(
+        request,
+        &notebook_policy,
+        parsed_draft
+            .global
+            .as_ref()
+            .map(|global| global.route.as_str()),
+        &parsed_items,
+    )?;
+    // From here on every address names the note that holds its task.
+    super::idea_home::locate_addresses(request, &mut parsed_items)?;
     // Draft-local pre-pass (grammar 53): standalone trailing `^id`
     // naming and the `DraftTargetTable` with every refusal. Backward
     // references resolve to staged identities in Pass 1; forward
@@ -2251,7 +2262,7 @@ type DraftIdentities = BTreeMap<DraftOccurrence, DraftIdentity>;
 
 /// The block ID of the existing task an item selects (`@route+id`,
 /// `@route:id`, `^route:id`), or `None` when it creates its own task.
-fn selected_existing_task(
+pub(super) fn selected_existing_task(
     parsed: &capture_language::ParsedCaptureText,
 ) -> Option<&str> {
     match &parsed.kind {
@@ -4802,6 +4813,11 @@ pub(crate) fn route_holds_no_tasks(bob_dir: &Path, route: &str) -> bool {
     taskless_home_refusal(bob_dir, &policy, route)
         .or_else(|| prose_task_home_refusal(bob_dir, route))
         .is_some()
+        || crate::native::idea_notes::NoCaptures::for_note(
+            &vault_links::VaultLinkResolver::new(bob_dir),
+            &relative_target(Some(route)),
+        )
+        .is_some()
 }
 
 /// Refuse a task routed at the bank hub (`bank.md`). Identity is the
@@ -4888,7 +4904,7 @@ fn is_prose_guarded_task_kind(kind: &CaptureKind) -> bool {
         && !matches!(kind, CaptureKind::Bullet { .. })
 }
 
-fn capture_error_context(
+pub(super) fn capture_error_context(
     item_number: usize,
     parsed_item: &ParsedCaptureItem,
 ) -> String {

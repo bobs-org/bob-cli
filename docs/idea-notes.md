@@ -7,9 +7,11 @@ to P4. The main note then shows only live work.
 An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 `sase` task.
 
-**What works today.** Bob recognizes idea notes and knows whose tasks they
-hold. Nothing moves a task into one yet, and no command turns the feature on.
-The sections below marked *Not built yet* fix the rules that work will follow.
+**What works today.** Bob recognizes idea notes, knows whose tasks they hold,
+and finds a task by its owner's name wherever it sits. Nothing moves a task
+into one yet, no command turns the feature on, and the pickers do not list its
+tasks yet. The sections below marked *Not built yet* fix the rules that work
+will follow.
 
 ## The two links
 
@@ -95,6 +97,61 @@ listed, with the owner its `parent:` reaches. A pair without a problem is
 
 A second idea note with the same owner is `one_way`. The first pair stays
 sound.
+
+## Finding a task
+
+Name the task by its owner, and Bob looks in both notes. With `^wash-car`
+parked in `sase_ideas.md`, `@sase+wash-car`, `sase:wash-car`, and
+`[[sase#^wash-car]]` all reach it:
+
+| `^id` is in | Bob uses |
+| --- | --- |
+| The owner only | The owner |
+| The idea note only | The idea note |
+| Both | Neither. The command refuses with `task_in_both_notes` |
+| Neither | The owner, so its usual "no task" error does not change |
+
+- **Any line counts.** An ID on a requirement or a plain bullet is taken too.
+- **Results name the real note.** Links that Bob writes, and paths in its
+  reports, say `sase_ideas`. This includes `route` in capture's JSON.
+- **The idea note's own name works.** `sase_ideas:wash-car` looks there only,
+  so it also settles an ID that both notes use.
+- **`^prj` is always the owner's.** So is a key without an ID, such as
+  `sase@1a2b3c4d`, which stands for a line of the note it names.
+- **The archive comes last.** Bob looks in both live notes before `done/`.
+- **An owner without the key** is read alone, as before.
+
+This covers every capture form that names an existing task, and the commands
+that take a task's address: `bob task merge`, `move`, `split`, `demote`,
+`relate`, and `close-after`; `bob snooze`; `bob questions`; `bob agents`;
+`bob bank flag -a`; `bob types suggest`; and `bob ref create -R`.
+`bob templates` also counts a parked task as one that exists.
+
+`bob task move SOURCE DEST -b ID` moves from one note at a time. When its IDs
+are in different notes, it refuses with `move_two_sources` and points to
+`bob task move --to`.
+
+## Capture routes
+
+An idea note takes no new content. A capture that would add a task, a section
+bullet, a project note, or a reading-queue link there is refused, and so is a
+`>` line that would move or merge a task into the note:
+
+```bash
+bob capture 'Buy milk @sase_ideas'
+```
+
+```text { .no-copy title="Output" }
+bob capture: capture item 1 starting on line 1: sase_ideas holds parked tasks; use @sase
+```
+
+The code is `idea_note_holds_no_captures`. `@@sase_ideas` and
+`--route sase_ideas` are refused too. `bob capture-parse` reports the same
+message with a rewrite to `@sase`. When `parent:` reaches no owner, the message
+ends with `fix its parent: link`, and there is no rewrite.
+
+The address of a task that is already there, such as `@sase_ideas+wash-car`,
+works: it adds to that task and not to the note.
 
 ## Where a task lives
 

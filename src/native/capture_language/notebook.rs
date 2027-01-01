@@ -17,6 +17,7 @@ use super::{
         NotebookBodyOutcome, SectionBulletHit,
     },
 };
+use crate::native::idea_notes::NoCaptures;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NotebookRouteInfo {
@@ -98,16 +99,17 @@ pub(crate) struct NotebookRoutePolicy {
     /// Lexically discovered `@parent^id@ %n` items, in source order. Disk
     /// routes always win; these activate only after their creation item.
     creates: Vec<ProspectiveCreate>,
-    /// Lower-cased routes of the draft's album and prose notes, noted while
-    /// looking for notebooks so a `>` line can name what it cannot add to.
+    /// Lower-cased routes of the draft's album, prose, and idea notes, noted
+    /// while looking for notebooks so a refusal can name what it cannot add to.
     taskless: HashMap<String, TasklessNote>,
 }
 
-/// A note type, other than a notebook, that holds no tasks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A note type, other than a notebook, that takes no new tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TasklessNote {
     Album,
     Prose,
+    Idea(NoCaptures),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,8 +157,16 @@ impl NotebookRoutePolicy {
         self.taskless.insert(route.to_ascii_lowercase(), note);
     }
 
-    pub(super) fn taskless(&self, route: &str) -> Option<TasklessNote> {
-        self.taskless.get(&route.to_ascii_lowercase()).copied()
+    pub(super) fn taskless(&self, route: &str) -> Option<&TasklessNote> {
+        self.taskless.get(&route.to_ascii_lowercase())
+    }
+
+    /// The refusal for adding to `route`, when it names an idea note.
+    pub(crate) fn idea_note(&self, route: &str) -> Option<&NoCaptures> {
+        match self.taskless(route) {
+            Some(TasklessNote::Idea(refusal)) => Some(refusal),
+            _ => None,
+        }
     }
 
     pub(crate) fn get(&self, route: &str) -> Option<&NotebookRouteInfo> {

@@ -69,13 +69,18 @@ fn source_json(
     settings: &note_tasks::NoteTaskSettings,
     note_index: &NoteIndex,
 ) -> Value {
-    let path = match transfer::resolve_transfer_note(snapshot, &source.route) {
+    let path = match transfer::resolve_transfer_task(
+        snapshot,
+        &source.route,
+        &source.block_id,
+        settings,
+    ) {
         Ok(path) => path,
         Err(error) => {
             return json!({
                 "marker": source.marker,
                 "block_id": source.block_id,
-                "error": {"code": error.code(), "message": error.to_string()},
+                "error": {"code": error.code, "message": error.message},
             });
         }
     };

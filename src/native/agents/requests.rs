@@ -54,7 +54,7 @@ use crate::native::{
     agent_tags,
     capture::list_item_body,
     done_archive::is_archive_path,
-    env as bob_env,
+    env as bob_env, idea_notes,
     note_stamp::{classify_note_text, strip_note_stamp, NoteLead},
     note_tasks::{
         self, sase_blocks::SaseBlock, NoteTask, NoteTaskScan, NoteTaskSettings,
@@ -1225,7 +1225,8 @@ fn located_request(
         Reach::Live => vault.note_index.resolve_detailed(None, parsed.note()),
         Reach::Archive => vault.resolve_note(None, parsed.note())?,
     };
-    let (relative, contents) = read_located_note(notes, found, &parsed)?;
+    let (relative, contents) =
+        read_located_note(notes, found, &parsed, &settings, &vault.note_index)?;
     let contents = vault.remember_text(&relative, contents);
     let note = NoteView::new(&contents, &settings);
     let task = parsed
@@ -1727,7 +1728,8 @@ pub(crate) fn resolve_task_indexed(
 ) -> Result<ResolvedTask, RequestError> {
     let parsed = ParsedLocator::parse(locator)?;
     let found = note_index.resolve_detailed(None, parsed.note());
-    let (relative, contents) = read_located_note(notes, found, &parsed)?;
+    let (relative, contents) =
+        read_located_note(notes, found, &parsed, settings, &note_index)?;
     let (task, scan) = {
         let note = NoteView::new(&contents, settings);
         let task = parsed
@@ -1782,7 +1784,8 @@ pub(crate) fn resolve_guarded_task<'a>(
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
     let found = note_index.resolve_detailed(None, parsed.note());
-    let (relative, contents) = read_located_note(notes, found, &parsed)?;
+    let (relative, contents) =
+        read_located_note(notes, found, &parsed, settings, &note_index)?;
     let path = slash_path(&relative);
     let keyed = matches!(parsed, ParsedLocator::Keyed(_));
     let stale = |detail: String| RequestError {
@@ -1870,6 +1873,8 @@ fn read_located_note(
     notes: Notes<'_>,
     found: LinkResolution,
     parsed: &ParsedLocator,
+    settings: &NoteTaskSettings,
+    index: &NoteIndex,
 ) -> Result<(PathBuf, String), RequestError> {
     let relative = match found {
         LinkResolution::Found(path) => path,
@@ -1890,10 +1895,35 @@ fn read_located_note(
             return Err(notes.explain(parsed, error));
         }
     };
-    let contents = notes.read(&relative).map_err(|error| {
-        RequestError::io(format!("read {}: {error}", slash_path(&relative)))
-    })?;
-    Ok((relative, contents))
+    let read = |relative: &Path| {
+        notes.read(relative).map_err(|error| {
+            RequestError::io(format!("read {}: {error}", slash_path(relative)))
+        })
+    };
+    let contents = read(&relative)?;
+    // An id-less key is for a line of the note it names.
+    let ParsedLocator::Block { block_id, .. } = parsed else {
+        return Ok((relative, contents));
+    };
+    let holder = idea_notes::note_with_task(
+        &relative,
+        block_id,
+        settings,
+        |current, target| index.resolve_detailed(Some(current), target),
+        |path| {
+            if path == relative {
+                Some(contents.clone())
+            } else {
+                notes.read(path).ok()
+            }
+        },
+    )
+    .map_err(|both| RequestError::refused(both.code(), both.to_string()))?;
+    if holder == relative {
+        return Ok((relative, contents));
+    }
+    let contents = read(&holder)?;
+    Ok((holder, contents))
 }
 
 // ------------------------------------------------------------- locators

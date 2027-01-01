@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use crate::native::{
     agent_tags,
     config::{self, PlanConfig},
+    idea_notes,
     note_tasks::{self, BlockIdLookup, NoteTaskSettings, TaskStatusType},
     snooze::{
         cli::{self as snooze_cli, CliError, ClockNow, Day},
@@ -231,6 +232,7 @@ impl Reading {
             &snapshot,
             &request.vault.folder,
             &index,
+            &settings,
             &mut warnings,
         );
         if let Some(locator) = &request.task {
@@ -411,6 +413,7 @@ fn pickups_on(
     snapshot: &InputSnapshot,
     folder: &str,
     index: &NoteIndex,
+    settings: &NoteTaskSettings,
     warnings: &mut Vec<String>,
 ) -> Vec<(TaskIdentity, Vec<Pickup>)> {
     let today = today.to_string();
@@ -441,7 +444,16 @@ fn pickups_on(
         let task = note.facts.task.as_deref().and_then(TaskLocator::parse).map(
             |locator| TaskIdentity {
                 route: match index.resolve_detailed(Some(path), &locator.note) {
-                    LinkResolution::Found(route) => route,
+                    LinkResolution::Found(route) => {
+                        idea_notes::note_with_task_in(
+                            index,
+                            &snapshot.notes,
+                            &route,
+                            &locator.block_id,
+                            settings,
+                        )
+                        .unwrap_or(route)
+                    }
                     LinkResolution::Ambiguous | LinkResolution::Missing => {
                         PathBuf::from(format!("{}.md", locator.note))
                     }

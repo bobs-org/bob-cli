@@ -8,6 +8,7 @@ use std::{
     cell::OnceCell,
     collections::{hash_map::Entry, BTreeMap, HashMap},
     io::ErrorKind,
+    iter,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -17,6 +18,7 @@ use crate::native::{
     block_ids_in_use::BlockIdsInUse,
     capture::INBOX_FILE,
     collect_done::done_tasks_archive_path,
+    idea_notes::{idea_note_of, DiskPairs, InBothNotes, PROPERTY},
     note_tasks::{self, NoteTaskSettings},
     task_complete::{is_inbox_note, successors::inbox_note_index_free_result},
     vault_links::VaultLinkResolver,
@@ -117,23 +119,59 @@ impl<'a> Notes<'a> {
         done_tasks_archive_path(&self.note(path).text)
     }
 
-    /// The task `^block_id` of the note at `path`, there or in its archive.
+    /// The task `^block_id` of the note at `path`: there, in its idea note, or
+    /// in the archive of either.
     pub(super) fn find(
         &mut self,
         path: &Path,
         block_id: &str,
     ) -> Result<Option<Existing>, Problem> {
-        if let Some(found) = self.find_in(path, block_id)? {
-            return Ok(Some(found));
+        let idea_note = self.idea_note_of(path, block_id);
+        if let Some(idea_note) = &idea_note
+            && self.has_id(path, block_id)
+            && self.has_id(idea_note, block_id)
+        {
+            let both = InBothNotes {
+                block_id: block_id.to_owned(),
+                owner: path.to_path_buf(),
+                idea_note: idea_note.clone(),
+            };
+            return Err(Problem::new(both.code(), None, both.to_string()));
         }
-        let Some(archive) = self.archive_of(path) else {
-            return Ok(None);
-        };
-        let found = self.find_in(&archive, block_id)?;
-        Ok(found.map(|task| Existing {
-            standing: Standing::Archived,
-            ..task
-        }))
+        for note in iter::once(path).chain(idea_note.as_deref()) {
+            if let Some(found) = self.find_in(note, block_id)? {
+                return Ok(Some(found));
+            }
+        }
+        for note in iter::once(path).chain(idea_note.as_deref()) {
+            let Some(archive) = self.archive_of(note) else {
+                continue;
+            };
+            if let Some(found) = self.find_in(&archive, block_id)? {
+                return Ok(Some(Existing {
+                    standing: Standing::Archived,
+                    ..found
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The other note that may hold `^block_id`. A project's own task is
+    /// only ever in the project.
+    fn idea_note_of(&mut self, path: &Path, block_id: &str) -> Option<PathBuf> {
+        if block_id.eq_ignore_ascii_case("prj")
+            || !self.note(path).text.contains(PROPERTY)
+        {
+            return None;
+        }
+        idea_note_of(&DiskPairs::new(self.bob_dir, &self.links), path)
+    }
+
+    fn has_id(&mut self, path: &Path, block_id: &str) -> bool {
+        self.note(path)
+            .holders
+            .contains_key(&block_id.to_ascii_lowercase())
     }
 
     fn find_in(

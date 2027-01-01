@@ -208,10 +208,10 @@ pub(super) fn complete_existing_task(
     let bob_dir = &request.bob_dir;
     let settings = note_tasks::read_settings(bob_dir);
     // Resolve the note vault-wide, exactly like `&`: an explicit relative
-    // path first, else a unique basename. Notes staged earlier in the
-    // batch also count.
+    // path first, else a unique basename, or the idea note of either.
+    // Notes staged earlier in the batch also count.
     let relative =
-        resolve_prerequisite_note(dependency_ctx, planner, bob_dir, note)?;
+        resolve_typed_task(dependency_ctx, planner, bob_dir, note, block_id)?;
     let absolute = bob_dir.join(&relative);
     let rel_display = display_relative(&relative);
     // Current staged text for the note.

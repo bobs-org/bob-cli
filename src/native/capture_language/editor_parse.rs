@@ -1,5 +1,7 @@
 //! Core editor line, global, and item parsing.
 
+use std::collections::HashSet;
+
 use super::dependencies::*;
 use super::draft::*;
 use super::draft_refs::{
@@ -14,6 +16,7 @@ use super::markers::*;
 use super::model::*;
 use super::move_bullet::MoveBulletHit;
 use super::move_bullet::MoveBulletInvalid;
+use super::notebook::NotebookRoutePolicy;
 use super::project_relationships::{
     assign_row_relationships, parent_line_relationships, relationship_owner,
     MisplacedReason, MISPLACED_PROJECT_RELATIONSHIP_CODE,
@@ -28,6 +31,7 @@ use super::todo_marks::{
     holds_marker_word, without_front, CopiedLine, CopiedSlice,
 };
 use super::tokens::*;
+use crate::native::idea_notes::HOLDS_NO_CAPTURES_CODE;
 use crate::native::task_tags::TaskTagCatalog;
 use crate::native::url_routing::{classify_token, RoutingEntry};
 
@@ -1235,6 +1239,13 @@ pub(crate) fn parse_for_editor_with(
         &declarations,
         &mut global_spans,
         &mut global_diagnostics,
+    );
+    attach_idea_note_diagnostics(
+        raw_text,
+        &mut item_outcomes,
+        global_destination.as_ref(),
+        &mut global_diagnostics,
+        options.notebook_policy,
     );
     // A plain `@@route` upgrades default (routeless) Refs to the global
     // parent; an explicit local `@route` keeps local precedence.
@@ -3409,6 +3420,125 @@ fn attach_refused_task_tag(parsed: &mut EditorItemParse, source: &str) {
         range: Some((start, end)),
         rewrite: None,
     });
+}
+
+/// Refuse each marker that adds to an idea note, as capture does, and offer
+/// the owner's route instead. An address of a task that is already in the
+/// note is fine.
+fn attach_idea_note_diagnostics(
+    raw_text: &str,
+    outcomes: &mut [EditorItemOutcome<'_>],
+    global: Option<&EditorGlobalDestination>,
+    global_diagnostics: &mut Vec<Diagnostic>,
+    policy: Option<&NotebookRoutePolicy>,
+) {
+    let Some(policy) = policy else {
+        return;
+    };
+    if let Some(global) = global
+        && let Some(route) = &global.route
+    {
+        global_diagnostics.extend(idea_note_diagnostic(
+            raw_text,
+            (global.start, global.end),
+            route,
+            policy,
+        ));
+    }
+    // Every item of a list has the same header.
+    let mut headers = HashSet::new();
+    for outcome in outcomes {
+        let item = &mut outcome.item;
+        // A refused `>` line has its message already.
+        for diagnostic in &mut item.diagnostics {
+            if diagnostic.code == HOLDS_NO_CAPTURES_CODE
+                && let Some(range) = diagnostic.range
+                && let Some(route) =
+                    raw_text.get(range.0..range.1).and_then(marker_route)
+            {
+                diagnostic.rewrite =
+                    idea_note_diagnostic(raw_text, range, route, policy)
+                        .and_then(|found| found.rewrite);
+            }
+        }
+        let adds = matches!(
+            item.mode,
+            EditorMode::Task
+                | EditorMode::Bullet
+                | EditorMode::PomodoroTask
+                | EditorMode::ProjectNote
+                | EditorMode::PomodoroProjectNote
+                | EditorMode::Ref
+                | EditorMode::NotePull
+                | EditorMode::NotebookCreate
+        );
+        let Some(route) = item.route.as_deref().filter(|_| adds) else {
+            continue;
+        };
+        if policy.idea_note(route).is_none() {
+            continue;
+        }
+        let header = item
+            .list
+            .as_ref()
+            .map(|list| (list.header_start, list.header_end));
+        if let Some(header) = header
+            && !headers.insert(header)
+        {
+            continue;
+        }
+        let found = item
+            .spans
+            .iter()
+            .map(|span| (span.start, span.end))
+            .chain(header)
+            .find_map(|range| {
+                idea_note_diagnostic(raw_text, range, route, policy)
+            });
+        item.diagnostics.extend(found);
+    }
+}
+
+/// The diagnostic for a marker at `range`, when it is spelled with `route`
+/// and that is an idea note.
+fn idea_note_diagnostic(
+    raw_text: &str,
+    range: (usize, usize),
+    route: &str,
+    policy: &NotebookRoutePolicy,
+) -> Option<Diagnostic> {
+    let marker = raw_text.get(range.0..range.1)?;
+    if !marker_route(marker)?.eq_ignore_ascii_case(route) {
+        return None;
+    }
+    let refusal = policy.idea_note(route)?;
+    let sigils =
+        &marker[..marker.len() - marker.trim_start_matches(['@', '^']).len()];
+    let end = range.0 + sigils.len() + route.len();
+    Some(Diagnostic {
+        severity: Severity::Error,
+        code: refusal.code(),
+        message: refusal.to_string(),
+        range: Some((range.0, end)),
+        rewrite: refusal.owner.as_ref().map(|owner| DiagnosticRewrite {
+            start: range.0,
+            end,
+            replacement: format!("{sigils}{owner}"),
+            label: format!("Use @{owner}"),
+        }),
+    })
+}
+
+/// The route a marker such as `@route#section` starts with.
+fn marker_route(marker: &str) -> Option<&str> {
+    let rest = marker.trim_start_matches(['@', '^']);
+    if rest.len() == marker.len() {
+        return None;
+    }
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
 }
 
 fn parse_editor_item_top_core<'a>(

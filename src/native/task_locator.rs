@@ -6,6 +6,7 @@ use std::{
 };
 
 use super::{
+    idea_notes,
     note_tasks::{self, BlockIdLookup, NoteTask, NoteTaskSettings},
     vault_links::{LinkResolution, NoteIndex},
 };
@@ -90,29 +91,46 @@ pub(crate) fn resolve_task(
         )
     })?;
     let index = NoteIndex::from_paths(snapshot.keys().cloned());
-    let path = resolve_note(&index, &locator)?;
+    let path = resolve_note(&index, &locator, settings, |path| {
+        snapshot.get(path).cloned()
+    })?;
     match snapshot.get(&path) {
         Some(contents) => find_task(contents, path, &locator, settings),
         None => Err(missing_task(&locator, &path)),
     }
 }
 
-/// The vault-relative note a locator names.
+/// The vault-relative note that holds the task a locator names: the note it
+/// spells, or that note's idea note.
 pub(crate) fn resolve_note(
     index: &NoteIndex,
     locator: &TaskLocator,
+    settings: &NoteTaskSettings,
+    read: impl Fn(&Path) -> Option<String>,
 ) -> Result<PathBuf, TaskLocatorError> {
-    match index.resolve_detailed(None, &locator.note) {
-        LinkResolution::Found(path) => Ok(path),
-        LinkResolution::Ambiguous => Err(TaskLocatorError::new(
-            "ambiguous_note",
-            format!("`{}` matches more than one note", locator.note),
-        )),
-        LinkResolution::Missing => Err(TaskLocatorError::new(
-            "task_not_found",
-            format!("no note matches `{}`", locator.note),
-        )),
-    }
+    let note = match index.resolve_detailed(None, &locator.note) {
+        LinkResolution::Found(path) => path,
+        LinkResolution::Ambiguous => {
+            return Err(TaskLocatorError::new(
+                "ambiguous_note",
+                format!("`{}` matches more than one note", locator.note),
+            ));
+        }
+        LinkResolution::Missing => {
+            return Err(TaskLocatorError::new(
+                "task_not_found",
+                format!("no note matches `{}`", locator.note),
+            ));
+        }
+    };
+    idea_notes::note_with_task(
+        &note,
+        &locator.block_id,
+        settings,
+        |current, target| index.resolve_detailed(Some(current), target),
+        read,
+    )
+    .map_err(|both| TaskLocatorError::new(both.code(), both.to_string()))
 }
 
 /// The task a locator names in `contents`, the text of the note at `path`.

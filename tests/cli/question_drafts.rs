@@ -656,3 +656,21 @@ fn the_preview_says_which_row_is_the_answer() {
     let lines = plain["task_blocks"][0]["lines"].as_array().expect("lines");
     assert!(lines.iter().all(|line| line.get("answer").is_none()));
 }
+
+#[test]
+fn a_draft_answers_a_question_parked_in_an_idea_note() {
+    let bob = bob("draft-parked");
+    bob.write(
+        "dev.md",
+        "---\ntype: \"[[area]]\"\nidea_note: \"[[dev_ideas]]\"\n---\n# Dev\n",
+    );
+    bob.write(
+        "dev_ideas.md",
+        "---\ntype: \"[[idea_note]]\"\nparent: \"[[dev]]\"\n---\n\
+         - [ ] #task Which port? [type:: QUESTION] ^port\n",
+    );
+    let owner = bob.read("dev.md");
+    captured(&bob, PORT);
+    assert_eq!(status(&bob, "dev_ideas.md", "port"), 'x');
+    assert_eq!(bob.read("dev.md"), owner);
+}
