@@ -155,7 +155,10 @@ colored `sase_machine` span; capture dry runs report `machine` and
 task changes its machine and keeps the recipe. Within grammar 54,
 `capture-complete` later gained the `sase_machine` context and
 `auto_apply.lead`, and `capture-rewrite` the `space_sase_recipe` rule; all
-three appear only with two or more configured machines. Grammar 53 is a breaking change: a trailing `^id` on a standalone
+three appear only with two or more configured machines. Within grammar 69,
+`auto_apply.lead` and `capture-rewrite` gained the optional `fill`, and the
+`sase_machine` candidates an `auto` row without `hue`; both appear only with
+`agents.capacity_pacing` on. Grammar 53 is a breaking change: a trailing `^id` on a standalone
 task item without an inline `@route` names the new task (previously prose;
 `^prj` stays reserved). `&`, `*`, `~`, and `~~` accept draft-local targets
 (`-` for the previous task item, `^id` for a named draft task), reported as

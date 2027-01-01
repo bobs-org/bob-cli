@@ -17,7 +17,7 @@ use super::{
     capture_flag_guard,
     capture_language::{
         self, AliasStamp, DraftRewrite, RewritePolicies, RewriteRule,
-        SigilAliasTip, TextEdit,
+        SaseAutoFill, SigilAliasTip, TextEdit,
     },
     env as bob_env,
     style::Styler,
@@ -201,7 +201,11 @@ and runs before the other typing assists. 'bob capture' and \
 'bob capture-parse' keep the literal text. Without --cursor this rule is \
 skipped rather than searching the draft. With two or more 'agents.machines' \
 in config, '%sa' stops at '%sase:' with no trailing space, where \
-'capture-complete' lists the machines.\n\n\
+'capture-complete' lists the machines. With 'agents.capacity_pacing' on, the \
+JSON also has 'fill' ('insert_at', 'text', 'cursor_after'), a second edit that \
+writes 'auto' at the colon so bob picks the machine. 'text' and 'cursor' leave \
+it out. On an existing task, apply it only when the preview reports the \
+'existing_sase_block' state that 'fill.requires' names.\n\n\
 SASE recipe separator (requires --cursor, and two or more 'agents.machines'): \
 typing '#', '%', '+', or '{' right after '%sase:' inserts one space before \
 it, so '%sase:#' becomes '%sase: #' and the default machine is kept. The rule \
@@ -516,6 +520,10 @@ struct CaptureRewriteResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     rule: Option<&'static str>,
     edits: Vec<EditJson>,
+    /// With capacity pacing on, `%sa` offers `auto` as its own second edit.
+    /// `text` and `cursor` never include it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fill: Option<SaseAutoFill>,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -570,9 +578,12 @@ impl CaptureRewriteResult {
         // The `%sase:` marker assists come first and are never retried below:
         // the general rewrite has no weaker form of either one.
         if let Some(position) = cursor
-            && let Some(rewrite) = sase_marker_rewrite(&input, position)
+            && let Some((rewrite, fill)) = sase_marker_rewrite(&input, position)
         {
-            return Self::from_rewrite(input, rewrite, None);
+            return Self {
+                fill,
+                ..Self::from_rewrite(input, rewrite, None)
+            };
         }
         if cursor.is_some_and(|at| {
             capture_language::sase_block::cursor_in_sase_block(&input, at)
@@ -710,6 +721,7 @@ impl CaptureRewriteResult {
             cursor: rewrite.cursor,
             rule: rewrite.rule.map(RewriteRule::code),
             edits: rewrite.edits.iter().map(edit_json).collect(),
+            fill: None,
             summary: rewrite.summary,
             notices: rewrite.notices,
             notice_code: None,
@@ -722,7 +734,10 @@ impl CaptureRewriteResult {
 /// The two `%sase:` marker assists. Each lexical preflight decides whether
 /// to read anything: `%sa` loads the same editor policies as the `%` menu,
 /// so the two agree on every line, and a glued sigil loads the machine list.
-fn sase_marker_rewrite(input: &str, position: usize) -> Option<DraftRewrite> {
+fn sase_marker_rewrite(
+    input: &str,
+    position: usize,
+) -> Option<(DraftRewrite, Option<SaseAutoFill>)> {
     if capture_language::sase_shortcut_preflight(input, position) {
         let policies = EditorPolicies::load(&bob_env::bob_dir(), input);
         return capture_language::expand_sase_directive(
@@ -739,7 +754,8 @@ fn sase_marker_rewrite(input: &str, position: usize) -> Option<DraftRewrite> {
             input,
             position,
             Some(&agents),
-        );
+        )
+        .map(|rewrite| (rewrite, None));
     }
     None
 }

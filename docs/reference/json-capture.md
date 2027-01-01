@@ -22,7 +22,7 @@ Preview ID and name writes with `-d`.
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), `today_walk` over the link cap, [TODO](../task-todos.md) `todo_marks`/`todo`, and task [`marks`](../capture.md#agenda-marks) | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-lexicon` | `-f json` | `min_notes`, `count`, sorted unique lowercase vault `words` in ≥`N` notes | `schema_version: 1` | [Capture](../capture.md#bob-capture-lexicon) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks, optional open-task [`marks`](../capture.md#related-marks); `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
-| `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
+| `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `fill` and `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
 | `bob capture-split` | `-f json` | [Split](#capture-split) | `schema_version: 1` | [Capture](../capture.md#bob-capture-split) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row, optional `sase_project`); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
@@ -407,6 +407,16 @@ On an existing task it adds `requires: {"existing_sase_block":"absent"}`:
 apply the lead only when the settled preview reports that
 `existing_sase_block.state`. The [capture guide](../capture.md#machine-menu)
 says when Bob proposes it.
+
+With [capacity pacing](../agents.md#capacity-pacing) on, the last candidate is
+`auto`, without `hue` or `accelerator`:
+
+```json
+{"name":"auto","label":"Bob picks by free capacity","detail":"picks apollo · 40% free","replacement":"auto ","cursor_after":20}
+```
+
+The lead and `%sa` rewrite can then carry
+[`fill`](../capture.md#machine-fill).
 
 ### Relation labels
 

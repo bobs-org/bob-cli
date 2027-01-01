@@ -419,6 +419,23 @@ class BenchCaptureTests(unittest.TestCase):
         for lane in selected:
             self.assertEqual(bench_capture.lane_needs(lane), ())
 
+    def test_sase_auto_lanes_run_only_when_asked_for(self):
+        names = ["parse-sase-auto", "dry-run-sase-auto"]
+        for name in names:
+            self.assertNotIn(name, [lane.name for lane in bench_capture.LANES])
+        drafts = SimpleNamespace()
+        draft = "Fix sink %o:agent %sase:auto"
+        self.assertEqual(
+            [
+                bench_capture.lane_argv(lane, drafts)
+                for lane in bench_capture.selected_lanes(names)
+            ],
+            [
+                bench_capture.parse_argv(draft),
+                bench_capture.dry_run_argv(draft),
+            ],
+        )
+
     def test_only_selection_keeps_canonical_order(self):
         selected = bench_capture.selected_lanes(
             ["capture-targets,parse-plain", "complete-plus"]

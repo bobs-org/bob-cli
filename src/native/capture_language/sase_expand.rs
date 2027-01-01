@@ -9,6 +9,9 @@
 //! With two or more configured machines the expansion stops at the colon,
 //! where the MACHINE menu opens. Space keeps the default machine, and so does
 //! a recipe sigil, which [`space_sase_recipe`] sets apart from the colon.
+//! With capacity pacing on, the proof also carries a [`SaseAutoFill`].
+
+use serde::Serialize;
 
 use super::editor_model::{EditorMode, EditorParse, Need, Severity};
 use super::editor_parse::parse_for_editor_with;
@@ -18,8 +21,41 @@ use super::sase_block::{
     cursor_in_sase_block, machine_slot_at, recipe_line_indent, SaseBlockSyntax,
 };
 use super::template;
+use crate::native::agents::capacity::pick::pacing_machines;
 use crate::native::config::AgentsConfig;
 use crate::native::url_routing::is_url_list_line;
+
+/// `bob capture --dry-run` facts an edit depends on, by their preview field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct StoredRecipeRequirement {
+    /// Required `existing_sase_block.state` of the settled preview.
+    pub(crate) existing_sase_block: &'static str,
+}
+
+impl StoredRecipeRequirement {
+    /// The existing task must not own a recipe yet.
+    pub(crate) const ABSENT: Self = Self {
+        existing_sase_block: "absent",
+    };
+}
+
+/// An optional second edit that writes `auto` in the empty machine slot, so
+/// Bob picks the machine. Offsets are UTF-8 bytes into the draft with the
+/// earlier edit applied. Clients that skip it open the MACHINE menu instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SaseAutoFill {
+    /// The slot, where the caret already is.
+    pub(crate) insert_at: usize,
+    /// `auto` and its separator space, or the bare word when the draft
+    /// already has that space.
+    pub(crate) text: &'static str,
+    /// Past the separator space either way.
+    pub(crate) cursor_after: usize,
+    /// Set when the item edits an existing task, whose stored recipe Bob does
+    /// not read here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) requires: Option<StoredRecipeRequirement>,
+}
 
 /// Whole-token replacement that inserts an empty `%sase:` recipe on its own
 /// indented line (or indents an existing recipe line in place).
@@ -37,6 +73,8 @@ pub(crate) struct SaseDirectiveExpansion {
     pub cursor_after: usize,
     /// The caret is in the empty machine slot, so the MACHINE menu opens.
     pub opens_machine_menu: bool,
+    /// Present only when that menu opens and a machine allows automatic work.
+    pub fill: Option<SaseAutoFill>,
 }
 
 const SASE_SET_MARKER: &str = "%sase:";
@@ -428,11 +466,24 @@ pub(crate) fn prove_sase_directive_expansion(
         return None;
     }
 
+    let fill = options
+        .agents
+        .filter(|agents| opens_machine_menu && pacing_machines(agents).is_ok())
+        .map(|_| SaseAutoFill {
+            insert_at: marker_end,
+            text: if has_separator { "auto" } else { "auto " },
+            cursor_after: marker_end + "auto ".len(),
+            requires: probed_item
+                .edits_existing_recipe()
+                .then_some(StoredRecipeRequirement::ABSENT),
+        });
+
     Some(SaseDirectiveExpansion {
         range: token_range,
         replacement,
         cursor_after,
         opens_machine_menu,
+        fill,
     })
 }
 
@@ -440,7 +491,8 @@ pub(crate) fn prove_sase_directive_expansion(
 /// child `- %sa` bullet with its indentation) with an empty `%sase:` recipe
 /// line: `\n  %sase: ` from the first line, or the missing indentation plus
 /// `%sase: ` on a line beneath the task. With a choice of machines it stops at
-/// the colon, in the MACHINE menu.
+/// the colon, in the MACHINE menu, and with capacity pacing on it also returns
+/// the edit that writes `auto` there.
 ///
 /// This is not a step of [`super::rewrite_draft_with`]: only the caller that
 /// loaded the draft's full editor policies can offer it, so no later step can
@@ -449,33 +501,33 @@ pub(crate) fn expand_sase_directive(
     raw: &str,
     cursor: usize,
     options: &EditorParseOptions<'_>,
-) -> Option<DraftRewrite> {
+) -> Option<(DraftRewrite, Option<SaseAutoFill>)> {
     if !sase_shortcut_preflight(raw, cursor) {
         return None;
     }
     let token_start = cursor - SASE_SHORTCUT.len();
-    let (edit_start, replacement, cursor_after) = if let Some(expansion) =
-        prove_sase_directive_expansion(
-            raw,
-            cursor,
-            (token_start, cursor),
-            options,
-        ) {
-        (
-            expansion.range.0,
-            expansion.replacement,
-            expansion.cursor_after,
-        )
-    } else {
-        expand_child_bullet_sase_directive(raw, cursor, token_start, options)?
-    };
+    let SaseDirectiveExpansion {
+        range: (edit_start, _),
+        replacement,
+        cursor_after,
+        fill,
+        ..
+    } = prove_sase_directive_expansion(
+        raw,
+        cursor,
+        (token_start, cursor),
+        options,
+    )
+    .or_else(|| {
+        expand_child_bullet_sase_directive(raw, cursor, token_start, options)
+    })?;
     let edits = vec![TextEdit {
         start: edit_start,
         end: cursor,
         replacement,
     }];
     let text = apply_text_edits(raw, &edits);
-    Some(DraftRewrite {
+    let rewrite = DraftRewrite {
         rule: Some(RewriteRule::ExpandSaseDirective),
         edits,
         text,
@@ -483,19 +535,21 @@ pub(crate) fn expand_sase_directive(
         summary: Some("Expanded SASE recipe marker".to_string()),
         notices: Vec::new(),
         alias: None,
-    })
+    };
+    Some((rewrite, fill))
 }
 
 /// Rewrite-only expansion for `- %sa` as a whole child bullet: strip just the
 /// bullet prefix, prove the shortcut on that copy, and map the single edit
-/// back to cover the line's indentation, bullet prefix, and `%sa`. Never
+/// back to cover the line's indentation, bullet prefix, and `%sa`. Both edits
+/// give the same text, so every later offset holds. Never
 /// strips a first-level task bullet in an `@route` list.
 fn expand_child_bullet_sase_directive(
     raw: &str,
     cursor: usize,
     token_start: usize,
     options: &EditorParseOptions<'_>,
-) -> Option<(usize, String, usize)> {
+) -> Option<SaseDirectiveExpansion> {
     let draft = super::draft::split_capture_draft(raw);
     let child_line = draft.items.iter().find_map(|item| {
         item.lines.iter().skip(1).find(|line| {
@@ -523,8 +577,11 @@ fn expand_child_bullet_sase_directive(
         (bullet_start, stripped_end),
         options,
     )?;
-    let combined = format!("{indent}{}", expansion.replacement);
-    Some((child_line.raw.start, combined, expansion.cursor_after))
+    Some(SaseDirectiveExpansion {
+        range: (child_line.raw.start, cursor),
+        replacement: format!("{indent}{}", expansion.replacement),
+        ..expansion
+    })
 }
 
 /// Typing a recipe sigil (`#`, `%`, `+`, or `{`) in the empty machine slot

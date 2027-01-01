@@ -5,7 +5,10 @@ use crate::native::{
     agents::requests::AgentWaitJson,
     capture_block_ids,
     capture_completable_tasks::{CompletableGroup, TodayInfo},
-    capture_language::{CompletionContext, RelationDirection},
+    capture_language::{
+        CompletionContext, RelationDirection, SaseAutoFill,
+        StoredRecipeRequirement,
+    },
     capture_link_tasks,
     capture_links::{
         WikilinkBlockCandidate, WikilinkHeadingCandidate, WikilinkNoteCandidate,
@@ -1310,25 +1313,30 @@ pub(super) struct TaskTagCandidate {
 }
 
 /// One row of the `sase_machine` completion context: the MACHINE menu. Rows
-/// come from `agents.machines` only, never the vault. `replacement` is the
+/// come from `agents.machines` only, never the vault, plus `auto` last when
+/// Bob may pick. `replacement` is the
 /// machine name plus its separator space, or the bare name when the draft
 /// already has that space; `cursor_after` lands after it either way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct MachineCandidate {
-    /// The configured name Bob writes (`apollo`).
+    /// The configured name Bob writes (`apollo`), or `auto`.
     pub(super) name: String,
     /// The configured one-line label (`rendezvous server`).
     pub(super) label: String,
     /// Row text after the name: the label, led by `default · ` on the
     /// default machine and followed by ` · <headline>` when Bob's capacity
-    /// cache holds a live reading for the machine.
+    /// cache holds a live reading for the machine, then ` · not automatic`
+    /// when capacity pacing is on and leaves it out. On `auto`, the machine
+    /// Bob would pick now.
     pub(super) detail: String,
     /// The machine that runs a task naming none; at most one row.
     #[serde(skip_serializing_if = "is_false")]
     pub(super) default: bool,
-    pub(super) hue: Hue,
+    /// Absent on `auto`, which is no machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) hue: Option<Hue>,
     /// The letter that picks this machine, else the shortest typed name
-    /// only it matches.
+    /// only it matches. Absent on `auto`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) accelerator: Option<String>,
     pub(super) replacement: String,
@@ -1903,14 +1911,11 @@ pub(super) struct AutoApplyLead {
     /// Preview facts the client must hold before applying the lead. Omitted
     /// when Bob proved everything from the draft.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) requires: Option<AutoApplyLeadRequirement>,
-}
-
-/// `bob capture --dry-run` facts a lead depends on, by their preview field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) struct AutoApplyLeadRequirement {
-    /// Required `existing_sase_block.state` of the settled preview.
-    pub(super) existing_sase_block: &'static str,
+    pub(super) requires: Option<StoredRecipeRequirement>,
+    /// With capacity pacing on, the edit after the lead that writes `auto`.
+    /// `requires` above covers it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) fill: Option<SaseAutoFill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

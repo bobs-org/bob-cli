@@ -127,7 +127,7 @@ fn the_empty_slot_lists_machines_with_the_default_first() {
                 label: "home server".into(),
                 detail: "default · home server".into(),
                 default: true,
-                hue: Hue::Blue,
+                hue: Some(Hue::Blue),
                 accelerator: Some("t".into()),
                 replacement: "athena ".into(),
                 cursor_after: 22,
@@ -137,7 +137,7 @@ fn the_empty_slot_lists_machines_with_the_default_first() {
                 label: "rendezvous server".into(),
                 detail: "rendezvous server".into(),
                 default: false,
-                hue: Hue::Orange,
+                hue: Some(Hue::Orange),
                 accelerator: Some("p".into()),
                 replacement: "apollo ".into(),
                 cursor_after: 22,
@@ -1142,4 +1142,238 @@ fn an_old_name_is_finished_and_shows_the_machine_it_means() {
     let (raw, value) = with_config(text, "Fix %sase:macr|");
     let proposal = value.auto_apply.as_ref().expect("auto_apply");
     assert_eq!(accept(&raw, &value, proposal.index), "Fix %sase:macro |");
+}
+
+/// Bryan's three machines. Automatic work never goes to `hypnos`.
+const PACED: &str = concat!(
+    "agents:\n",
+    "  writer: athena\n",
+    "  capacity_pacing: true\n",
+    "  machines:\n",
+    "    - {name: athena, label: home server, color: blue}\n",
+    "    - {name: apollo, label: rendezvous server, color: orange}\n",
+    "    - {name: hypnos, label: laptop, color: violet, capacity_pacing: false}\n",
+);
+const PACED_NOW: &str = "2026-12-28T20:40:30Z";
+
+/// `(used, limit)` of athena and apollo, beside an idle hypnos.
+fn paced_state(temp: &TempDir, athena: (f64, f64), apollo: (f64, f64)) {
+    let machine = |name: &str, (used, limit): (f64, f64)| {
+        let free = limit - used;
+        CachedMachine {
+            name: name.into(),
+            gateway_url: None,
+            last_good: Some(good_reading(
+                "2026-12-28T20:40:00Z",
+                GoodState::Ok,
+                Some(used),
+                Some(limit),
+                Some(free),
+                Some(free as u64),
+            )),
+            last_error: None,
+        }
+    };
+    let doc = CapacityCacheDoc {
+        cache_version: CACHE_VERSION,
+        generation: 1,
+        fetched_at: Some("2026-12-28T20:40:00.000Z".into()),
+        machines: vec![
+            machine("athena", athena),
+            machine("apollo", apollo),
+            machine("hypnos", (0.0, 4.0)),
+        ],
+    };
+    write_doc(&temp.path().join("bob-cli/agents"), &doc)
+        .expect("write capacity cache");
+}
+
+fn details(value: &CaptureCompleteResult) -> Vec<(&str, &str)> {
+    rows_of(value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.detail.as_str()))
+        .collect()
+}
+
+#[test]
+fn auto_is_the_last_row_and_names_the_current_pick() {
+    let state = TempDir::new("bob-cli-capture-complete-machines-auto");
+    paced_state(&state, (25.0, 32.0), (12.0, 20.0));
+    let paced = |marked: &str| {
+        with_capacity_state(PACED, state.path(), PACED_NOW, marked)
+    };
+    let (raw, value) = paced("Fix sink %sase:|");
+    assert_eq!(
+        details(&value),
+        [
+            ("athena", "default · home server · 7 free"),
+            ("apollo", "rendezvous server · 8 free"),
+            ("hypnos", "laptop · 4 free · not automatic"),
+            ("auto", "picks apollo · 40% free"),
+        ]
+    );
+    assert_eq!(accept(&raw, &value, 3), "Fix sink %sase:auto |");
+    let (spaced, other) = paced("Fix sink %sase:| #plan");
+    assert_eq!(accept(&spaced, &other, 3), "Fix sink %sase:auto |#plan");
+
+    // Return still writes the default, and `auto` takes nobody's letter.
+    assert_eq!(value.initial_selection, None);
+    assert!(rows_of(&value)[0].default);
+    let off = PACED.replace("  capacity_pacing: true\n", "");
+    let (_, plain) =
+        with_capacity_state(&off, state.path(), PACED_NOW, "Fix sink %sase:|");
+    assert_eq!(names(&plain), ["athena", "apollo", "hypnos"]);
+    assert_eq!(rows_of(&plain)[2].detail, "laptop · 4 free");
+    let letters = |value: &CaptureCompleteResult| {
+        rows_of(value)
+            .iter()
+            .filter_map(|row| row.accelerator.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(letters(&value), ["t", "l", "y"]);
+    assert_eq!(letters(&value), letters(&plain));
+    let json = serde_json::to_value(&rows_of(&value)[3]).unwrap();
+    for absent in ["hue", "accelerator", "default"] {
+        assert!(json.get(absent).is_none(), "{absent}: {json}");
+    }
+
+    // Without a usable reading there is no machine to claim.
+    let (_, value) = with_config(PACED, "Fix sink %sase:|");
+    assert_eq!(
+        details(&value).last(),
+        Some(&("auto", "checks again when you save"))
+    );
+    paced_state(&state, (32.0, 32.0), (20.0, 20.0));
+    let (_, value) = paced("Fix sink %sase:|");
+    assert_eq!(
+        details(&value).last(),
+        Some(&("auto", "picks athena · all full, shortest line"))
+    );
+}
+
+#[test]
+fn the_auto_row_counts_the_agents_above_it_like_the_preview() {
+    let state = TempDir::new("bob-cli-capture-complete-machines-promised");
+    paced_state(&state, (6.0, 10.0), (5.0, 10.0));
+    for (marked, detail) in [
+        ("Two %sase:|", "picks apollo · 50% free"),
+        // The pick above takes one of apollo's units; the tie is athena's.
+        (
+            "One %o:agent %sase:auto\n\nTwo %sase:|",
+            "picks athena · 40% free",
+        ),
+        (
+            "One #agent %sase:apollo\n\nTwo %sase:|",
+            "picks athena · 40% free",
+        ),
+        // These run on the default machine, or not at all.
+        ("One %o:agent\n\nTwo %sase:|", "picks apollo · 50% free"),
+        (
+            "One %sase:apollo #plan\n\nTwo %sase:|",
+            "picks apollo · 50% free",
+        ),
+        // Only the agents above count.
+        (
+            "Two %sase:|\n\nOne %o:agent %sase:apollo",
+            "picks apollo · 50% free",
+        ),
+    ] {
+        let (_, value) =
+            with_capacity_state(PACED, state.path(), PACED_NOW, marked);
+        assert_eq!(
+            details(&value).last(),
+            Some(&("auto", detail)),
+            "{marked:?}"
+        );
+    }
+}
+
+#[test]
+fn typing_auto_completes_it_without_taking_a_machines_prefix() {
+    for (marked, listed, selects) in [
+        ("Fix %sase:a|", &["athena", "apollo", "auto"][..], true),
+        ("Fix %sase:au|", &["auto"], true),
+        ("Fix %sase:au|to", &["auto"], true),
+        // A whole `auto` is finished, so Return submits.
+        ("Fix %sase:auto|", &["auto"], false),
+        ("Fix %sase:AUTO|", &["auto"], false),
+        ("Fix %sase:auton|", &[], false),
+    ] {
+        let (_, value) = with_config(PACED, marked);
+        assert_eq!(names(&value), listed, "{marked:?}");
+        assert_eq!(value.initial_selection.is_none(), selects, "{marked:?}");
+        assert!(value.auto_apply.is_none(), "{marked:?}");
+    }
+    let (raw, value) = with_config(PACED, "Fix %sase:at|");
+    let proposal = value.auto_apply.as_ref().expect("athena still expands");
+    assert_eq!(accept(&raw, &value, proposal.index), "Fix %sase:athena |");
+    // A longer machine name never replaces the finished word.
+    let autobahn = PACED.replace("hypnos", "autobahn");
+    let (_, value) = with_config(&autobahn, "Fix %sase:auto|");
+    assert!(value.auto_apply.is_none(), "{value:?}");
+}
+
+#[test]
+fn auto_needs_pacing_and_a_machine_that_allows_it() {
+    let off = PACED.replace("pacing: true", "pacing: false");
+    let malformed = PACED.replace("pacing: true", "pacing: maybe");
+    let excluded = PACED
+        .replace("color: blue", "color: blue, capacity_pacing: false")
+        .replace("color: orange", "color: orange, capacity_pacing: false");
+    for (text, detail) in [
+        (&off, "laptop"),
+        (&malformed, "laptop"),
+        (&excluded, "laptop · not automatic"),
+    ] {
+        let (_, value) = with_config(text, "Fix %sase:|");
+        assert_eq!(names(&value), ["athena", "apollo", "hypnos"], "{text}");
+        assert_eq!(rows_of(&value)[2].detail, detail, "{text}");
+        let (_, value) = with_config(text, "Fix %o:a|");
+        let lead = value.auto_apply.unwrap().lead.expect("lead");
+        assert_eq!(lead.fill, None, "{text}");
+        let json = serde_json::to_value(&lead).unwrap();
+        assert!(json.get("fill").is_none(), "{json}");
+    }
+}
+
+#[test]
+fn the_agent_lead_can_be_filled_with_auto() {
+    let one_allows =
+        PACED.replace("color: orange", "color: orange, capacity_pacing: false");
+    for (config, marked) in [
+        (PACED, "Fix sink %o:a|"),
+        (PACED, "Fix sink %o:a|\n- note"),
+        (PACED, "One\r\n\r\ncafé %o:a|\r\n- détail"),
+        // The lead's own `requires` covers the fill.
+        (PACED, "@work+ex %o:a|\n- note"),
+        (one_allows.as_str(), "Fix sink %o:a|"),
+    ] {
+        let (_, plain) = with_config(HOSTS, marked);
+        let (_, value) = with_config(config, marked);
+        let mut lead = value.auto_apply.unwrap().lead.expect("lead");
+        let fill = lead.fill.take().expect("fill");
+        assert_eq!(fill.insert_at, lead.cursor_after, "{marked:?}");
+        assert_eq!(fill.text, "auto ", "{marked:?}");
+        assert_eq!(fill.cursor_after, fill.insert_at + 5, "{marked:?}");
+        assert_eq!(fill.requires, None, "{marked:?}");
+        // The lead itself is what released clients already read.
+        assert_eq!(Some(lead), plain.auto_apply.unwrap().lead, "{marked:?}");
+    }
+}
+
+#[test]
+fn shells_complete_auto_too() {
+    let temp = TempDir::new("bob-cli-capture-complete-machines-auto-shell");
+    let config = config(&temp, PACED);
+    let state = temp.path().join("state");
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("XDG_STATE_HOME", Some(state.as_os_str())),
+    ]);
+    let value = shell_completion(no_vault(), "Fix %sase:", 10)
+        .expect("shell result")
+        .expect("machine rows");
+    let last = value.rows.last().expect("auto row");
+    assert_eq!(last.full, "%sase:auto");
+    assert_eq!(last.description, "checks again when you save");
 }

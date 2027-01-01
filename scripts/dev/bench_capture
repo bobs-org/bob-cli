@@ -188,6 +188,12 @@ ARTICLE_LANE = CaptureLane("dry-run-article", "dry-run", "article")
 CLIP_NOW_LANE = CaptureLane(
     "rewrite-clip-now", "rewrite-clip", sigil="Fix sink %c*"
 )
+# Bob refuses this draft unless the config turns capacity pacing on.
+SASE_AUTO_DRAFT = "Fix sink %o:agent %sase:auto"
+SASE_AUTO_LANES = (
+    CaptureLane("parse-sase-auto", "parse", sigil=SASE_AUTO_DRAFT),
+    CaptureLane("dry-run-sase-auto", "dry-run", sigil=SASE_AUTO_DRAFT),
+)
 # A note filed on an existing task. Its cost follows the size of the task's
 # note, so it checks the target and the preview before it times anything.
 NOTE_EDIT_LANE = CaptureLane("dry-run-note-edit", "dry-run", "link")
@@ -200,6 +206,7 @@ LANE_BY_NAME = {
         VIDEO_LANE,
         CLIP_NOW_LANE,
         NOTE_EDIT_LANE,
+        *SASE_AUTO_LANES,
     )
 }
 # Stands in for a controlled draft in a report, which may be shared.
@@ -783,9 +790,9 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     if lane.kind == "rewrite-clip":
         return rewrite_clip_argv(lane.sigil or REWRITE_DRAFT)
     if lane.kind == "parse":
-        return parse_argv(draft or PLAIN_DRAFT)
+        return parse_argv(lane.sigil or draft or PLAIN_DRAFT)
     if lane.kind == "dry-run":
-        return dry_run_argv(draft or PLAIN_DRAFT)
+        return dry_run_argv(lane.sigil or draft or PLAIN_DRAFT)
     if lane.kind == "related":
         return related_argv(draft or RELATED_DRAFT)
     if lane.kind == "targets":
@@ -1221,6 +1228,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Optional clipboard lane: rewrite-clip-now expands `%c*` from a "
             "stub clipboard (requires capture-rewrite --expand-clip); your own "
             "clipboard is never read. "
+            "Optional machine lanes: parse-sase-auto and dry-run-sase-auto use "
+            "`%sase:auto` (requires agents.capacity_pacing in config). "
             "Vault-specific ids are taken from capture-complete before timing. "
             "--link-draft supplies a controlled draft for parse-link, dry-run-link "
             "and dry-run-note-edit. "

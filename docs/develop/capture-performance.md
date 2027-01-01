@@ -73,6 +73,11 @@ Log Recall.
 `complete-tag-chain`, `complete-machine-menu`, and `rewrite-sase-shortcut`
 time the [MACHINE menu](../capture.md#machine-menu) keystrokes. They do the
 machine work only when the config lists at least two `agents.machines`.
+`parse-sase-auto` and `dry-run-sase-auto` time `Fix sink %o:agent %sase:auto`.
+They run only with `--only`, because Bob refuses that draft unless the config
+turns on [capacity pacing](../agents.md#capacity-pacing).
+In a config with an [agent signature](../records.md#agent-signed-notes), Bob also
+refuses it to an agent, so an agent has to time it in a throwaway vault.
 `complete-percent` opens the directive menu (`Fix sink %`), and `complete-clip`
 adds the letter that shows every clipboard row (`Fix sink %c`).
 `rewrite-clip-now` times `capture-rewrite --expand-clip` turning `Fix sink %c*`
@@ -1576,6 +1581,42 @@ second copy of the baseline as a control:
 **The 20% gate passes.** The largest p95 rise is 10%, while its p50 fell. `-e` adds no cost
 that shows here. Without `-e`, output stayed byte-identical. The lane was already over its
 50 ms budget and still is. The Mac was not measured.
+
+## Writing `auto` for the machine {#machine-fill-cost}
+
+With capacity pacing on, `%o:a` and `%sa` offer
+[a second edit that writes `auto`](../capture.md#machine-fill), and the MACHINE
+menu ends with an `auto` row. The edit comes from the proof Bob already ran, and
+the row from the capacity cache the menu already read. Neither adds a parse, a
+vault read, or a request.
+
+athena release A/B, 2026-12-31, on a busy host, so these are floors. "Before" is
+`7211db531`, from before `%sase:auto` existed. The control is a second copy of
+it. "Parent" is `3cf41341a`, which accepts `%sase:auto` but offers nothing.
+Commands ran in random order with pacing on and one machine kept out.
+
+Each cell is p50 / p95 in ms. These lanes ran 100 times each on a clean clone of the
+vault:
+
+| Lane | Before | Control | Parent | After | Bytes, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `parse-plain` | 9.8 / 11.6 | 9.9 / 12.4 | 9.7 / 12.0 | 9.8 / 11.0 | 213 → 213 |
+| `dry-run-plain` | 15.3 / 16.8 | 15.5 / 18.6 | 15.0 / 17.9 | 15.2 / 17.1 | 1190 → 1190 |
+| `complete-machine-menu` | 7.4 / 8.5 | 7.5 / 8.8 | 7.3 / 8.9 | 7.5 / 8.8 | 804 → 950 |
+| `rewrite-sase-shortcut` | 7.8 / 9.8 | 7.8 / 8.9 | 7.8 / 8.6 | 7.9 / 9.5 | 249 → 306 |
+| Parse `%o:agent %sase:apollo` | 9.9 / 11.4 | 9.9 / 12.5 | 9.7 / 10.8 | 9.9 / 11.1 | 612 → 612 |
+| `parse-sase-auto` | refused | refused | 9.7 / 11.6 | 10.0 / 11.7 | 595 |
+
+These ran 120 times each in a throwaway vault with one small note:
+
+| Lane | Before | Control | Parent | After | Bytes, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `complete-tag-chain` | 7.3 / 10.9 | 7.0 / 10.0 | 7.0 / 9.4 | 7.2 / 10.1 | 630 → 687 |
+| Dry run of `%o:agent %sase:apollo` | 12.1 / 14.8 | 11.5 / 13.9 | 11.8 / 14.6 | 12.0 / 16.0 | 1676 → 1676 |
+| `dry-run-sase-auto` | refused | refused | 11.9 / 16.4 | 12.1 / 14.6 | 1769 |
+
+**The 20% gate passes.** No p50 rises more than 4%, and no p95 more than 11%,
+against either the build before or the parent.
 
 ## Related
 

@@ -12,7 +12,7 @@ use crate::native::{
     agents::capacity::{
         cache::{cache_dir, load_doc},
         collect_capacity, now_utc,
-        pick::{pick_machine, PickReason},
+        pick::{pick_machine, promise_unit, PickReason},
         CapacitySnapshot,
     },
     capture_language::{SaseBlockIntent, SaseMachine},
@@ -119,16 +119,10 @@ pub(super) fn resolve(
                 },
             );
         }
-        if position < last
-            && agent_needs::tags_agent(item)
-            && let Some(name) = item
-                .parsed
-                .sase_block
-                .set()
-                .and_then(|set| set.machine.name())
-                .or(default.as_deref())
-        {
-            *promised.entry(name.to_owned()).or_default() += 1;
+        if position < last && agent_needs::tags_agent(item) {
+            let set = item.parsed.sase_block.set();
+            let named = set.and_then(|set| set.machine.name());
+            promise_unit(&mut promised, config, named);
         }
     }
     Ok(picks)

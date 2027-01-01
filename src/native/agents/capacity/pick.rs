@@ -118,6 +118,21 @@ pub(crate) fn pacing_machines(
     Ok(machines)
 }
 
+/// Count one earlier agent of the draft against the machine it names, or
+/// against the default machine when it names none.
+pub(crate) fn promise_unit(
+    promised: &mut HashMap<String, u64>,
+    config: &AgentsConfig,
+    named: Option<&str>,
+) {
+    let machine = named
+        .map(str::to_owned)
+        .or_else(|| config.writer.host().map(host_slug));
+    if let Some(machine) = machine {
+        *promised.entry(machine).or_default() += 1;
+    }
+}
+
 /// Each earlier agent in this draft promises one unit on its machine.
 /// An unchecked result is also the signal to try a fetch on save.
 pub(crate) fn pick_machine<'a>(

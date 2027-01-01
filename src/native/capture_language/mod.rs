@@ -464,6 +464,7 @@ pub(crate) use self::sase_expand::sase_sigil_preflight;
 pub(crate) use self::sase_expand::space_sase_recipe;
 #[cfg(test)]
 pub(crate) use self::sase_expand::SaseDirectiveExpansion;
+pub(crate) use self::sase_expand::{SaseAutoFill, StoredRecipeRequirement};
 pub(crate) use self::tokens::is_block_id;
 pub(crate) use self::tokens::is_pomodoro_selector_component;
 pub(crate) use self::type_marker::completion_at_raw as task_type_completion_at;

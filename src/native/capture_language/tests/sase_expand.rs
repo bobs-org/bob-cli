@@ -23,6 +23,7 @@ fn rewrite_in(
     cursor
         .and_then(|at| {
             expand_sase_directive(raw, at, options)
+                .map(|(rewrite, _)| rewrite)
                 .or_else(|| space_sase_recipe(raw, at, options.agents))
         })
         .unwrap_or_else(|| rewrite_draft(raw, cursor))

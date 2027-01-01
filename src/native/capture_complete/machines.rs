@@ -12,8 +12,14 @@
 //! menu; the rest keep config order. Names match, prove, and underline by the
 //! TAGS menu's rules ([`crate::native::task_tags::proved_target`]).
 //!
+//! With capacity pacing on, `auto` is the last row and names the machine Bob
+//! would pick now. It claims no letter and never expands, so no machine's
+//! shortcut changes.
+//!
 //! The same module proposes the `%o:a` chain: a ` %sase:` lead that opens
-//! this menu right after `%o:agent`.
+//! this menu right after `%o:agent`, and the `auto` that may fill it.
+
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 
@@ -21,9 +27,9 @@ use super::{
     auto_apply::splice,
     engine::CompleteRequest,
     model::{
-        AutoApply, AutoApplyLead, AutoApplyLeadRequirement, AutoApplyPeel,
-        CandidateContinuation, Candidates, CaptureCompleteResult,
-        MachineCandidate, PlaceMenu, Replacement,
+        AutoApply, AutoApplyLead, AutoApplyPeel, CandidateContinuation,
+        Candidates, CaptureCompleteResult, MachineCandidate, PlaceMenu,
+        Replacement,
     },
     shell::ShellRow,
 };
@@ -32,6 +38,7 @@ use crate::native::{
         self,
         cache::{cache_dir, find_matching, load_doc, CapacityCacheDoc},
         model::{project_machine, MachineStatus, Tone},
+        pick::{pacing_machines, pick_machine, promise_unit, PickReason},
     },
     capture_language::{
         self,
@@ -39,12 +46,23 @@ use crate::native::{
             machine_slot_at, SaseMachineSlot, INVALID_SASE_BLOCK_CODE,
         },
         CompletionContext, CompletionField, EditorItemParse, EditorMode,
-        EditorParseOptions, SaseBlockSyntax, UNSUPPORTED_SASE_BLOCK_CODE,
+        EditorParseOptions, SaseAutoFill, SaseBlockSyntax, SaseMachine,
+        SpanKind, StoredRecipeRequirement, UNSUPPORTED_SASE_BLOCK_CODE,
     },
-    config::{self, agents::AgentsConfig, AgentMachine},
-    task_tags::{proved_target, proving_query, tag_match, KeyedName, TagMatch},
+    config::{
+        self,
+        agents::{AgentsConfig, CapacityPacing},
+        AgentMachine,
+    },
+    task_tags::{
+        proved_target, proving_query, tag_match, KeyedName, TagMatch, AGENT,
+    },
+    task_todos::is_tagged,
     writer_pin::host_slug,
 };
+
+/// The word that lets Bob pick. Config refuses it as a machine's name.
+const AUTO: &str = "auto";
 
 /// One configured machine with the letter that picks it.
 struct MachineName<'a> {
@@ -102,6 +120,8 @@ impl<'a> MachineMenu<'a> {
         query_lower: &str,
         separator: &str,
         meant: Option<&AgentMachine>,
+        capacity: &CachedCapacity,
+        pacing: bool,
     ) -> Vec<MachineCandidate> {
         let mut ranked = self
             .names
@@ -115,29 +135,25 @@ impl<'a> MachineMenu<'a> {
             })
             .collect::<Vec<_>>();
         ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
-        let capacity = if ranked.is_empty() {
-            None
-        } else {
-            CachedCapacity::load()
-        };
         ranked
             .into_iter()
             .map(|(_, index, name)| {
                 let machine = name.machine;
                 let default = self.has_default && index == 0;
-                let headline = capacity
-                    .as_ref()
-                    .and_then(|cached| cached.live_headline(machine));
+                let mut detail = format_detail(
+                    &machine.label,
+                    default,
+                    capacity.live_headline(machine).as_deref(),
+                );
+                if pacing && !machine.capacity_pacing {
+                    detail.push_str(" · not automatic");
+                }
                 MachineCandidate {
                     name: machine.name.clone(),
                     label: machine.label.clone(),
-                    detail: format_detail(
-                        &machine.label,
-                        default,
-                        headline.as_deref(),
-                    ),
+                    detail,
                     default,
-                    hue: machine.color,
+                    hue: Some(machine.color),
                     accelerator: proving_query(&self.names, name),
                     replacement: format!("{}{separator}", machine.name),
                     // A separator space already in the draft is reused, so
@@ -158,12 +174,12 @@ struct CachedCapacity {
 }
 
 impl CachedCapacity {
-    fn load() -> Option<Self> {
-        let doc = load_doc(&cache_dir())?;
-        Some(Self {
-            doc,
+    /// A missing or unreadable cache holds no readings.
+    fn load() -> Self {
+        Self {
+            doc: load_doc(&cache_dir()).unwrap_or_default(),
             now: capacity::now_utc(),
-        })
+        }
     }
 
     /// Live capacity headline (`1 free`, `0 free`, or `blocked`) for
@@ -179,6 +195,67 @@ impl CachedCapacity {
         (row.status == MachineStatus::Live && row.tone != Tone::Unknown)
             .then_some(row.headline)
     }
+}
+
+/// The `auto` row, whose detail names the machine Bob would pick now for the
+/// item after `earlier`. With no usable reading there is no machine to claim.
+fn auto_row(
+    slot: SaseMachineSlot,
+    separator: &str,
+    agents: &AgentsConfig,
+    capacity: &CachedCapacity,
+    earlier: &[SaseMachine],
+) -> Option<MachineCandidate> {
+    let pick = |promised: &HashMap<String, u64>| {
+        pick_machine(agents, &capacity.doc, capacity.now, promised).ok()
+    };
+    let mut promised = HashMap::new();
+    for machine in earlier {
+        let named = match machine {
+            SaseMachine::Auto => Some(pick(&promised)?.machine.name.as_str()),
+            machine => machine.name(),
+        };
+        promise_unit(&mut promised, agents, named);
+    }
+    let pick = pick(&promised)?;
+    let answer = pick.detail(true);
+    Some(MachineCandidate {
+        name: AUTO.to_string(),
+        label: "Bob picks by free capacity".to_string(),
+        detail: if pick.reason == PickReason::Unchecked {
+            answer
+        } else {
+            format!("picks {} · {answer}", pick.machine.name)
+        },
+        default: false,
+        hue: None,
+        accelerator: None,
+        replacement: format!("{AUTO}{separator}"),
+        cursor_after: slot.start + AUTO.len() + 1,
+    })
+}
+
+/// The machine that each of `items` names, for those that tag `#agent`.
+fn earlier_agents(text: &str, items: &[EditorItemParse]) -> Vec<SaseMachine> {
+    let tags_agent = |item: &EditorItemParse| {
+        is_tagged(&item.body)
+            || item.sub_bullets.iter().any(|row| is_tagged(&row.body))
+            || item.spans.iter().any(|span| {
+                span.kind == SpanKind::TaskTag
+                    && text
+                        .get(span.start..span.end)
+                        .is_some_and(|name| name.eq_ignore_ascii_case(AGENT))
+            })
+    };
+    items
+        .iter()
+        .filter(|item| tags_agent(item))
+        .map(|item| {
+            item.sase_block
+                .set()
+                .map_or(SaseMachine::Unnamed, |set| set.machine.clone())
+        })
+        .collect()
 }
 
 fn format_detail(label: &str, default: bool, headline: Option<&str>) -> String {
@@ -235,19 +312,33 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     let meant = (cursor == slot.end)
         .then(|| agents.machines.written_as(query))
         .flatten();
+    let picks = pacing_machines(&agents).is_ok();
+    let complete =
+        meant.is_some() || (picks && cursor == slot.end && query_lower == AUTO);
     // An exact name is complete, so only a partial one at the word's end
     // may expand. An old name is complete too, and never becomes another
     // machine that happens to match it.
-    let proved = (cursor == slot.end && meant.is_none())
+    let proved = (cursor == slot.end && !complete)
         .then(|| proved_target(&menu.names, &query_lower))
         .flatten();
     // Every configured name parses the same way, so one reparse proves the
     // item takes a machine for the whole menu, expansion included.
     let probe = proved.or(menu.names.first())?;
-    let site =
+    let (site, earlier) =
         machine_site(raw_text, slot, &probe.machine.name, separator, &agents)?;
 
-    let rows = menu.rows(slot, &query_lower, separator, meant);
+    let capacity = CachedCapacity::load();
+    let mut rows = menu.rows(
+        slot,
+        &query_lower,
+        separator,
+        meant,
+        &capacity,
+        agents.capacity_pacing == CapacityPacing::On,
+    );
+    if picks && AUTO.starts_with(&query_lower) {
+        rows.extend(auto_row(slot, separator, &agents, &capacity, &earlier));
+    }
     let untouched = slot.start == slot.end && after_slot.trim().is_empty();
     // The task under a same-line note may already have a recipe, and
     // released Mac builds read that note as a new task. Return must not
@@ -257,7 +348,7 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     let preselects = if query.is_empty() {
         offers_default
     } else {
-        meant.is_none() && !rows.is_empty()
+        !complete && !rows.is_empty()
     };
     let auto_apply = proved.and_then(|target| {
         let name = &target.machine.name;
@@ -317,7 +408,8 @@ enum MachineSite {
 }
 
 /// The reparse proof: with `name` in the slot, the item owns that inline
-/// recipe, names that machine, and is a shape that takes a recipe. Route
+/// recipe, names that machine, and is a shape that takes a recipe. Also
+/// returns the agents that earlier items ask for. Route
 /// policies would need a vault read, so a notebook or record route can open
 /// the menu; the preview refuses the recipe there.
 fn machine_site(
@@ -326,7 +418,7 @@ fn machine_site(
     name: &str,
     separator: &str,
     agents: &AgentsConfig,
-) -> Option<MachineSite> {
+) -> Option<(MachineSite, Vec<SaseMachine>)> {
     let options = EditorParseOptions {
         agents: Some(agents),
         ..EditorParseOptions::routing_off()
@@ -336,26 +428,23 @@ fn machine_site(
         (slot.start, slot.end),
         &format!("{name}{separator}"),
     )?;
-    capture_language::parse_for_editor_with(&text, &options)
-        .items
-        .iter()
-        .find(|item| {
-            item.sase_block.set().is_some_and(|set| {
-                set.syntax == SaseBlockSyntax::InlineTail
-                    && set.marker_range.0 == slot.marker_start
-                    && set.machine.name() == Some(name)
-            }) && !item.diagnostics.iter().any(|diagnostic| {
-                [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
-                    .contains(&diagnostic.code)
-            })
+    let items = capture_language::parse_for_editor_with(&text, &options).items;
+    let at = items.iter().position(|item| {
+        item.sase_block.set().is_some_and(|set| {
+            set.syntax == SaseBlockSyntax::InlineTail
+                && set.marker_range.0 == slot.marker_start
+                && set.machine.name() == Some(name)
+        }) && !item.diagnostics.iter().any(|diagnostic| {
+            [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
+                .contains(&diagnostic.code)
         })
-        .map(|item| {
-            if has_same_line_note(item) {
-                MachineSite::SameLineNote
-            } else {
-                MachineSite::Other
-            }
-        })
+    })?;
+    let site = if has_same_line_note(&items[at]) {
+        MachineSite::SameLineNote
+    } else {
+        MachineSite::Other
+    };
+    Some((site, earlier_agents(&text, &items[..at])))
 }
 
 /// Whether the item's own line is a note filed on an existing task.
@@ -370,7 +459,8 @@ fn has_same_line_note(item: &EditorItemParse) -> bool {
 /// recipe, which completion does not read the vault to learn, so its lead
 /// carries the preview fact the client must hold before applying it.
 /// Released Mac builds read a same-line note as a new task and would skip
-/// that check, so such an item gets no lead.
+/// that check, so such an item gets no lead. With capacity pacing on, the
+/// lead's `fill` then writes `auto`.
 pub(super) fn agent_lead(
     menu: &MachineMenu<'_>,
     raw_text: &str,
@@ -414,8 +504,14 @@ pub(super) fn agent_lead(
             rewrite: false,
         },
         footer_hint: format!("⏎ default · ⌫ keep {replacement}"),
-        requires: existing.then_some(AutoApplyLeadRequirement {
-            existing_sase_block: "absent",
+        requires: existing.then_some(StoredRecipeRequirement::ABSENT),
+        // The lead drops the space that stood before the probe's shortcut.
+        // Its own `requires` already covers this edit.
+        fill: expansion.fill.map(|fill| SaseAutoFill {
+            insert_at: cursor_after,
+            cursor_after: cursor_after + fill.cursor_after - fill.insert_at,
+            requires: None,
+            ..fill
         }),
     })
 }

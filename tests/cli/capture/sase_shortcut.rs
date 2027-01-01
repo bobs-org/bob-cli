@@ -14,6 +14,11 @@ const TWO_MACHINES: &str = concat!(
     "    - {name: apollo, label: rendezvous server, color: orange}\n",
 );
 
+/// The same machines, with Bob allowed to pick either one.
+fn paced() -> String {
+    TWO_MACHINES.replace("machines:", "capacity_pacing: true\n  machines:")
+}
+
 /// A scratch vault with one note per route kind, and an isolated config.
 struct Scratch {
     _temp: tempfile::TempDir,
@@ -588,4 +593,160 @@ fn bulk_agent_tag_chain_opens_machine_menu_and_previews_both_recipes() {
     }
 
     assert_eq!(fs::read_to_string(&note).expect("read note"), before);
+}
+
+/// Apply a `fill` to `text`, whose caret is at `cursor`.
+fn apply_fill(text: &str, cursor: &Value, fill: &Value) -> (String, usize) {
+    assert_eq!(&fill["insert_at"], cursor, "{fill}");
+    let at = cursor.as_u64().expect("cursor") as usize;
+    let mut filled = text.to_string();
+    filled.insert_str(at, fill["text"].as_str().expect("text"));
+    (
+        filled,
+        fill["cursor_after"].as_u64().expect("after") as usize,
+    )
+}
+
+#[test]
+fn percent_sa_offers_auto_as_its_own_second_edit() {
+    let hosts = Scratch::new(TWO_MACHINES);
+    let pacing = Scratch::new(&paced());
+    let drafts = ELIGIBLE
+        .iter()
+        .map(|marked| (*marked, marked.starts_with("@work+bare")))
+        .chain([
+            ("Fix sink\n- %sa|", false),
+            ("Fix sink\r\n  - %sa|\r\n- détail", false),
+            ("Fix sink %sa| ", false),
+            ("Fix sink %sa| \r\n- note", false),
+            ("@work+bare\n- %sa|", true),
+            ("@work+bare %sa|\n- one\n- two", true),
+            ("Note @work+bare %sa|", true),
+            ("@work+preview %sa|", true),
+        ]);
+    for (marked, existing) in drafts {
+        let (raw, cursor) = at_caret(marked);
+        let plain = hosts.rewrite(&raw, cursor);
+        let mut rewrite = pacing.rewrite(&raw, cursor);
+        let fill = rewrite
+            .as_object_mut()
+            .and_then(|reply| reply.remove("fill"))
+            .unwrap_or_else(|| panic!("no fill for {marked:?}"));
+        assert_eq!(rewrite, plain, "{marked:?}");
+
+        let text = rewrite["text"].as_str().expect("text");
+        let at = rewrite["cursor"].as_u64().expect("cursor") as usize;
+        // A space the author typed is kept, never added twice.
+        let spaced = text[at..].starts_with(' ');
+        let mut expected = json!({
+            "insert_at": at,
+            "text": if spaced { "auto" } else { "auto " },
+            "cursor_after": at + 5,
+        });
+        if existing {
+            expected["requires"] = json!({"existing_sase_block": "absent"});
+        }
+        assert_eq!(fill, expected, "{marked:?}");
+
+        // It lands where the menu would open, and finishes the recipe line.
+        let menu = pacing.complete(text, at);
+        assert_eq!(menu["context"], "sase_machine", "{marked:?}: {menu}");
+        let names = rows(&menu)
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["athena", "apollo", "auto"], "{marked:?}");
+        let (filled, after) = apply_fill(text, &rewrite["cursor"], &fill);
+        assert_eq!(&filled[at..after], "auto ", "{marked:?}");
+        let parse = pacing.parse(&filled);
+        assert!(
+            ranges(&parse, "sase_machine")
+                .contains(&(at as u64, at as u64 + 4)),
+            "{marked:?}: {parse}"
+        );
+        assert_eq!(
+            item_state(&parse, at as u64),
+            (json!([]), false),
+            "{marked:?}: {parse}"
+        );
+    }
+    for marked in INELIGIBLE {
+        let (raw, cursor) = at_caret(marked);
+        assert!(pacing.rewrite(&raw, cursor)["fill"].is_null(), "{marked:?}");
+    }
+}
+
+#[test]
+fn a_fill_needs_pacing_a_choice_and_an_allowed_machine() {
+    let paced = paced();
+    let one_allows =
+        paced.replace("color: blue", "color: blue, capacity_pacing: false");
+    let none_allow = one_allows
+        .replace("color: orange", "color: orange, capacity_pacing: false");
+    let lone = paced
+        .lines()
+        .filter(|line| !line.contains("apollo"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (config, like, fills) in [
+        (paced.as_str(), TWO_MACHINES, true),
+        // One allowed machine is enough; the other can still be named.
+        (&one_allows, TWO_MACHINES, true),
+        (&none_allow, TWO_MACHINES, false),
+        (
+            &paced.replace("pacing: true", "pacing: false"),
+            TWO_MACHINES,
+            false,
+        ),
+        (
+            &paced.replace("pacing: true", "pacing: maybe"),
+            TWO_MACHINES,
+            false,
+        ),
+        // One configured machine opens no menu to fill.
+        (&lone, "", false),
+    ] {
+        let scratch = Scratch::new(config);
+        let plain = Scratch::new(like);
+        for raw in ["Fix sink %sa", "Fix sink %o:a"] {
+            let run = |scratch: &Scratch| {
+                if raw.ends_with("%sa") {
+                    scratch.rewrite(raw, raw.len())
+                } else {
+                    scratch.complete(raw, raw.len())
+                }
+            };
+            let reply = run(&scratch);
+            let fill = reply
+                .get("fill")
+                .or_else(|| reply["auto_apply"]["lead"].get("fill"));
+            assert_eq!(fill.is_some(), fills, "{raw} with {config}: {reply}");
+            if !fills {
+                assert_eq!(reply, run(&plain), "{raw} with {config}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_filled_agent_lead_previews_a_pick() {
+    let scratch = Scratch::new(&paced());
+    let raw = "Fix sink @work^sink %o:a";
+    let tags = scratch.complete(raw, raw.len());
+    let proposal = &tags["auto_apply"];
+    let row = rows(&tags)[proposal["index"].as_u64().unwrap() as usize];
+    let start = tags["replacement"]["start"].as_u64().unwrap() as usize;
+    let lead = &proposal["lead"];
+    let led = format!(
+        "{}{}{}",
+        &raw[..start],
+        row["replacement"].as_str().unwrap(),
+        lead["insertion"].as_str().unwrap()
+    );
+    let (text, after) = apply_fill(&led, &lead["cursor_after"], &lead["fill"]);
+    assert_eq!(text, "Fix sink @work^sink %o:agent\n  %sase:auto ");
+    assert_eq!(after, text.len());
+    let dry = scratch.dry_run(&text);
+    assert_eq!(dry["ok"], true, "{dry}");
+    assert!(dry.to_string().contains("\"machine_pick\""), "{dry}");
 }

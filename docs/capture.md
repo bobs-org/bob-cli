@@ -1465,6 +1465,23 @@ or older) adds nothing. Opening the menu reads only that cache file — it never
 fetches from a gateway, takes the fetch lock, or starts a process — and row
 order, the default machine, the letters, and what Return does stay the same.
 
+With [capacity pacing](agents.md#capacity-pacing) on, the last row is `auto`. It
+names the machine Bob would pick now, counting the agents that earlier tasks in
+the draft ask for. A machine you keep out of automatic work says so:
+
+```text
+MACHINE
+▸ athena  default · home server · 7 free   t
+  apollo  rendezvous server · 8 free       l
+  hypnos  laptop · 4 free · not automatic  y
+  auto    picks apollo · 40% free
+```
+
+Without a usable reading the row says `checks again when you save`. Type `auto`
+or choose its row to pick it. It has no letter, and `a` or `au` never expands to
+it, so every machine keeps its own shortcut. If no machine allows automatic
+work, there is no `auto` row.
+
 - **Return** on the untouched menu writes the default machine and a space. A
   second Return submits. Beside a same-line note
   (`Note @work+preview %sase:`), Return chooses nothing: type a letter to
@@ -1482,7 +1499,7 @@ order, the default machine, the letters, and what Return does stay the same.
   recipe text, even a machine's name.
 
 Bob preselects no row when a recipe already follows the colon, when the word is
-already a machine's whole name, when a same-line note goes to an existing task,
+already a machine's whole name or `auto`, when a same-line note goes to an existing task,
 or when `agents.writer` is unset. A whole [old name](agents.md#machine-hosts)
 counts as its machine's name: the menu shows that machine, and nothing replaces
 the word. Without at least two machines there is no menu, and `%sa` opens an indented
@@ -1502,6 +1519,29 @@ Completion never reads the vault, so it can't tell whether an existing task
 already owns a recipe. For a `@route+id` target the lead says so with
 `requires: {"existing_sase_block": "absent"}`, and the client applies it only
 when the settled `bob capture --dry-run` preview reports that `state`.
+
+#### Filling in `auto` {#machine-fill}
+
+With capacity pacing on and at least one machine that allows it, `%o:a` and
+`%sa` also offer to write `auto` for you. Bob adds an optional `fill`: in
+`auto_apply.lead` for `%o:a`, and at the top of the
+[`capture-rewrite`](#bob-capture-rewrite) reply for `%sa`. It is a separate edit,
+made after the one that writes `%sase:`:
+
+```json
+{"insert_at": 26, "text": "auto ", "cursor_after": 31}
+```
+
+Offsets are UTF-8 bytes into the draft with the earlier edit applied, and the
+caret must be at `insert_at`. If a space already follows the colon, `text` is
+`auto` and `cursor_after` still lands after that space. Undoing the fill removes
+exactly `text`, which leaves the caret at the colon with the menu open.
+
+On an existing task, the `%sa` fill carries
+`requires: {"existing_sase_block": "absent"}`, so `auto` never moves a task that
+already has a recipe. The `%o:a` lead's own `requires` covers its fill. A client
+that ignores `fill` opens the menu as before. Typing `%sase:` in full, or picking
+the **SASE recipe** row, also opens the menu and offers no fill.
 
 ### Route scopes
 
@@ -12994,7 +13034,9 @@ returns `changed: true`, `rule: "expand_sase_directive"`, one edit
 rather than searching the draft. With two or more `agents.machines`, the rule
 replaces `%sa` with `\n  %sase:` (or missing indentation plus `%sase:` on a
 later line) and leaves the caret at the colon, in the
-[MACHINE menu](#machine-menu).
+[MACHINE menu](#machine-menu). With capacity pacing on, the reply can add
+[`fill`](#machine-fill), a second edit that writes `auto` there. `text`,
+`edits`, and `cursor` never include it.
 
 **SASE recipe separator.** With `--cursor` and two or more `agents.machines`,
 typing `#`, `%`, `+`, or `{` right after `%sase:` inserts one space before it:
@@ -14105,7 +14147,8 @@ Both fields are omitted when no proposal applies; `schema_version` and capture
 grammar stay unchanged. When the selected `task_type` row also carries `lead`,
 Bob returns both on that row; Bob Mac Capture applies the marker and lead as
 separate undoable edits. An expanded `%o:agent` can also carry
-`auto_apply.lead`, which opens the [MACHINE menu](#machine-menu).
+`auto_apply.lead`, which opens the [MACHINE menu](#machine-menu), and
+`auto_apply.lead.fill`, which [writes `auto` in it](#machine-fill).
 
 For example, when `FIX` and `FIXUP` are configured, `@dev #fix` remains a
 menu because both types match, while `@dev #fixu` can return

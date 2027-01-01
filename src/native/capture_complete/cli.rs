@@ -395,10 +395,13 @@ With two or more `agents.machines` in config, the word glued to the colon \
 completes as `sase_machine`: the configured \
 machines, default first, each with the `accelerator` letter that picks it. A \
 unique prefix or that letter adds `auto_apply` with the name and one space. \
+With `agents.capacity_pacing` on, `auto` is the last row: its `detail` names the \
+machine bob would pick now, it has no `hue` or `accelerator`, and it never expands. \
 Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, an indented \
 recipe-line `\\n  %sase:` (using the draft's line ending and two spaces more \
 than the first line) that opens the menu; `lead.requires` names the preview \
-fact an existing task must hold first. The rows come from config, appending a live \
+fact an existing task must hold first, and with capacity pacing on \
+`lead.fill` is a further edit that writes `auto` there. The rows come from config, appending a live \
 capacity headline from the local cache when available (never fetching or \
 locking). \
 A same-line \

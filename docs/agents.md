@@ -1614,6 +1614,10 @@ Bob subtracts those units from both free capacity and room.
 3. If no reading qualifies, Bob uses `agents.writer` when allowed, otherwise
    the first allowed machine in config order. Ties follow the same rule.
 
+While you type a capture, `%o:a` and `%sa` can
+[write `%sase:auto` for you](capture.md#machine-fill), and `auto` is the last row
+of the [MACHINE menu](capture.md#machine-menu).
+
 The [JSON report](#capacity-json) adds a top-level `auto` object with
 `machine`, `reason` (`room`, `queue` or `unchecked`, respectively) and
 `summary` (for example, `auto · 40% free`). With every machine excluded there
