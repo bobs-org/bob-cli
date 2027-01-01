@@ -864,6 +864,22 @@ const IDEAS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "disable",
+        about: "Bring every task home and turn the idea note off",
+        leaf: Leaf {
+            native_command: NativeCommand::IdeasDisable,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "enable",
+        about: "Give an area or project an idea note and fill it",
+        leaf: Leaf {
+            native_command: NativeCommand::IdeasEnable,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List each pair with its parked tasks (default)",
         leaf: Leaf {
@@ -887,6 +903,9 @@ Bare `bob ideas` runs the read-only list.
 Examples:
   bob ideas                       List each pair with its parked tasks
   bob ideas check                 Report broken pairs and misplaced tasks
+  bob ideas enable sase -n        Preview an idea note for sase
+  bob ideas enable sase           Create sase_ideas.md and fill it
+  bob ideas disable sase          Bring every task home again
   bob ideas sync -n               Preview the moves
   bob ideas sync                  Move the tasks in one commit
   bob ideas sync -s 10m           Leave recently edited pairs for a later run
@@ -1947,7 +1966,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: IDEAS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob ideas` runs the read-only list. `list` shows each pair with its parked tasks per priority, and the notes big enough to want an idea note. `check` reports broken pairs and misplaced tasks. `sync` moves parked tasks to the idea note and the others home in one guarded commit (`-n` previews).",
+                "Bare `bob ideas` runs the read-only list. `list` shows each pair with its parked tasks per priority, and the notes big enough to want an idea note. `check` reports broken pairs and misplaced tasks. `enable` gives an area or project an idea note and fills it, and `disable` brings every task home. `sync` moves parked tasks to the idea note and the others home in one guarded commit (`-n` previews).",
             ),
             after_help: IDEAS_AFTER_HELP,
             usage: "bob ideas [COMMAND]",
@@ -2061,7 +2080,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "tick",
-        about: "Run Bob's due background work in order: snooze, agents, gcal, gmail, gkeep, refs, projects, tasks, tidy",
+        about: "Run Bob's due background work in order: snooze, agents, gcal, gmail, gkeep, refs, projects, tasks, ideas, tidy",
         section: Section::Vault,
         target: Target::Leaf(Leaf { native_command: NativeCommand::Tick, script_command: None }),
     },
@@ -3600,6 +3619,8 @@ mod tests {
             NativeCommand::AreasList,
             NativeCommand::AreasSync,
             NativeCommand::IdeasCheck,
+            NativeCommand::IdeasDisable,
+            NativeCommand::IdeasEnable,
             NativeCommand::IdeasList,
             NativeCommand::IdeasSync,
             NativeCommand::AttachmentsImport,

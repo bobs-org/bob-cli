@@ -69,6 +69,31 @@ pub(super) fn readiness_gate(
     None
 }
 
+/// Whether `bob ideas sync` has anything to do on this machine: a note has an
+/// idea note, and this is the machine that moves tasks.
+pub(super) fn ideas_gate(vault: &Path) -> (GateInfo, Option<GateResult>) {
+    let hold = crate::native::idea_notes::nothing_to_sync(vault);
+    let (reason, detail) = hold.clone().unwrap_or((
+        "ready",
+        "this machine moves tasks between idea notes".to_string(),
+    ));
+    let info = GateInfo {
+        kind: "idea_notes".into(),
+        open: hold.is_none(),
+        reason: reason.into(),
+        detail,
+        fingerprint_changed: None,
+        hook: None,
+        full_scan_due_at: None,
+    };
+    let block = hold.map(|(reason, detail)| GateResult {
+        outcome: super::receipt::Outcome::Skipped,
+        reason: reason.into(),
+        detail,
+    });
+    (info, block)
+}
+
 /// Today's local day string (`YYYY-MM-DD`) in Bob's configured timezone.
 pub(super) fn today_string_from(now: DateTime<Utc>) -> String {
     match bob_env::configured_timezone() {

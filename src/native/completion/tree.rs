@@ -85,6 +85,12 @@ impl NativeCommand {
             NativeCommand::IdeasCheck => {
                 crate::native::idea_notes::build_cli_check()
             }
+            NativeCommand::IdeasDisable => {
+                crate::native::idea_notes::build_cli_disable()
+            }
+            NativeCommand::IdeasEnable => {
+                crate::native::idea_notes::build_cli_enable()
+            }
             NativeCommand::IdeasList => {
                 crate::native::idea_notes::build_cli_list()
             }

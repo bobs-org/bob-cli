@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use super::{look::read_notes, switch::any_pair};
 use crate::native::{
     config,
     note_queue::{installation, Applier, Queue},
@@ -14,6 +15,18 @@ use crate::native::{
 };
 
 pub(crate) const NOT_THE_MOVING_MACHINE: &str = "not_the_moving_machine";
+
+/// Why `bob tick` has nothing to run here: no note has an idea note, or
+/// another machine moves the tasks. A stable code and a few words.
+pub(crate) fn nothing_to_sync(vault: &Path) -> Option<(&'static str, String)> {
+    // An unreadable note is for the sync itself to report.
+    if read_notes(vault).is_ok_and(|notes| !any_pair(&notes)) {
+        return Some(("no_idea_notes", "no note has an idea note".to_string()));
+    }
+    may_move(vault)
+        .err()
+        .map(|failure| (failure.code, failure.message))
+}
 
 /// Whether this machine may move tasks. Previews and reports need not ask.
 pub(crate) fn may_move(vault: &Path) -> Result<(), TxnFailure> {

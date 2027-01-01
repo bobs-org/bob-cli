@@ -125,6 +125,8 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob conflicts undo`](conflicts.md#bob-conflicts-undo) | Take back the last answer given on this machine |
 | [`bob ideas`](ideas.md) | Keep parked tasks in the idea note of their area or project |
 | [`bob ideas check`](ideas.md#bob-ideas-check) | Check the pairs and the tasks in them |
+| [`bob ideas disable`](ideas.md#bob-ideas-disable) | Bring every task home and turn the idea note off |
+| [`bob ideas enable`](ideas.md#bob-ideas-enable) | Give an area or project an idea note and fill it |
 | [`bob ideas list`](ideas.md#bob-ideas-list) | List each pair with its parked tasks (default) |
 | [`bob ideas sync`](ideas.md#bob-ideas-sync) | Move parked tasks to the idea note and the others home |
 | [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, daily tallies, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
@@ -162,7 +164,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob snapshots list`](snapshots.md#bob-snapshots-list) | List kept versions and their reading copies (default) |
 | [`bob snapshots recover`](snapshots.md#bob-snapshots-recover) | Keep old reading copies' text from exact vault Git matches |
 | [`bob snapshots show`](snapshots.md#bob-snapshots-show) | Print one kept version's exact bytes |
-| [`bob tick`](tick.md) | Run Bob's due background work in order: snooze, agents, gcal, gmail, gkeep, refs, projects, tasks, tidy |
+| [`bob tick`](tick.md) | Run Bob's due background work in order: snooze, agents, gcal, gmail, gkeep, refs, projects, tasks, ideas, tidy |
 | [`bob vault-sync`](vault-sync.md) | Reconcile the vault through Git (default: run) or show status |
 
 ## Integrations
@@ -275,7 +277,7 @@ Vault:
   snapshots    Keep, list, show, compare, check, and recover note versions and
                their reading copies
   tick         Run Bob's due background work in order: snooze, agents, gcal,
-               gmail, gkeep, refs, projects, tasks, tidy
+               gmail, gkeep, refs, projects, tasks, ideas, tidy
   vault-sync   Reconcile the vault through Git (default: run) or show status
 
 Integrations:

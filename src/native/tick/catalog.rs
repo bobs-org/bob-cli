@@ -100,6 +100,11 @@ fn refs_gate(
 ) -> Option<(GateInfo, Option<GateResult>)> {
     Some(gates::refs_gate(context))
 }
+fn ideas_gate(
+    context: &StepContext<'_>,
+) -> Option<(GateInfo, Option<GateResult>)> {
+    Some(gates::ideas_gate(context.vault))
+}
 fn no_gate(_: &StepContext<'_>) -> Option<(GateInfo, Option<GateResult>)> {
     None
 }
@@ -204,6 +209,16 @@ pub(super) const STEPS: &[StepSpec] = &[
         &["task", "reconcile", "--retry-timeout", "120", "-f", "json"],
         tasks_gate,
         adapters::tasks,
+    ),
+    step_with(
+        "ideas",
+        false,
+        false,
+        Cadence::Interval(15),
+        10,
+        &["ideas", "sync", "--settle", "10m", "-f", "json"],
+        ideas_gate,
+        adapters::ideas,
     ),
     step_with(
         "tidy",

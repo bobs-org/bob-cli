@@ -2,6 +2,7 @@
 //! follows from it. Reads only.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -9,8 +10,9 @@ use std::{
 
 use super::{
     display,
-    place::{Half, Rules},
+    place::{Half, Place, Rules},
     plan::{Plan, Planner},
+    switch::Switch,
 };
 use crate::native::{
     capture::CaptureError,
@@ -61,12 +63,32 @@ pub(super) fn priorities() -> Result<PriorityProperty, TxnFailure> {
     })
 }
 
+/// What to plan for.
+pub(super) struct Ask<'a> {
+    /// Plan only the pair of this owner.
+    pub(super) only: Option<&'a Path>,
+    /// Text that stands in for what is on disk, or that is not there yet.
+    pub(super) staged: Notes,
+    /// Every task goes home, parked ones too.
+    pub(super) closes: bool,
+    /// Whether a note changed too recently to be touched.
+    pub(super) too_fresh: &'a dyn Fn(&Path) -> bool,
+}
+
+/// What is left to do to a plan once every task has its place. Gets the notes
+/// as they were planned, and the labels of the priority levels.
+pub(super) type Complete<'a> =
+    &'a dyn Fn(&mut Plan, &Notes, &[String]) -> Result<(), TxnFailure>;
+
 /// One reading of the vault.
 pub(super) struct Look {
+    /// As they are on disk.
     pub(super) notes: Notes,
     pub(super) plan: Plan,
     /// The labels of the priority levels, in order.
     pub(super) labels: Vec<String>,
+    /// What `enable` or `disable` does besides moving tasks.
+    pub(super) switch: Option<Switch>,
     /// Files outside the notes that the plan depends on.
     reads: Vec<InputSnapshot>,
 }
@@ -76,16 +98,32 @@ impl Look {
         vault: &Path,
         too_fresh: &dyn Fn(&Path) -> bool,
     ) -> Result<Self, TxnFailure> {
-        let notes = read_notes(vault)?;
+        let ask = Ask {
+            only: None,
+            staged: Notes::new(),
+            closes: false,
+            too_fresh,
+        };
+        Self::plan(vault, read_notes(vault)?, ask, &|_, _, _| Ok(()))
+    }
+
+    pub(super) fn plan(
+        vault: &Path,
+        notes: Notes,
+        ask: Ask<'_>,
+        complete: Complete<'_>,
+    ) -> Result<Self, TxnFailure> {
         // A vault without pairs needs no config and no settings.
-        if !notes
-            .values()
-            .any(|text| super::mentions_idea_notes(text.as_bytes()))
+        if ask.staged.is_empty()
+            && !notes
+                .values()
+                .any(|text| super::mentions_idea_notes(text.as_bytes()))
         {
             return Ok(Self {
                 notes,
                 plan: Plan::default(),
                 labels: Vec::new(),
+                switch: None,
                 reads: Vec::new(),
             });
         }
@@ -103,21 +141,40 @@ impl Look {
         // Without a readable config no task is a question, as everywhere else.
         let cfg = config::load_plan_config(&config::config_path())
             .unwrap_or_default();
+        let planned = if ask.staged.is_empty() {
+            Cow::Borrowed(&notes)
+        } else {
+            let mut planned = notes.clone();
+            planned.extend(ask.staged.clone());
+            Cow::Owned(planned)
+        };
         let mut plan = Planner {
-            place: &|half: Half, line: &str| rules.place(half, line),
+            place: &|half: Half, line: &str| {
+                if ask.closes {
+                    Place::MainNote
+                } else {
+                    rules.place(half, line)
+                }
+            },
             labels: &labels,
             schedules: &|text: &str| context.settle_schedules(text),
             cfg: &cfg,
-            only: None,
-            too_fresh,
+            only: ask.only,
+            too_fresh: ask.too_fresh,
         }
-        .plan(&notes);
+        .plan(&planned);
+        plan.closes = ask.closes;
+        for (note, text) in ask.staged {
+            plan.files.entry(note).or_insert(text);
+        }
+        complete(&mut plan, &planned, &labels)?;
         let reads = finish(vault, &notes, &mut plan)?;
         Ok(Self {
-            notes,
             plan,
             labels,
+            switch: None,
             reads,
+            notes,
         })
     }
 

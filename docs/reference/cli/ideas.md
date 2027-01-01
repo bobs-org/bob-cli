@@ -11,14 +11,16 @@ Keep parked tasks in the idea note of their area or project
 ```text title="bob ideas --help"
 Keep parked tasks in the idea note of their area or project
 
-Bare `bob ideas` runs the read-only list. `list` shows each pair with its parked tasks per priority, and the notes big enough to want an idea note. `check` reports broken pairs and misplaced tasks. `sync` moves parked tasks to the idea note and the others home in one guarded commit (`-n` previews).
+Bare `bob ideas` runs the read-only list. `list` shows each pair with its parked tasks per priority, and the notes big enough to want an idea note. `check` reports broken pairs and misplaced tasks. `enable` gives an area or project an idea note and fills it, and `disable` brings every task home. `sync` moves parked tasks to the idea note and the others home in one guarded commit (`-n` previews).
 
 Usage: bob ideas [COMMAND]
 
 Commands:
-  check  Check the pairs and the tasks in them
-  list   List each pair with its parked tasks (default)
-  sync   Move parked tasks to the idea note and the others home
+  check    Check the pairs and the tasks in them
+  disable  Bring every task home and turn the idea note off
+  enable   Give an area or project an idea note and fill it
+  list     List each pair with its parked tasks (default)
+  sync     Move parked tasks to the idea note and the others home
 
 Options:
   -h, --help  Print help
@@ -28,6 +30,9 @@ Bare `bob ideas` runs the read-only list.
 Examples:
   bob ideas                       List each pair with its parked tasks
   bob ideas check                 Report broken pairs and misplaced tasks
+  bob ideas enable sase -n        Preview an idea note for sase
+  bob ideas enable sase           Create sase_ideas.md and fill it
+  bob ideas disable sase          Bring every task home again
   bob ideas sync -n               Preview the moves
   bob ideas sync                  Move the tasks in one commit
   bob ideas sync -s 10m           Leave recently edited pairs for a later run
@@ -63,6 +68,82 @@ Examples:
   bob ideas check -f json
 
 See docs/idea-notes.md for the reason codes.
+```
+
+## bob ideas disable
+
+Bring every task home and turn the idea note off
+
+```text title="bob ideas disable --help"
+Turn the idea note of one area or project off. Every task in it goes home, links and dependencies follow, and the idea_note key goes away. The idea note is deleted when nothing else is written in it, and kept when something is. Everything lands in one commit. If one task cannot go home, nothing is written. Only the machine that moves tasks can do this. A preview runs anywhere.
+
+Usage: bob ideas disable [OPTIONS] <NOTE>
+
+Arguments:
+  <NOTE>
+          The area or project, such as sase or @sase
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -n, --dry-run
+          Show what would change; take no lock and write nothing
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob ideas disable sase -n      Preview what would change
+  bob ideas disable sase         Bring the tasks home in one commit
+
+See docs/idea-notes.md for the idea note contract.
+```
+
+## bob ideas enable
+
+Give an area or project an idea note and fill it
+
+```text title="bob ideas enable --help"
+Turn the idea note of one area or project on. This creates the note, links the two notes, and moves every parked task into it, however many there are. Everything lands in one commit. Running it again finishes an unfinished start, such as an idea note whose owner lacks the key, and otherwise moves what waits. It refuses a closed project and a file name that is in use. Only the machine that moves tasks can do this. A preview runs anywhere.
+
+Usage: bob ideas enable [OPTIONS] <NOTE>
+
+Arguments:
+  <NOTE>
+          The area or project, such as sase or @sase
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -n, --dry-run
+          Show what would change; take no lock and write nothing
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -N, --name <NAME>
+          File name of the idea note [default: <NOTE>_ideas]
+
+Examples:
+  bob ideas enable sase -n                 Preview the note and the moves
+  bob ideas enable sase                    Create sase_ideas.md and fill it
+  bob ideas enable sase -N sase_parked     Use another file name
+
+See docs/idea-notes.md for the idea note contract.
 ```
 
 ## bob ideas list

@@ -2043,7 +2043,8 @@ fn dest_prj_is_blocked(contents: &str) -> bool {
     })
 }
 
-fn dest_prj_is_closed(contents: &str) -> bool {
+/// Whether a project's own `^prj` task is done or canceled.
+pub(crate) fn dest_prj_is_closed(contents: &str) -> bool {
     scan_task_lines(contents).iter().any(|task| {
         task.is_column0()
             && task.is_prj()

@@ -11,13 +11,14 @@ An idea note is storage, not a home. A task in `sase_ideas.md` is still a
 finds a task by its owner's name wherever it sits, lists those tasks under the
 owner in every picker, blocks, cancels, and counts them with their project, keeps
 block IDs unique across the pair, and shows the open tasks' counts on the cards of
-both notes in Obsidian. [`bob ideas sync`](#bob-ideas-sync) moves tasks between the
-two notes when you run it. Nothing runs it in the background yet, and no command
-sets up a pair: add the two links by hand.
+both notes in Obsidian. [`bob ideas enable`](#bob-ideas-enable) sets up a pair, and
+[`bob ideas disable`](#bob-ideas-disable) takes it apart. In between,
+[`bob tick`](tick.md) runs [`bob ideas sync`](#bob-ideas-sync) every 15 minutes.
 
 ## The two links
 
-The owner names its idea note, and the idea note names its owner:
+[`bob ideas enable`](#bob-ideas-enable) writes both. The owner names its
+idea note, and the idea note names its owner:
 
 ```yaml
 # sase.md
@@ -352,6 +353,65 @@ bob ideas check [-b DIR] [-f human|json]
 while. The command exits 1 only on errors. It only reads, and runs on any
 machine.
 
+### `bob ideas enable`
+
+```bash
+bob ideas enable NOTE [-b DIR] [-n] [-f human|json] [-N NAME]
+```
+
+Gives an area or project an idea note. It creates `<NOTE>_ideas.md` beside the
+owner, adds the `idea_note` key, and moves every parked task in one commit, such
+as `bob ideas enable sase (78 tasks)`. There is no limit on the number of tasks.
+`NOTE` is a name such as `sase` or `@sase`, or a path.
+
+| Option | Meaning |
+| --- | --- |
+| `-n`, `--dry-run` | Show the steps and the moves. Takes no lock and writes nothing |
+| `-N`, `--name NAME` | Use another file name, with lowercase letters, digits, `_`, and `-` |
+
+Running it again is safe. It finishes a start that is only half there, and
+otherwise moves the tasks that wait:
+
+| What is there | What it does |
+| --- | --- |
+| Both links | Moves the tasks that wait |
+| An idea note whose `parent:` is this owner, but no key | Adds the key |
+| A key that names no note | Creates that note |
+| A key that names another kind of note | Refuses. `-N` replaces the key |
+
+### `bob ideas disable`
+
+```bash
+bob ideas disable NOTE [-b DIR] [-n] [-f human|json]
+```
+
+Brings every task home, whatever its state, and removes the key in the same
+commit. It works for closed projects, and without the key too.
+
+- **The idea note is deleted** when it has nothing but the two links, `## Tasks`,
+  and the group headings. Bob warns about notes that still link to it.
+- **With other text it stays.** Move the text and delete the note yourself. Until
+  then `bob ideas check` reports it as `one_way`, and `enable` takes it up again.
+- **All or nothing.** When one task cannot go home, nothing is written, and the
+  task is listed with the reason.
+- **A key that names another kind of note** is removed. That note is not touched.
+
+`enable` and `disable` follow the same rules as [`sync`](#bob-ideas-sync) for the
+machine, the lock, the Git sync, and crashes. They add these codes:
+
+| Code | Meaning |
+| --- | --- |
+| `note_missing`, `note_ambiguous` | `NOTE` names no note, or more than one |
+| `not_an_owner` | `NOTE` is not an area or a project. The message says what it is |
+| `project_closed` | `enable` only: the project is done or canceled |
+| `name_taken` | The file name is in use. The message says what that note is |
+| `name_invalid` | The file name has other characters |
+| `already_on` | The owner has an idea note with another name than `-N` |
+| `two_idea_notes` | More than one idea note says it belongs to the owner |
+| `pair_unsound` | The pair would still have a [problem](#pair-problems) |
+| `tasks_left` | `disable` only: a task cannot go home |
+| `frontmatter_unclear` | The owner's properties cannot be edited safely |
+
 ### `bob ideas sync`
 
 ```bash
@@ -368,6 +428,8 @@ A run with nothing to do takes no lock, uses no Git, and writes nothing.
 Otherwise it takes the maintenance lock, syncs, plans again, and writes both
 directions and every link in one commit, such as
 `bob ideas sync (3 tasks in 2 pairs)`. Then it syncs again.
+
+[`bob tick`](tick.md) runs it with `-s 10m` as its `ideas` step.
 
 - **One machine moves tasks:** the one
   [enrolled for the note queue](vault-git-sync.md#note-queue). Without one, any
@@ -412,6 +474,13 @@ run adds `error` with `code`, `message`, and `hint`.
       when only an old copy was removed.
     - `left[]` has the `code` and `message` that say why a task stays.
     - `sync` is null when the run had nothing to do.
+- **`enable` and `disable`:** as `sync`, with `switch` and `cannot_apply` in place
+  of `max` and `settle`. `counts.files` is how many notes change.
+    - `switch` has `owner`, `idea_note`, `on`, `key` (`added`, `replaced`,
+      `removed`, `unchanged`), and `note` (`created`, `existing`, `deleted`,
+      `kept`, or null). It is null when the run was refused earlier.
+    - `cannot_apply` is for previews. It has the error a real run would stop with
+      on a machine that does not move tasks, else null.
 
 ## In Obsidian
 

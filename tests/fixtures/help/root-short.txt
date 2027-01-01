@@ -48,7 +48,7 @@ Vault:
   snapshots    Keep, list, show, compare, check, and recover note versions and
                their reading copies
   tick         Run Bob's due background work in order: snooze, agents, gcal,
-               gmail, gkeep, refs, projects, tasks, tidy
+               gmail, gkeep, refs, projects, tasks, ideas, tidy
   vault-sync   Reconcile the vault through Git (default: run) or show status
 
 Integrations:

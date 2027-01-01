@@ -468,7 +468,8 @@ fn help_conflicts_order_and_completion() {
     assert!(help.contains("[STEP]..."));
     assert!(help.contains("never holds the shared vault lock"));
     assert!(help.contains("snooze → agents → gcal"));
-    assert!(help.contains("→ tidy"));
+    assert!(help.contains("→ tasks → ideas → tidy"));
+    assert!(help.contains("ideas     bob ideas sync      15m · 10m"));
     assert!(help.contains("agents    bob agents today -w 5m · 2m"));
     assert!(help.contains("tidy      bob task tidy -a    15m · 10m"));
     assert!(!help.contains("BOB_TICK_"));
@@ -519,7 +520,7 @@ fn help_conflicts_order_and_completion() {
         .collect();
     for name in [
         "snooze", "agents", "gcal", "gmail", "gkeep", "refs", "projects",
-        "tasks", "tidy",
+        "tasks", "ideas", "tidy",
     ] {
         assert!(choices.contains(&name.to_string()), "{choices:?}");
     }
@@ -536,6 +537,104 @@ fn tidy_uses_its_quarter_hour_cadence_and_static_settle_argv() {
     assert_eq!(ran(&run), ["tidy"]);
     let calls = fs::read_to_string(f.path("calls")).unwrap();
     assert!(calls.contains("\"task\", \"tidy\", \"-a\", \"--settle\", \"10m\", \"-f\", \"json\""), "{calls}");
+}
+
+/// A pair, as `bob ideas enable` leaves it.
+fn add_pair(f: &Fixture) {
+    write_file(
+        &f.path("vault/sase.md"),
+        "---\ntype: \"[[project]]\"\nidea_note: \"[[sase_ideas]]\"\n---\n",
+    );
+    write_file(
+        &f.path("vault/sase_ideas.md"),
+        "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n",
+    );
+}
+
+#[test]
+fn ideas_run_between_tasks_and_tidy_when_there_is_a_pair() {
+    let f = Fixture::new();
+    let r = f.json(T0, &["tasks", "ideas", "tidy"]);
+    assert_eq!(ran(&r), ["tasks", "tidy"]);
+    let row = step(&r, "ideas");
+    assert_eq!(row["outcome"], "skipped");
+    assert_eq!(row["reason"], "no_idea_notes");
+    assert_eq!(row["summary"], "no note has an idea note");
+    assert_eq!(row["gate"]["open"], false);
+
+    add_pair(&f);
+    let planned = f.json(T0, &["-d"]);
+    assert_eq!(step(&planned, "ideas")["cadence"], "15m");
+    assert_eq!(step(&planned, "ideas")["would_run"], true);
+    let r = f.json(T0, &["tidy", "ideas", "tasks"]);
+    assert_eq!(ran(&r), ["tasks", "ideas", "tidy"]);
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(
+        calls.contains(
+            "\"ideas\", \"sync\", \"--settle\", \"10m\", \"-f\", \"json\""
+        ),
+        "{calls}"
+    );
+}
+
+#[test]
+fn ideas_are_skipped_on_a_machine_that_moves_no_tasks() {
+    let f = Fixture::new();
+    add_pair(&f);
+    f.config("notes: {servers: [test-host]}");
+    let r = f.json(T0, &[]);
+    assert!(!ran(&r).contains(&"ideas"), "{r:#}");
+    assert!(ran(&r).contains(&"tidy"));
+    let row = step(&r, "ideas");
+    assert_eq!(row["outcome"], "skipped");
+    assert_eq!(row["reason"], "not_the_moving_machine");
+    assert_eq!(r["exit_code"], 0);
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(!calls.contains("\"ideas\""), "{calls}");
+}
+
+#[test]
+fn the_brake_fails_the_ideas_step_and_a_task_left_alone_does_not() {
+    let f = Fixture::new();
+    add_pair(&f);
+    let run = |status: &str, payload: Value| {
+        let out = f
+            .command(T0)
+            .args(["ideas", "-f", "json"])
+            .env("FAKE_JSON_IDEAS", payload.to_string())
+            .env("FAKE_EXIT_IDEAS", status)
+            .output()
+            .unwrap();
+        (out.status.code(), step(&json(&out), "ideas").clone())
+    };
+    let (code, row) = run(
+        "0",
+        serde_json::json!({
+            "ok": true,
+            "counts": {"moves": 3, "left": 1, "too_fresh": 0, "unsound": 0},
+            "warnings": [],
+        }),
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(row["outcome"], "ok");
+    assert_eq!(row["summary"], "3 tasks moved · 1 task left");
+    let (code, row) = run(
+        "1",
+        serde_json::json!({
+            "ok": false,
+            "error": {
+                "code": "too_many_moves",
+                "message": "26 tasks would move",
+                "hint": "look at them with --dry-run",
+            },
+        }),
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(row["outcome"], "failed");
+    assert_eq!(
+        row["detail"],
+        "26 tasks would move\nlook at them with --dry-run"
+    );
 }
 
 #[test]

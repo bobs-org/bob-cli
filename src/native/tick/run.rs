@@ -295,13 +295,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
         }
         // A gate that blocked this selected run already recorded its result.
         // Detect it by the absence of a child start plus a gate object.
-        if selection.run
-            && row.gate.is_some()
-            && row.started_at.is_none()
-            && (row.outcome == Outcome::Waiting
-                || (row.outcome == Outcome::Skipped
-                    && row.reason == "unchanged"))
-        {
+        if selection.run && row.gate.as_ref().is_some_and(|gate| !gate.open) {
             // Gate blocked: persist already handled; show and continue.
             if !read_only {
                 state.save(&dir).map_err(io_error)?;

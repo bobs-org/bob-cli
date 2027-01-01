@@ -7,9 +7,9 @@ description: Run Bob's frequent background work in a fixed, configurable order
 
 `bob tick` runs Bob's frequent background work as one ordered pass: snooze
 wake, links for the tasks agents picked up, Calendar, Gmail, Keep, reference
-scans, project sync, task reconciliation, then task block tidying. A step runs
-only when its own cadence is due, so a scheduler can call `bob tick` every few minutes without repeating hourly work. The
-command does not hold the shared vault lock across steps; each child command
+scans, project sync, task reconciliation, idea notes, then task block tidying.
+A step runs only when its own cadence is due, so a scheduler can call `bob tick`
+every few minutes without repeating hourly work. The command does not hold the shared vault lock across steps; each child command
 manages its own lock.
 
 See the [CLI reference](reference/cli/tick.md) for flags and examples.
@@ -26,7 +26,8 @@ See the [CLI reference](reference/cli/tick.md) for flags and examples.
 | 6 | `refs` | `bob ref scan -w` | `15m` | 30m |
 | 7 | `projects` | `bob projects sync` | `15m` | 10m |
 | 8 | `tasks` | `bob task reconcile --retry-timeout 120` | `15m` | 10m |
-| 9 | `tidy` | `bob task tidy -a --settle 10m` | `15m` | 10m |
+| 9 | `ideas` | `bob ideas sync --settle 10m` | `15m` | 10m |
+| 10 | `tidy` | `bob task tidy -a --settle 10m` | `15m` | 10m |
 
 The order is fixed: due later-today tasks land first, then external data
 arrives before Bob derives project and task state. Tidy runs last so it sees
@@ -57,16 +58,18 @@ tick:
     tidy: 15m
 ```
 
+`ideas` is left out on purpose: see the warning below.
+
 Each step accepts an interval from `5m` through `7d`, `manual`, or `off`;
 YAML `false` also means `off`. Missing settings use the defaults above. The
 configuration is strict inside `tick:`: unknown keys, steps, or values stop
 `bob tick` with a usage error before it starts work. Other Bob commands ignore
 an invalid `tick:` block.
 
-> [!warning] An older Bob does not know the `agents` step
-> Naming it in a config that several hosts share stops `bob tick` on every host
-> whose Bob is older than the step. The default needs no setting. Update those
-> hosts before you add one, such as `agents: off`.
+> [!warning] An older Bob does not know the `agents` and `ideas` steps
+> Naming one in a config that several hosts share stops `bob tick` on every host
+> whose Bob is older than the step. The defaults need no setting. Update those
+> hosts before you add one, such as `ideas: off`.
 
 The writer pin comes from `tick.writer`, falling back to `gcal.writer`. A
 wrong-host run exits with code 2; `--dry-run` and `--status` remain available
@@ -92,6 +95,14 @@ run. `stale_note` from a note edited during tidy becomes an `inputs_changed`
 wait and consumes the interval. Done and cancelled tasks and notes under
 `done/` stay untouched. Run `bob task tidy -a` to repair every in-scope note
 immediately.
+
+The ideas step moves [parked tasks](idea-notes.md#bob-ideas-sync) after
+reconcile has settled their states. It is skipped with `no_idea_notes` when no
+note has an idea note, and with `not_the_moving_machine` on a machine that may
+not move them, so neither is ever due. A pair edited in the last 10 minutes
+waits for a later run, and `stale_note` is a wait as in tidy. Summaries read
+`3 tasks moved · 1 task left`. A task Bob leaves alone does not fail the step,
+but more than 25 moves in one run does.
 
 Snooze, agents, Calendar, and task reconciliation wait until today's daily note
 exists, is rendered, and contains `## Pomodoros`. A deferred snooze waits
@@ -169,8 +180,9 @@ carries one, for example `lock wait 150ms · 2 probes · held 12ms`; older
 child JSON without `lock` leaves the existing detail unchanged.
 
 Reasons are stable codes: `due`, `never_ran`, `follows_intake`, `follow_up`,
-`named`, `skipped`, and `all` explain a run; `not_due`, `manual`, `off`, and
-`unchanged` explain a skip; `note_missing`, `note_unrendered`,
+`named`, `skipped`, and `all` explain a run; `not_due`, `manual`, `off`,
+`unchanged`, `no_idea_notes`, and `not_the_moving_machine` explain a skip;
+`note_missing`, `note_unrendered`,
 `pomodoros_missing`, `vault_busy`, `inputs_changed`, `offline`, and
 `deferred` explain a wait; `exit_nonzero`, `timeout`, `spawn_failed`,
 `interrupted`, and `stalled` explain a failure.
@@ -229,4 +241,5 @@ child may outlive it.
 - [Reference scans](ref.md)
 - [Project sync](projects.md#commands)
 - [Task reconciliation](task-status-hooks.md#usage)
+- [Idea notes](idea-notes.md#bob-ideas-sync)
 - [Task block tidying](task-requirements.md#34-tidying-task-blocks)

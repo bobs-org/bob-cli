@@ -12,29 +12,29 @@ use std::{
 
 const NOW: &str = "2026-10-05 09:30:00";
 const PRIORITIES: &str = "properties:\n  - name: priority\n    values: priority\n    schedules: scheduled\n    levels:\n      - {label: P1, value: high, min_days: 2, max_days: 7}\n      - {label: P2, value: medium, min_days: 8, max_days: 30}\n      - {label: P3, value: low, min_days: 31, max_days: 90}\n      - {label: P4, value: lowest, min_days: 91, max_days: 365}\n";
-const PRJ: &str = "- [ ] #task #prj Sase #hide ^prj\n";
-const PARK: &str =
+pub(crate) const PRJ: &str = "- [ ] #task #prj Sase #hide ^prj\n";
+pub(crate) const PARK: &str =
     "- [?] #task Park [priority:: medium] [scheduled:: 2026-11-01] ^park\n\t- a note\n";
-const HOME: &str = "- [*] #task Home [priority:: low] ^home\n";
+pub(crate) const HOME: &str = "- [*] #task Home [priority:: low] ^home\n";
 
-fn owner(body: &str) -> String {
+pub(crate) fn owner(body: &str) -> String {
     format!(
         "---\ntype: \"[[project]]\"\nstatus: wip\n\
          idea_note: \"[[sase_ideas]]\"\n---\n\n## Tasks\n\n{PRJ}{body}"
     )
 }
 
-fn ideas(body: &str) -> String {
+pub(crate) fn ideas(body: &str) -> String {
     format!("---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n\n{body}")
 }
 
-struct Vault {
-    temp: TempDir,
-    root: PathBuf,
+pub(crate) struct Vault {
+    pub(crate) temp: TempDir,
+    pub(crate) root: PathBuf,
 }
 
 impl Vault {
-    fn new(name: &str, main: &str, idea: &str) -> Self {
+    pub(crate) fn new(name: &str, main: &str, idea: &str) -> Self {
         let temp = TempDir::new(&format!("bob-cli-ideas-{name}"));
         let (root, _remote, _peer) = init_vault_sync_pair(&temp);
         write_blocked_tasks_settings(&root);
@@ -54,17 +54,17 @@ impl Vault {
     }
 
     /// Make every note an hour old, so no run waits for a quiet moment.
-    fn age(&self) {
+    pub(crate) fn age(&self) {
         for (path, _) in tree_files(&self.root) {
             touch_mtime_offset(&path, -3600);
         }
     }
 
-    fn lock(&self) -> PathBuf {
+    pub(crate) fn lock(&self) -> PathBuf {
         vault_sync_lock_file(&self.temp)
     }
 
-    fn bob(&self, args: &[&str]) -> Command {
+    pub(crate) fn bob(&self, args: &[&str]) -> Command {
         let mut command = bob_command();
         command
             .args(args)
@@ -83,25 +83,25 @@ impl Vault {
         command
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    pub(crate) fn run(&self, args: &[&str]) -> Output {
         self.bob(args).output().expect("run bob")
     }
 
-    fn sync(&self, args: &[&str]) -> (Option<i32>, Value) {
+    pub(crate) fn sync(&self, args: &[&str]) -> (Option<i32>, Value) {
         let output =
             self.run(&[&["ideas", "sync", "-f", "json"], args].concat());
         (output.status.code(), json_of(&output))
     }
 
-    fn read(&self, note: &str) -> String {
+    pub(crate) fn read(&self, note: &str) -> String {
         fs::read_to_string(self.root.join(note)).expect("read note")
     }
 
-    fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         stdout(&git_in(&self.root, ["rev-parse", "HEAD"]))
     }
 
-    fn count(&self, needle: &str) -> usize {
+    pub(crate) fn count(&self, needle: &str) -> usize {
         ["sase.md", "sase_ideas.md"]
             .iter()
             .map(|note| self.read(note).matches(needle).count())
@@ -109,12 +109,12 @@ impl Vault {
     }
 }
 
-fn json_of(output: &Output) -> Value {
+pub(crate) fn json_of(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", format_output(output)))
 }
 
-fn parked(count: usize) -> String {
+pub(crate) fn parked(count: usize) -> String {
     (0..count)
         .map(|task| format!("- [?] #task T{task} [priority:: low] ^t-{task}\n"))
         .collect()
@@ -389,7 +389,7 @@ fn list_counts_pairs_and_names_notes_that_want_one() {
 }
 
 /// Put a pair in the vault of a host, by hand.
-fn add_pair(host: &Host) {
+pub(crate) fn add_pair(host: &Host) {
     host.write("sase.md", &owner(PARK));
     host.write("sase_ideas.md", &ideas(HOME));
     for note in ["sase.md", "sase_ideas.md"] {
@@ -397,7 +397,7 @@ fn add_pair(host: &Host) {
     }
 }
 
-fn configure(host: &Host, servers: &str) {
+pub(crate) fn configure(host: &Host, servers: &str) {
     write_file(
         &host.root.join("config.yml"),
         &format!("notes:\n  servers: {servers}\n{PRIORITIES}"),
@@ -481,7 +481,16 @@ fn rival_machines_move_nothing() {
 fn help_lists_options_in_order() {
     let help = stdout(&vault_free(&["ideas", "--help"]));
     assert!(help.contains("(default)"), "{help}");
-    assert_text_order(&help, &["\n  check ", "\n  list ", "\n  sync "]);
+    assert_text_order(
+        &help,
+        &[
+            "\n  check ",
+            "\n  disable ",
+            "\n  enable ",
+            "\n  list ",
+            "\n  sync ",
+        ],
+    );
     let help = stdout(&vault_free(&["ideas", "sync", "--help"]));
     assert_text_order(
         &help,
@@ -492,6 +501,18 @@ fn help_lists_options_in_order() {
             "-h, --help",
             "-m, --max",
             "-s, --settle",
+        ],
+    );
+    let help = stdout(&vault_free(&["ideas", "enable", "--help"]));
+    assert_text_order(
+        &help,
+        &[
+            "<NOTE>",
+            "-b, --bob-dir",
+            "-n, --dry-run",
+            "-f, --format",
+            "-h, --help",
+            "-N, --name",
         ],
     );
 }

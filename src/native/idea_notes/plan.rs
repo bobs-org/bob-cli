@@ -57,6 +57,10 @@ pub(crate) struct Plan {
     pub(crate) pairs: Vec<PairPlan>,
     /// The final text of every note that changes.
     pub(crate) files: BTreeMap<PathBuf, String>,
+    /// Notes that go away.
+    pub(crate) deleted: BTreeSet<PathBuf>,
+    /// Every task goes home for good.
+    pub(crate) closes: bool,
     /// Links and dependency fields that follow a task, by note. The notes of
     /// the pair itself are not listed.
     pub(crate) repaired: BTreeMap<PathBuf, (usize, usize)>,
@@ -66,6 +70,16 @@ pub(crate) struct Plan {
 impl Plan {
     pub(crate) fn moves(&self) -> usize {
         self.pairs.iter().map(|pair| pair.moves.len()).sum()
+    }
+
+    /// Nothing changes.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.files.is_empty() && self.deleted.is_empty()
+    }
+
+    /// Every note that changes or goes away.
+    pub(crate) fn notes_written(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.keys().chain(&self.deleted)
     }
 }
 

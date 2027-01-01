@@ -2309,6 +2309,16 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  mode runs its named capture rows",
     },
     Excluded {
+        path: &["ideas", "disable"],
+        reason: "Needs an area or project; turn an idea note off from a \
+                 terminal",
+    },
+    Excluded {
+        path: &["ideas", "enable"],
+        reason: "Needs an area or project; turn an idea note on from a \
+                 terminal",
+    },
+    Excluded {
         path: &["notebooks", "create"],
         reason: "Needs a summary and an ID; create notebooks from a terminal \
                  or the Bob plugin's Create notebook command",

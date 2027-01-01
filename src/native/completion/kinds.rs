@@ -118,6 +118,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["ideas", "disable"],
+        arg: "note",
+        kind: Kind::Route,
+    },
+    Entry {
+        path: &["ideas", "enable"],
+        arg: "name",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["ideas", "enable"],
+        arg: "note",
+        kind: Kind::Route,
+    },
+    Entry {
         path: &["ideas", "sync"],
         arg: "max",
         kind: Kind::FreeText,

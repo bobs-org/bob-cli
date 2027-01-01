@@ -473,7 +473,7 @@ Notes](../gap-notes.md).
 | `tick.steps.snooze`, `tick.steps.agents` | Cadence | `5m` |
 | `tick.steps.gcal`, `tick.steps.gmail` | Cadence | `1h` |
 | `tick.steps.gkeep` | Cadence | `manual` |
-| `tick.steps.refs`, `tick.steps.projects`, `tick.steps.tasks`, `tick.steps.tidy` | Cadence | `15m` |
+| `tick.steps.refs`, `tick.steps.projects`, `tick.steps.tasks`, `tick.steps.ideas`, `tick.steps.tidy` | Cadence | `15m` |
 
 Cadences are integer `m`/`h`/`d` intervals (`5m`–`7d`), `manual`, or `off`
 (`false` disables a step). `manual` runs only when named or under

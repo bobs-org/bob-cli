@@ -1,6 +1,6 @@
 //! Per-step JSON adapters: parse each child's fresh stdout JSON.
 use super::{catalog::Adapted, receipt::Outcome};
-use crate::native::subprocess_runner::RawRunOutput;
+use crate::native::{idea_notes, subprocess_runner::RawRunOutput};
 use serde_json::Value;
 
 fn stdout_value(output: &RawRunOutput) -> Option<Value> {
@@ -870,6 +870,69 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
     )
 }
 
+/// A note that someone saved while the child was planning its write.
+fn stale_wait(output: &RawRunOutput, step: &str) -> Option<Adapted> {
+    output.status?;
+    let code = child_code(&stdout_value(output)?)?;
+    let summary = format!("notes changed during {step} · retrying");
+    (code == "stale_note").then(|| Adapted {
+        outcome: Outcome::Waiting,
+        reason: "inputs_changed".into(),
+        summary: summary.clone(),
+        detail: summary,
+        consumes_interval: true,
+    })
+}
+
+/// A task that Bob left alone is a count here and never a failure. A run that
+/// stopped because too many tasks would move is one.
+pub(super) fn ideas(output: &RawRunOutput, reason: &str) -> Adapted {
+    if output.interrupted || output.timed_out {
+        return generic_ok(output, reason);
+    }
+    let value = stdout_value(output);
+    if output.status != Some(0) {
+        // The sync brought the enrollment of another machine.
+        let code = value.as_ref().and_then(child_code);
+        if let (Some(value), Some(idea_notes::NOT_THE_MOVING_MACHINE)) =
+            (&value, code.as_deref())
+        {
+            return Adapted {
+                outcome: Outcome::Ok,
+                reason: "skipped".into(),
+                summary: "skipped on this host".into(),
+                detail: child_detail(value),
+                consumes_interval: true,
+            };
+        }
+        return contention_wait(output)
+            .or_else(|| offline_wait(output))
+            .or_else(|| stale_wait(output, "the move"))
+            .unwrap_or_else(|| generic_ok(output, reason));
+    }
+    let Some(value) = value else {
+        return generic_ok(output, reason);
+    };
+    let count = |name: &str| get_u64(&value, &["counts", name]);
+    let warnings = value
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    Adapted {
+        outcome: Outcome::Ok,
+        reason: reason.into(),
+        summary: counts(vec![
+            (count("moves"), "task moved", "tasks moved"),
+            (count("left"), "task left", "tasks left"),
+            (count("too_fresh"), "pair settling", "pairs settling"),
+            (count("unsound"), "broken pair", "broken pairs"),
+            (warnings, "warning", "warnings"),
+        ]),
+        detail: warning_lines(&value),
+        consumes_interval: true,
+    }
+}
+
 pub(super) fn tidy(output: &RawRunOutput, reason: &str) -> Adapted {
     if output.interrupted || output.timed_out {
         return generic_ok(output, reason);
@@ -881,20 +944,8 @@ pub(super) fn tidy(output: &RawRunOutput, reason: &str) -> Adapted {
         if let Some(wait) = offline_wait(output) {
             return wait;
         }
-        if output.status.is_some()
-            && stdout_value(output)
-                .as_ref()
-                .and_then(child_code)
-                .as_deref()
-                == Some("stale_note")
-        {
-            return Adapted {
-                outcome: Outcome::Waiting,
-                reason: "inputs_changed".into(),
-                summary: "notes changed during tidy · retrying".into(),
-                detail: "notes changed during tidy · retrying".into(),
-                consumes_interval: true,
-            };
+        if let Some(wait) = stale_wait(output, "tidy") {
+            return wait;
         }
         return generic_ok(output, reason);
     }
@@ -1152,6 +1203,7 @@ mod tests {
                     refs(&output, "due"),
                     projects(&output, "due"),
                     tasks(&output, "due"),
+                    ideas(&output, "due"),
                     tidy(&output, "due"),
                 ] {
                     assert_eq!(adapted.outcome, Outcome::Waiting, "{code}");
@@ -1182,6 +1234,7 @@ mod tests {
                 tasks(&output, "due"),
                 gmail(&output, "due"),
                 gkeep(&output, "due"),
+                ideas(&output, "due"),
                 tidy(&output, "due"),
             ] {
                 assert_eq!(adapted.outcome, Outcome::Waiting);
@@ -1263,6 +1316,23 @@ mod tests {
     }
 
     #[test]
+    fn ideas_wait_for_changed_notes_and_skip_on_another_machine() {
+        let adapted = ideas(&failed_with("stale_note"), "due");
+        assert_eq!(adapted.outcome, Outcome::Waiting);
+        assert_eq!(adapted.reason, "inputs_changed");
+        assert!(adapted.consumes_interval);
+
+        let other = failed_with(idea_notes::NOT_THE_MOVING_MACHINE);
+        let adapted = ideas(&other, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.reason, "skipped");
+
+        let adapted = ideas(&failed_with("too_many_moves"), "due");
+        assert_eq!(adapted.outcome, Outcome::Failed);
+        assert_eq!(adapted.reason, "exit_nonzero");
+    }
+
+    #[test]
     fn tidy_summary_uses_changed_settling_and_warning_counts() {
         let output = RawRunOutput {
             status: Some(0),
@@ -1337,6 +1407,7 @@ mod tests {
                 refs(&output, "due"),
                 projects(&output, "due"),
                 tasks(&output, "due"),
+                ideas(&output, "due"),
                 tidy(&output, "due"),
             ] {
                 assert_eq!(adapted.outcome, Outcome::Waiting, "{kind}");

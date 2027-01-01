@@ -1,4 +1,4 @@
-//! The arguments of `bob ideas list`, `check`, and `sync`.
+//! The arguments of the `bob ideas` commands.
 
 use std::{ffi::OsString, path::PathBuf};
 
@@ -8,7 +8,11 @@ use clap::{
 };
 use serde_json::{json, Value};
 
-use super::{check, list, sync};
+use super::{
+    check, list,
+    switch::{self, Turn},
+    sync,
+};
 use crate::native::{
     env as bob_env, task_tidy::SettleDuration, vault_rewrite::TxnFailure,
 };
@@ -28,6 +32,47 @@ pub(crate) fn build_cli_check() -> ClapCommand {
         .arg(bob_dir_arg())
         .arg(format_arg())
         .arg(help_arg())
+}
+
+pub(crate) fn build_cli_disable() -> ClapCommand {
+    ClapCommand::new("bob ideas disable")
+        .about("Bring every task home and turn the idea note off")
+        .long_about(
+            "Turn the idea note of one area or project off. Every task in it goes home, links and dependencies follow, and the idea_note key goes away. The idea note is deleted when nothing else is written in it, and kept when something is. Everything lands in one commit. If one task cannot go home, nothing is written. Only the machine that moves tasks can do this. A preview runs anywhere.",
+        )
+        .after_help(
+            "Examples:\n  bob ideas disable sase -n      Preview what would change\n  bob ideas disable sase         Bring the tasks home in one commit\n\nSee docs/idea-notes.md for the idea note contract.",
+        )
+        .disable_help_flag(true)
+        .arg(note_arg())
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg("Show what would change; take no lock and write nothing"))
+        .arg(format_arg())
+        .arg(help_arg())
+}
+
+pub(crate) fn build_cli_enable() -> ClapCommand {
+    ClapCommand::new("bob ideas enable")
+        .about("Give an area or project an idea note and fill it")
+        .long_about(
+            "Turn the idea note of one area or project on. This creates the note, links the two notes, and moves every parked task into it, however many there are. Everything lands in one commit. Running it again finishes an unfinished start, such as an idea note whose owner lacks the key, and otherwise moves what waits. It refuses a closed project and a file name that is in use. Only the machine that moves tasks can do this. A preview runs anywhere.",
+        )
+        .after_help(
+            "Examples:\n  bob ideas enable sase -n                 Preview the note and the moves\n  bob ideas enable sase                    Create sase_ideas.md and fill it\n  bob ideas enable sase -N sase_parked     Use another file name\n\nSee docs/idea-notes.md for the idea note contract.",
+        )
+        .disable_help_flag(true)
+        .arg(note_arg())
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg("Show what would change; take no lock and write nothing"))
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(
+            Arg::new("name")
+                .long("name")
+                .short('N')
+                .value_name("NAME")
+                .help("File name of the idea note [default: <NOTE>_ideas]"),
+        )
 }
 
 pub(crate) fn build_cli_list() -> ClapCommand {
@@ -56,13 +101,7 @@ pub(crate) fn build_cli_sync() -> ClapCommand {
         )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
-        .arg(
-            Arg::new("dry-run")
-                .long("dry-run")
-                .short('n')
-                .action(ArgAction::SetTrue)
-                .help("Show what would move; take no lock and write nothing"),
-        )
+        .arg(dry_run_arg("Show what would move; take no lock and write nothing"))
         .arg(format_arg())
         .arg(help_arg())
         .arg(
@@ -93,6 +132,21 @@ fn bob_dir_arg() -> Arg {
         .value_name("DIR")
         .value_parser(OsStringValueParser::new())
         .help("Bob vault root; defaults to BOB_DIR or ~/bob")
+}
+
+fn dry_run_arg(help: &'static str) -> Arg {
+    Arg::new("dry-run")
+        .long("dry-run")
+        .short('n')
+        .action(ArgAction::SetTrue)
+        .help(help)
+}
+
+fn note_arg() -> Arg {
+    Arg::new("note")
+        .value_name("NOTE")
+        .required(true)
+        .help("The area or project, such as sase or @sase")
 }
 
 fn format_arg() -> Arg {
@@ -196,6 +250,45 @@ pub(crate) fn run_check(args: Vec<OsString>) -> i32 {
     }
 }
 
+pub(crate) fn run_disable(args: Vec<OsString>) -> i32 {
+    run_switch(Turn::Off, build_cli_disable(), args)
+}
+
+pub(crate) fn run_enable(args: Vec<OsString>) -> i32 {
+    run_switch(Turn::On, build_cli_enable(), args)
+}
+
+fn run_switch(turn: Turn, command: ClapCommand, args: Vec<OsString>) -> i32 {
+    let matches = match parse(command, args) {
+        Ok(matches) => matches,
+        Err(code) => return code,
+    };
+    let options = switch::Options {
+        turn,
+        note: matches
+            .get_one::<String>("note")
+            .cloned()
+            .unwrap_or_default(),
+        name: match turn {
+            Turn::On => matches.get_one::<String>("name").cloned(),
+            Turn::Off => None,
+        },
+        dry_run: matches.get_flag("dry-run"),
+        json: is_json(&matches),
+    };
+    show(&switch::run(&vault_from(&matches), &options), options.json)
+}
+
+/// Print the report of a run and return its exit code.
+fn show(report: &sync::Report, json: bool) -> i32 {
+    if json {
+        println!("{}", report.to_json());
+    } else {
+        report.print();
+    }
+    report.exit_code()
+}
+
 pub(crate) fn run_sync(args: Vec<OsString>) -> i32 {
     let matches = match parse(build_cli_sync(), args) {
         Ok(matches) => matches,
@@ -211,11 +304,5 @@ pub(crate) fn run_sync(args: Vec<OsString>) -> i32 {
         settle: matches.get_one::<SettleDuration>("settle").cloned(),
         json,
     };
-    let report = sync::run(&vault_from(&matches), &options);
-    if json {
-        println!("{}", report.to_json());
-    } else {
-        report.print();
-    }
-    report.exit_code()
+    show(&sync::run(&vault_from(&matches), &options), json)
 }

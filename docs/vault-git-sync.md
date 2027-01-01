@@ -45,7 +45,7 @@ The full cycle is:
 The command shares the `bob_sync.lock` maintenance lock with `bob nightly`, live
 `bob task reconcile` and `bob task tidy -a` runs, `bob task reroll`,
 `bob task move`, writing `bob ref scan`, `bob ref rename`, and `bob areas sync`,
-`bob projects sync`, `bob ideas sync`, `bob notebooks sync` / `bob notebooks create`, so
+`bob projects sync`, `bob ideas sync`, `bob ideas enable`, `bob ideas disable`, `bob notebooks sync` / `bob notebooks create`, so
 background sync, nightly maintenance, task-status writes and task-block tidying,
 reroll re-rolls, writing scans, and reference renames do not mutate the vault
 concurrently. A mutating `bob ref scan` takes `bob_sync.lock` then `scan.lock`
@@ -847,9 +847,9 @@ failure prints a warning that starts with `agent task marker:` and never fails t
 
 The MacBook runs one cron job, `bob-tick`, every 5 minutes. Each run calls
 [`bob tick`](tick.md), which runs every due step in one fixed order
-(snooze → agents → gcal → gmail → gkeep → refs → projects → tasks → tidy), each
+(snooze → agents → gcal → gmail → gkeep → refs → projects → tasks → ideas → tidy), each
 on its own cadence from `tick.steps` in `~/.config/bob/config.yml`: snooze and
-agents every 5 minutes; gcal and gmail hourly; refs, projects, tasks, and tidy
+agents every 5 minutes; gcal and gmail hourly; refs, projects, tasks, ideas, and tidy
 every 15 minutes; gkeep manual. The job lives in the `cron:` data of `home/.chezmoidata.yaml`
 in the chezmoi dotfiles repo, the only source of truth for every machine's
 user crontab (see `cronctl`):

@@ -1,16 +1,11 @@
 //! `bob ideas sync`: move each task of a pair to the note it belongs in.
 //!
-//! The run looks at the vault first and stops when there is nothing to do,
-//! without a lock, a sync, or a write. Otherwise it takes the maintenance
-//! lock, syncs, looks again, and writes everything in one commit. A crash in
-//! between is undone by the next sync or rewrite, because every before-image
-//! is recorded first (`vault_rewrite::commit_locked`).
+//! [`run`](super::run) does the writing. The report here is also the one of
+//! `bob ideas enable` and `disable`, which move tasks the same way.
 
 use std::{
     fs,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, SystemTime},
 };
 
 use serde_json::{json, Value};
@@ -18,27 +13,18 @@ use serde_json::{json, Value};
 use super::{
     display,
     look::Look,
-    machine,
     place::Half,
     plan::{LeftTask, PairPlan, PairState, Plan, TaskMove},
+    run::{self, Job},
+    switch::Switch,
 };
 use crate::native::{
-    style::Styler,
-    task_command_shell::TaskCommandShell,
-    task_tidy::SettleDuration,
-    vault_rewrite::{
-        commit_locked, has_pending, recover_pending, FileChange, TxnFailure,
-    },
-    vault_sync::{self, CycleReport},
+    style::Styler, task_tidy::SettleDuration, vault_rewrite::TxnFailure,
 };
 
 const SCHEMA_VERSION: u32 = 1;
 /// More moves than this stop a run before it writes anything.
 pub(super) const DEFAULT_MAX: usize = 25;
-/// Bounded wait for `bob_sync.lock`.
-const LOCK_WAIT: Duration = Duration::from_secs(3);
-/// How long a note must have been left alone before it is rewritten.
-const QUIET_PERIOD: Duration = Duration::from_secs(2);
 
 pub(super) struct Options {
     pub(super) dry_run: bool,
@@ -47,34 +33,40 @@ pub(super) struct Options {
     pub(super) json: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Report {
+    command: &'static str,
     dry_run: bool,
-    max: usize,
+    /// Only `sync` has these two.
+    max: Option<usize>,
     settle: Option<String>,
     plan: Plan,
     labels: Vec<String>,
-    commit: Option<(String, String)>,
-    sync: Option<(&'static str, &'static str)>,
-    warnings: Vec<String>,
-    failure: Option<TxnFailure>,
+    switch: Option<Switch>,
+    /// Why a real run would stop on this machine. Only previews ask.
+    pub(super) cannot_apply: Option<TxnFailure>,
+    pub(super) commit: Option<(String, String)>,
+    pub(super) sync: Option<(&'static str, &'static str)>,
+    pub(super) warnings: Vec<String>,
+    pub(super) failure: Option<TxnFailure>,
 }
 
 pub(super) fn run(vault: &Path, options: &Options) -> Report {
     let mut report = Report {
-        dry_run: options.dry_run,
-        max: options.max,
+        max: Some(options.max),
         settle: options.settle.as_ref().map(|settle| settle.value.clone()),
-        plan: Plan::default(),
-        labels: Vec::new(),
-        commit: None,
-        sync: None,
-        warnings: Vec::new(),
-        failure: None,
+        ..Report::new("sync", options.dry_run)
     };
     let result = if options.dry_run {
         preview(vault, options, &mut report)
     } else {
-        apply(vault, options, &mut report)
+        let job = Job {
+            look: &|| look(vault, options),
+            stop: &|found| too_many(&found.plan, options.max),
+            subject: &|found| subject(&found.plan),
+            json: options.json,
+        };
+        run::apply(vault, &job, &mut report)
     };
     report.failure = result.err();
     report
@@ -106,194 +98,19 @@ fn preview(
     Ok(())
 }
 
-fn apply(
-    vault: &Path,
-    options: &Options,
-    report: &mut Report,
-) -> Result<(), TxnFailure> {
-    if let Some(detail) = vault_sync::vault_identity_problem(vault) {
-        return Err(TxnFailure::new(
-            "vault_mismatch",
-            detail,
-            Some("point BOB_DIR at the vault passed with -b"),
-        ));
-    }
-    machine::may_move(vault)?;
-    // An interrupted write may look finished, so it must be settled first.
-    let is_interrupted = has_pending(vault)?;
-    let first = look(vault, options)?;
-    let is_idle = first.plan.files.is_empty();
-    report.adopt(first);
-    if is_idle && !is_interrupted {
-        return Ok(());
-    }
-
-    let shell = TaskCommandShell::start(vault, LOCK_WAIT, false, options.json)
-        .map_err(|message| {
-            TxnFailure::new(
-                "lock_busy",
-                message,
-                Some(
-                    "wait for the other maintenance run to finish, then retry",
-                ),
-            )
-        })?;
-    if !shell.worktree {
-        return Err(TxnFailure::new(
-            "not_a_worktree",
+fn too_many(plan: &Plan, max: usize) -> Option<TxnFailure> {
+    let moves = plan.moves();
+    (moves > max).then(|| {
+        TxnFailure::new(
+            "too_many_moves",
             format!(
-                "moving tasks requires a Git worktree: {}",
-                vault.display()
+                "{moves} tasks would move, which is more than {max}; nothing was written"
             ),
-            Some("initialize or open the Bob vault as a Git worktree"),
-        ));
-    }
-    if let Some(cycle) = &shell.pre_sync
-        && let Some(detail) = sync_problem(cycle)
-    {
-        let mut failure = TxnFailure::new(
-            "sync_failed",
-            format!("pre-sync failed: {detail}"),
-            Some("run bob vault-sync, resolve the problem, then retry"),
-        );
-        if let Some(kind) = cycle.error_kind {
-            failure = failure.with_kind(kind);
-        }
-        return Err(failure);
-    }
-    report.sync = Some(("ok", "skipped"));
-    report
-        .warnings
-        .extend(recover_pending(vault, &shell.child_env)?);
-    // The sync may have brought the enrollment of another machine.
-    machine::may_move(vault)?;
-
-    let mut has_waited = false;
-    let mut has_retried = false;
-    let (sha, subject) = loop {
-        let found = look(vault, options)?;
-        let moves = found.plan.moves();
-        if found.plan.files.is_empty() {
-            report.adopt(found);
-            return Ok(());
-        }
-        if moves > options.max {
-            report.adopt(found);
-            return Err(TxnFailure::new(
-                "too_many_moves",
-                format!(
-                    "{moves} tasks would move, which is more than {}; nothing was written",
-                    options.max
-                ),
-                Some(format!(
-                    "look at them with --dry-run, then pass --max {moves}"
-                )),
-            ));
-        }
-        if !has_waited
-            && let Some(wait) = quiet_wait(vault, found.plan.files.keys())
-        {
-            has_waited = true;
-            thread::sleep(wait);
-            continue;
-        }
-        let subject = subject(&found.plan);
-        let written = found.check(vault).and_then(|()| {
-            commit_locked(vault, &shell.child_env, &subject, changes(&found))
-        });
-        match written {
-            Ok(sha) => {
-                report.adopt(found);
-                break (sha, subject);
-            }
-            Err(failure) if failure.code == "stale_note" && !has_retried => {
-                has_retried = true;
-            }
-            Err(failure) => {
-                report.adopt(found);
-                return Err(failure);
-            }
-        }
-    };
-    report.commit = Some((sha, subject));
-    let after = match sync_problem(&shell.post_sync()) {
-        None => "ok",
-        Some(detail) => {
-            report.warnings.push(format!(
-                "the change is committed locally; post-sync failed ({detail}); run bob vault-sync"
-            ));
-            "failed"
-        }
-    };
-    report.sync = Some(("ok", after));
-    Ok(())
-}
-
-fn sync_problem(cycle: &CycleReport) -> Option<String> {
-    if !cycle.conflicts.is_empty() {
-        return Some(format!(
-            "vault sync conflict in {}",
-            cycle.conflicts.join(", ")
-        ));
-    }
-    (!cycle.ok).then(|| {
-        cycle
-            .error
-            .clone()
-            .unwrap_or_else(|| "vault sync reported failure".to_string())
+            Some(format!(
+                "look at them with --dry-run, then pass --max {moves}"
+            )),
+        )
     })
-}
-
-/// How long until every note to write has been left alone for
-/// [`QUIET_PERIOD`]. `None` when they all have.
-fn quiet_wait<'a>(
-    vault: &Path,
-    notes: impl Iterator<Item = &'a PathBuf>,
-) -> Option<Duration> {
-    notes
-        .filter_map(|note| {
-            let modified = fs::metadata(vault.join(note))
-                .and_then(|metadata| metadata.modified())
-                .ok()?;
-            let age = SystemTime::now()
-                .duration_since(modified)
-                .unwrap_or_default();
-            QUIET_PERIOD.checked_sub(age).filter(|wait| !wait.is_zero())
-        })
-        .max()
-}
-
-/// The files to write: idea notes, then notes whose links follow, then the
-/// owners. Whoever reads them in between sees parked tasks twice, not gone.
-fn changes(found: &Look) -> Vec<FileChange> {
-    let is_among = |note: &Path, side: fn(&PairPlan) -> &Option<PathBuf>| {
-        found
-            .plan
-            .pairs
-            .iter()
-            .filter(|pair| pair.state == PairState::Planned)
-            .any(|pair| side(pair).as_deref() == Some(note))
-    };
-    let rank = |note: &Path| {
-        if is_among(note, |pair| &pair.idea_note) {
-            0
-        } else if is_among(note, |pair| &pair.owner) {
-            2
-        } else {
-            1
-        }
-    };
-    let mut files: Vec<_> = found.plan.files.iter().collect();
-    files.sort_by_key(|(note, _)| rank(note));
-    files
-        .into_iter()
-        .map(|(note, text)| FileChange {
-            path: display(note),
-            before: found.notes.get(note).map(|text| text.clone().into_bytes()),
-            after: Some(text.clone().into_bytes()),
-            force_add: false,
-        })
-        .collect()
 }
 
 fn subject(plan: &Plan) -> String {
@@ -323,7 +140,16 @@ fn extent(plan: &Plan) -> String {
 }
 
 impl Report {
-    fn adopt(&mut self, found: Look) {
+    pub(super) fn new(command: &'static str, dry_run: bool) -> Self {
+        Self {
+            command,
+            dry_run,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn adopt(&mut self, found: Look) {
+        self.switch = found.switch;
         self.plan = found.plan;
         self.labels = found.labels;
     }
@@ -349,10 +175,8 @@ impl Report {
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "ok": self.failure.is_none(),
-            "command": "sync",
+            "command": self.command,
             "dry_run": self.dry_run,
-            "max": self.max,
-            "settle": self.settle,
             "pairs": pairs.iter().map(|pair| self.pair_json(pair)).collect::<Vec<_>>(),
             "counts": {
                 "pairs": pairs.len(),
@@ -364,6 +188,7 @@ impl Report {
                 "home": all().filter(|moved| moved.level.is_none()).count(),
                 "finished": all().filter(|moved| moved.finished).count(),
                 "left": pairs.iter().map(|pair| pair.left.len()).sum::<usize>(),
+                "files": self.plan.notes_written().count(),
             },
             "repaired_files": self.plan.repaired.iter().map(|(path, (links, fields))| json!({
                 "path": display(path),
@@ -377,6 +202,15 @@ impl Report {
             "sync": self.sync.map(|(pre, post)| json!({"pre": pre, "post": post})),
             "warnings": self.warnings().collect::<Vec<_>>(),
         });
+        if let Some(max) = self.max {
+            payload["max"] = json!(max);
+            payload["settle"] = json!(self.settle);
+        } else {
+            payload["switch"] =
+                self.switch.as_ref().map_or(Value::Null, Switch::to_json);
+            payload["cannot_apply"] =
+                self.cannot_apply.as_ref().map_or(Value::Null, failure_json);
+        }
         if let Some(failure) = &self.failure {
             payload["error"] = failure_json(failure);
         }
@@ -429,6 +263,11 @@ impl Report {
         }
         if let Some(failure) = &self.failure {
             print_failure(failure);
+            return;
+        }
+        if let Some(switch) = &self.switch {
+            let sha = self.commit.as_ref().map(|(sha, _)| sha.as_str());
+            switch.print(&self.plan, self.dry_run, sha, &styler);
             return;
         }
         let has_changes = self

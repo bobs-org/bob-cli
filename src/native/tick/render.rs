@@ -62,8 +62,16 @@ pub(super) fn run_row(row: &StepReceipt) {
         }
     }
 }
+/// A step that has no work on this machine is never due here.
+fn is_held(row: &StepReceipt) -> bool {
+    row.outcome == Outcome::Skipped
+        && row
+            .gate
+            .as_ref()
+            .is_some_and(|gate| !gate.open && gate.reason != "unchanged")
+}
 fn next(row: &StepReceipt, now: DateTime<Utc>) -> String {
-    if row.cadence == "off" || row.cadence == "manual" {
+    if row.cadence == "off" || row.cadence == "manual" || is_held(row) {
         return "—".into();
     }
     match row.next_due_at {
@@ -74,7 +82,7 @@ fn next(row: &StepReceipt, now: DateTime<Utc>) -> String {
 fn next_summary(receipt: &Receipt) -> String {
     let mut groups = BTreeMap::<Option<DateTime<Utc>>, Vec<&str>>::new();
     for row in &receipt.steps {
-        if row.cadence != "off" && row.cadence != "manual" {
+        if row.cadence != "off" && row.cadence != "manual" && !is_held(row) {
             groups.entry(row.next_due_at).or_default().push(&row.name);
         }
     }
@@ -177,6 +185,7 @@ pub(super) fn view(receipt: &Receipt, previous: Option<&Receipt>, quiet: bool) {
             };
             let last = row
                 .last_finished_at
+                .filter(|_| !is_held(row))
                 .map(|at| {
                     let mark = match row.last_outcome {
                         Some(Outcome::Ok) => "✓",
