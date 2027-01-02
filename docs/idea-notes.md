@@ -14,6 +14,8 @@ block IDs unique across the pair, and shows the open tasks' counts on the cards 
 both notes in Obsidian. [`bob ideas enable`](#bob-ideas-enable) sets up a pair, and
 [`bob ideas disable`](#bob-ideas-disable) takes it apart. In between,
 [`bob tick`](tick.md) runs [`bob ideas sync`](#bob-ideas-sync) every 15 minutes.
+The guide [Keep parked tasks in an idea note](guides/keep-parked-tasks-in-an-idea-note.md)
+has the steps.
 
 ## The two links
 
@@ -443,6 +445,10 @@ directions and every link in one commit, such as
   it to the next run.
 - **A crash loses nothing.** Parked tasks are written before they are removed,
   and the next run or sync undoes a half-done write.
+- **An edit on another machine is kept.** A change that is synced before the
+  move goes along. If it arrives later, the changed copy stays in the old note
+  next to the moved one. `check` reports `in_both_notes`, and
+  [`bob conflicts`](conflicts.md) has an open conflict for it.
 - **A failed sync stops the run** before it writes. If only the sync at the end
   fails, the change stays committed and Bob warns.
 

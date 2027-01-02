@@ -193,7 +193,8 @@ fn quiet_wait<'a>(
 
 /// The files to write. The notes that receive tasks come first, then the
 /// notes whose links follow, then the notes the tasks leave. Whoever reads
-/// them in between sees a task twice, not gone.
+/// them in between sees a task twice, not gone. Only when tasks cross both
+/// ways is one that goes home missing for a moment.
 fn changes(found: &Look) -> Vec<FileChange> {
     let plan = &found.plan;
     let is_among = |note: &Path, side: fn(&PairPlan) -> &Option<PathBuf>| {
