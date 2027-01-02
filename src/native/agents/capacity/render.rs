@@ -26,7 +26,6 @@ const STEP_COLORS: [u8; 10] = [203, 209, 215, 179, 185, 149, 114, 79, 80, 75];
 /// Render `report` as a human-readable table.
 pub(crate) fn render_text(
     report: &CapacityReport<'_>,
-    pacing: &[AgentMachine],
     styler: &Styler,
 ) -> String {
     if report.machines.is_empty() {
@@ -47,7 +46,7 @@ pub(crate) fn render_text(
         .unwrap_or(0);
 
     let mut out = String::new();
-    for (index, row) in report.machines.iter().enumerate() {
+    for row in &report.machines {
         let dot = paint_dot(row, styler);
         let name = pad_right(&row.name, name_width);
         let name_styled = if row.tone == Tone::Unknown {
@@ -73,11 +72,8 @@ pub(crate) fn render_text(
             out.push_str("  ");
             out.push_str(&trailing);
         }
-        if pacing
-            .get(index)
-            .is_some_and(|machine| !machine.capacity_pacing)
-        {
-            out.push_str(&styler.dim(" · not automatic"));
+        if let Some(note) = row.auto_note {
+            out.push_str(&styler.dim(&format!(" · {note}")));
         }
         out.push('\n');
     }

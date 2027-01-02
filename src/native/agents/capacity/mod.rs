@@ -172,9 +172,12 @@ fn merge_fetch_results(
     }
 }
 
+/// `pacing` is separate from `auto`, which is also absent when every machine is
+/// kept out of automatic picks.
 fn project_report<'a>(
     snapshot: &CapacitySnapshot,
     machines: &[AgentMachine],
+    pacing: bool,
     auto: Option<pick::MachinePick<'a>>,
 ) -> CapacityReport<'a> {
     let doc = &snapshot.doc;
@@ -185,7 +188,11 @@ fn project_report<'a>(
             let entry = find_matching(doc, machine);
             let last_good = entry.and_then(|item| item.last_good.as_ref());
             let last_error = entry.and_then(|item| item.last_error);
-            project_machine(machine, last_good, last_error, now)
+            let mut row = project_machine(machine, last_good, last_error, now);
+            if pacing {
+                row.note_auto(machine, last_error);
+            }
+            row
         })
         .collect();
 

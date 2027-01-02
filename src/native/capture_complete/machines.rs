@@ -38,7 +38,10 @@ use crate::native::{
         self,
         cache::{cache_dir, find_matching, load_doc, CapacityCacheDoc},
         model::{project_machine, MachineStatus, Tone},
-        pick::{pacing_machines, pick_machine, promise_unit, PickReason},
+        pick::{
+            pacing_machines, pick_machine, promise_unit, PickReason,
+            NOT_AUTOMATIC,
+        },
     },
     capture_language::{
         self,
@@ -146,7 +149,8 @@ impl<'a> MachineMenu<'a> {
                     capacity.live_headline(machine).as_deref(),
                 );
                 if pacing && !machine.capacity_pacing {
-                    detail.push_str(" · not automatic");
+                    detail.push_str(" · ");
+                    detail.push_str(NOT_AUTOMATIC);
                 }
                 MachineCandidate {
                     name: machine.name.clone(),

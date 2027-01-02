@@ -7,7 +7,10 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::pick::MachinePick;
+use super::{
+    gauge::free_percent,
+    pick::{MachinePick, NOT_AUTOMATIC},
+};
 use crate::native::{config::AgentMachine, pomodoro_homes::Hue};
 
 /// Schema version for both Contract A (gateway) and Contract B (bob JSON).
@@ -258,13 +261,17 @@ pub(crate) enum Tone {
 }
 
 /// Precomputed stale appearance clients switch to at `stale_at`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct StaleProjection {
     pub(crate) tone: Tone,
     pub(crate) glance: String,
     pub(crate) fill: Option<f64>,
     pub(crate) headline: String,
     pub(crate) detail: Option<String>,
+    /// An exclusion outlives the reading. A failed check does not: without a
+    /// number there is nothing for it to explain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) auto_note: Option<&'static str>,
 }
 
 /// One machine row in Contract B (`bob agents capacity -f json`).
@@ -280,6 +287,12 @@ pub(crate) struct MachineCapacityRow {
     pub(crate) headline: String,
     pub(crate) detail: Option<String>,
     pub(crate) note: Option<String>,
+    /// The whole percent free, for any live reading with a usable limit.
+    pub(crate) free_percent: Option<u64>,
+    /// Why `%sase:auto` skips a machine whose number looks usable. Absent when
+    /// it does not, and with capacity pacing off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) auto_note: Option<&'static str>,
     #[serde(serialize_with = "serialize_opt_clean_f64")]
     pub(crate) used: Option<f64>,
     #[serde(serialize_with = "serialize_opt_clean_f64")]
@@ -292,6 +305,25 @@ pub(crate) struct MachineCapacityRow {
     pub(crate) as_of: Option<String>,
     pub(crate) stale_at: Option<String>,
     pub(crate) stale: StaleProjection,
+}
+
+impl MachineCapacityRow {
+    /// Say why automatic picks skip this machine. Only for capacity pacing on.
+    pub(crate) fn note_auto(
+        &mut self,
+        machine: &AgentMachine,
+        last_error: Option<FailureReason>,
+    ) {
+        if !machine.capacity_pacing {
+            self.auto_note = Some(NOT_AUTOMATIC);
+            self.stale.auto_note = Some(NOT_AUTOMATIC);
+        } else if last_error.is_some()
+            && self.status == MachineStatus::Live
+            && self.tone != Tone::Blocked
+        {
+            self.auto_note = Some("last check failed");
+        }
+    }
 }
 
 /// Top-level Contract B document (`bob agents capacity -f json`).
@@ -330,6 +362,8 @@ pub(crate) fn project_machine(
             headline: stale.headline.clone(),
             detail: None,
             note: last_error.and_then(|reason| reason.note(&machine.name)),
+            free_percent: None,
+            auto_note: None,
             used: None,
             limit: None,
             free: None,
@@ -362,6 +396,8 @@ pub(crate) fn project_machine(
             headline: stale.headline.clone(),
             detail: stale.detail.clone(),
             note: last_error.and_then(|reason| reason.note(&machine.name)),
+            free_percent: None,
+            auto_note: None,
             used: None,
             limit: None,
             free: None,
@@ -390,6 +426,8 @@ pub(crate) fn project_machine(
             headline: "blocked".to_owned(),
             detail,
             note: Some("New agents are blocked".to_owned()),
+            free_percent: None,
+            auto_note: None,
             used: good.used,
             limit: good.limit,
             free: None,
@@ -459,6 +497,8 @@ pub(crate) fn project_machine(
         headline,
         detail,
         note,
+        free_percent: free_percent(if is_over { 0.0 } else { free }, limit),
+        auto_note: None,
         used: Some(used),
         limit: Some(limit),
         free: Some(free),
@@ -478,6 +518,7 @@ fn stale_projection_none() -> StaleProjection {
         fill: None,
         headline: "no answer".to_owned(),
         detail: None,
+        auto_note: None,
     }
 }
 
@@ -499,6 +540,7 @@ fn stale_projection_from_good(good: &GoodReading) -> StaleProjection {
         fill: None,
         headline: "no answer".to_owned(),
         detail,
+        auto_note: None,
     }
 }
 

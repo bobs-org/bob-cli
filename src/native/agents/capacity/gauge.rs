@@ -65,6 +65,13 @@ pub(crate) fn whole_percent(used: f64, limit: f64) -> Option<u64> {
     Some(whole as u64)
 }
 
+/// Whole percent free, `0..=100`, or `None` when there is no usable limit. It
+/// rounds as [`whole_percent`] does, so only a full machine shows `0` and only
+/// an idle one shows `100`.
+pub(crate) fn free_percent(free: f64, limit: f64) -> Option<u64> {
+    whole_percent(free.max(0.0).min(limit), limit)
+}
+
 /// The chip's fill and step, or `None` when there is no usable limit.
 pub(crate) fn gauge(used: f64, limit: f64) -> Option<Gauge> {
     let (shown_used, shown_limit) = shown(used, limit)?;

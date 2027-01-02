@@ -49,7 +49,7 @@ fn collect_capacity_in(
 ) -> super::model::CapacityReport<'static> {
     let snapshot =
         super::collect_capacity_in(dir, machines, refresh, clock, fetcher);
-    super::project_report(&snapshot, machines, None)
+    super::project_report(&snapshot, machines, false, None)
 }
 
 fn machine(
@@ -226,6 +226,7 @@ fn state_table_projection_matches_contract_b_examples() {
     assert_eq!(json["headline"], "1 free");
     assert_eq!(json["detail"], "6.25 of 8 in use · 2 queued");
     assert_eq!(json["note"], Value::Null);
+    assert_eq!(json["free_percent"], 22);
     assert_eq!(json["used"], 6.25);
     assert_eq!(json["limit"], 8);
     assert_eq!(json["free"], 1.75);
@@ -907,7 +908,7 @@ fn text_output_renders_clearly_with_and_without_color() {
         machine("mac", "MacBook", Hue::Green, Some("https://mac.example")),
     ];
     let now = ts("2026-12-28T20:40:06Z");
-    let report = collect_capacity_in(
+    let mut report = collect_capacity_in(
         dir.path(),
         &machines,
         false,
@@ -930,7 +931,7 @@ fn text_output_renders_clearly_with_and_without_color() {
         },
     );
 
-    let plain = render_text(&report, &[], &Styler::plain());
+    let plain = render_text(&report, &Styler::plain());
     assert!(
         !plain.contains('\u{1b}'),
         "plain text must contain no ANSI:\n{plain}"
@@ -954,7 +955,7 @@ fn text_output_renders_clearly_with_and_without_color() {
         "{plain}"
     );
 
-    let colored = render_text(&report, &[], &Styler::colored());
+    let colored = render_text(&report, &Styler::colored());
     assert!(
         colored.contains("\u{1b}[38;5;33m"),
         "athena blue hue missing:\n{colored}"
@@ -968,11 +969,95 @@ fn text_output_renders_clearly_with_and_without_color() {
         "mac green hue missing:\n{colored}"
     );
     machines[2].capacity_pacing = false;
-    let paced = render_text(&report, &machines, &Styler::colored());
+    report.machines[2].note_auto(&machines[2], None);
+    let paced = render_text(&report, &Styler::colored());
     assert!(
         paced.ends_with("\u{1b}[2m · not automatic\u{1b}[0m\n"),
         "{paced}"
     );
+}
+
+#[test]
+fn free_percent_needs_a_live_unblocked_reading_with_a_limit() {
+    let now = ts("2026-12-28T20:40:06Z");
+    let athena = machine("athena", "home", Hue::Blue, None);
+    let percent = |reading: GatewayReading| {
+        let good = GoodReading::from_gateway(reading, now).expect("good");
+        project_machine(&athena, Some(&good), None, now).free_percent
+    };
+    for (used, limit, free, room, expected) in [
+        (21.0, 32.0, 11.0, 11, Some(34)),
+        (4.25, 5.0, 0.75, 0, Some(15)),
+        (5.0, 5.0, 0.0, 0, Some(0)),
+        (6.5, 5.0, -1.5, 0, Some(0)),
+        (0.0, 4.0, 4.0, 4, Some(100)),
+        // Only an idle machine is 100% free and only a full one 0%.
+        (0.3, 100.0, 99.7, 99, Some(99)),
+        (99.9, 100.0, 0.1, 0, Some(1)),
+        // Free room beyond the limit is still all of it.
+        (0.0, 4.0, 6.0, 6, Some(100)),
+        (0.0, 0.0, 0.0, 0, None),
+    ] {
+        assert_eq!(
+            percent(ok_reading(1.0, used, limit, free, room, 0)),
+            expected,
+            "{free} free of {limit}"
+        );
+    }
+    assert_eq!(
+        percent(ok_reading(180.0, 1.0, 4.0, 3.0, 3, 0)),
+        None,
+        "stale"
+    );
+    let mut blocked = ok_reading(1.0, 1.0, 4.0, 3.0, 3, 0);
+    blocked.state = GatewayState::Blocked;
+    assert_eq!(percent(blocked), None);
+    assert_eq!(project_machine(&athena, None, None, now).free_percent, None);
+}
+
+#[test]
+fn auto_note_says_why_a_usable_looking_machine_is_skipped() {
+    let now = ts("2026-12-28T20:40:06Z");
+    let allowed = machine("athena", "home", Hue::Blue, None);
+    let mut excluded = machine("hypnos", "laptop", Hue::Green, None);
+    excluded.capacity_pacing = false;
+    let failed = Some(FailureReason::Unreachable);
+    let live = ok_reading(1.0, 1.0, 4.0, 3.0, 3, 0);
+    let mut blocked = live.clone();
+    blocked.state = GatewayState::Blocked;
+    let stale = ok_reading(180.0, 1.0, 4.0, 3.0, 3, 0);
+    let not_automatic = Some("not automatic");
+    for (machine, reading, error, note, stale_note) in [
+        (&allowed, Some(&live), None, None, None),
+        (
+            &allowed,
+            Some(&live),
+            failed,
+            Some("last check failed"),
+            None,
+        ),
+        (&allowed, Some(&blocked), failed, None, None),
+        (&allowed, Some(&stale), failed, None, None),
+        (&allowed, None, failed, None, None),
+        (&excluded, Some(&live), None, not_automatic, not_automatic),
+        (&excluded, Some(&live), failed, not_automatic, not_automatic),
+        (&excluded, None, failed, not_automatic, not_automatic),
+    ] {
+        let good = reading.map(|reading| {
+            GoodReading::from_gateway(reading.clone(), now).expect("good")
+        });
+        let mut row = project_machine(machine, good.as_ref(), error, now);
+        assert_eq!(row.auto_note, None, "nothing without capacity pacing");
+        row.note_auto(machine, error);
+        assert_eq!(row.auto_note, note, "{reading:?} {error:?}");
+        assert_eq!(row.stale.auto_note, stale_note, "{reading:?} {error:?}");
+        let json = serde_json::to_value(&row).expect("json");
+        assert_eq!(json.get("auto_note").is_some(), note.is_some());
+        assert_eq!(
+            json["stale"].get("auto_note").is_some(),
+            stale_note.is_some()
+        );
+    }
 }
 
 #[test]

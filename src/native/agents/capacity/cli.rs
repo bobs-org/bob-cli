@@ -146,18 +146,14 @@ pub(crate) fn run_capacity(args: Vec<OsString>) -> i32 {
         &Default::default(),
     )
     .ok();
-    let report = project_report(&snapshot, machines, auto);
+    let pacing = settings.capacity_pacing == CapacityPacing::On;
+    let report = project_report(&snapshot, machines, pacing, auto);
     if format == OutputFormat::Json {
         let json = serde_json::to_string(&report)
             .expect("capacity report serializes to JSON");
         println!("{json}");
     } else {
-        let pacing = if settings.capacity_pacing == CapacityPacing::On {
-            machines
-        } else {
-            &[]
-        };
-        print!("{}", render_text(&report, pacing, &Styler::detect()));
+        print!("{}", render_text(&report, &Styler::detect()));
     }
     0
 }

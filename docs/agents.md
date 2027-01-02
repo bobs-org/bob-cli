@@ -1566,6 +1566,7 @@ hostname SASE uses for itself.
       "headline": "1 free",
       "detail": "6.25 of 8 in use · 2 queued",
       "note": null,
+      "free_percent": 22,
       "used": 6.25,
       "limit": 8,
       "free": 1.75,
@@ -1589,6 +1590,12 @@ hostname SASE uses for itself.
 `status` is `live`, `stale` (a prior reading reached `stale_at` or a gateway's
 own file is already three minutes old), or `unavailable` (no reading yet). From
 `stale_at` on, clients draw the `stale` object and compute the age from `as_of`.
+
+`free_percent` is the whole percent of `limit` that is free. Only an idle machine
+shows `100` and only a full one shows `0`, both compared at two decimal places.
+It is `null` for a blocked, `stale` or `unavailable` row and without a positive
+limit. With [capacity pacing](#capacity-pacing) on, `auto_note` says why an
+automatic pick skips the row; otherwise the field is absent.
 
 ### One day across machines {#capacity-day}
 
@@ -1708,10 +1715,25 @@ While you type a capture, `%o:a` and `%sa` can
 [write `%sase:auto` for you](capture.md#machine-fill), and `auto` is the last row
 of the [MACHINE menu](capture.md#machine-menu).
 
-The [JSON report](#capacity-json) adds a top-level `auto` object with
-`machine`, `reason` (`room`, `queue` or `unchecked`, respectively) and
-`summary` (for example, `auto · 40% free`). With every machine excluded there
-is no pick or `auto` object. With pacing off, the table and JSON stay unchanged.
+The [JSON report](#capacity-json) adds a top-level `auto` object:
+
+| Field | Value |
+| --- | --- |
+| `machine` | The picked row's `name` |
+| `reason` | `room`, `queue` or `unchecked`, for the three steps above |
+| `summary` | For example, `auto · 40% free` |
+| `note` | `null` for `room`, else `all full, shortest line` or `couldn't check capacity` |
+| `stale_at` | When to stop showing the pick: the picked row's `stale_at`, or three minutes after `now` for `unchecked` |
+
+A row that the pick skips can carry `auto_note`, which the table prints too:
+
+| `auto_note` | Row |
+| --- | --- |
+| `not automatic` | Kept out with `capacity_pacing: false`. Its `stale` object repeats it |
+| `last check failed` | Allowed, and its last number is still live, but the newest check failed |
+
+With every machine excluded there is no pick or `auto` object. With pacing off,
+the output has no `auto` or `auto_note`.
 
 The [capacity pacing study](https://github.com/bugyi-life/dev--research/blob/main/202612/capacity_pacing_auto_machine/capacity_pacing_auto_machine__final.md)
 explains why Bob checks room first and when a queue matters.
@@ -1882,7 +1904,7 @@ have no such key otherwise.
 | `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open. When [waiting tasks](#accept) finish or are held, `close_after` contains `closed[]`, `held[]`, and the human `message`. |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
-| `bob agents capacity` | `now`, optional [`auto`](#capacity-pacing), `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
+| `bob agents capacity` | `now`, optional [`auto`](#capacity-pacing), `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `free_percent`, optional [`auto_note`](#capacity-pacing), `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes or invalid machine routing |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |

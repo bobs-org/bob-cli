@@ -12,6 +12,7 @@ use crate::native::{
     agents::capacity::{
         merge_fetch_results,
         pick::{pick_machine, PickReason, PickRefusal},
+        project_report, CapacitySnapshot,
     },
     config::{agents::CapacityPacing, AgentsConfig, MachinesPin, WriterPin},
 };
@@ -174,6 +175,76 @@ fn unchecked_prefers_the_allowed_default_then_the_first_allowed_row() {
         let pick = pick_machine(&config, &doc, later, &none).unwrap();
         assert_eq!(pick.machine.name, "apollo");
     }
+}
+
+#[test]
+fn a_room_pick_reads_like_its_own_row() {
+    let config = config();
+    for (used, limit, free, percent) in [
+        (7.0, 8.0, 1.0, 13),
+        (0.3, 100.0, 99.7, 99),
+        (13.0, 20.0, 7.0, 35),
+    ] {
+        let doc = readings(
+            ok_reading(0.0, used, limit, free, free as u64, 0),
+            ok_reading(0.0, 8.0, 8.0, 0.0, 0, 0),
+        );
+        let snapshot = CapacitySnapshot { doc, now: now() };
+        let pick = pick_machine(&config, &snapshot.doc, now(), &HashMap::new())
+            .unwrap();
+        assert_eq!(pick.summary(false), format!("auto · {percent}% free"));
+        let machines = config.machines.configured().unwrap();
+        let report =
+            project_report(&snapshot, machines, true, Some(pick.clone()));
+        assert_eq!(report.machines[0].name, pick.machine.name);
+        assert_eq!(report.machines[0].free_percent, Some(percent));
+    }
+}
+
+#[test]
+fn each_reason_has_its_own_note_and_deadline() {
+    let config = config();
+    let json = |doc: &CapacityCacheDoc, at| {
+        let pick = pick_machine(&config, doc, at, &HashMap::new()).unwrap();
+        serde_json::to_value(&pick).expect("json")
+    };
+    // The picked reading is 30 seconds old and the other one 90.
+    let full = ok_reading(90.0, 8.0, 8.0, 0.0, 0, 9);
+    let doc = readings(ok_reading(30.0, 12.0, 20.0, 8.0, 8, 0), full.clone());
+    assert_eq!(
+        json(&doc, now()),
+        serde_json::json!({
+            "machine": "apollo", "reason": "room",
+            "summary": "auto · 40% free", "note": null,
+            "stale_at": "2026-12-31T12:02:30Z",
+        })
+    );
+    let doc = readings(ok_reading(30.0, 20.0, 20.0, 0.0, 0, 1), full);
+    assert_eq!(
+        json(&doc, now()),
+        serde_json::json!({
+            "machine": "apollo", "reason": "queue",
+            "summary": "auto · all full, shortest line",
+            "note": "all full, shortest line",
+            "stale_at": "2026-12-31T12:02:30Z",
+        })
+    );
+    // athena's number has a minute left, but the fallback does not rest on it.
+    let free = ok_reading(120.0, 0.0, 8.0, 8.0, 8, 0);
+    let mut doc = readings(free.clone(), free);
+    for machine in &mut doc.machines {
+        machine.last_error = Some(FailureReason::Unreachable);
+    }
+    let at = now() + Duration::milliseconds(700);
+    assert_eq!(
+        json(&doc, at),
+        serde_json::json!({
+            "machine": "athena", "reason": "unchecked",
+            "summary": "auto · couldn't check capacity",
+            "note": "couldn't check capacity",
+            "stale_at": "2026-12-31T12:03:00Z",
+        })
+    );
 }
 
 #[test]

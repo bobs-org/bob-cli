@@ -204,9 +204,25 @@ printf '{"schema_version":1,"age_seconds":0,"state":"ok",%s}\n200\n' "$counts"
     assert_eq!(
         body.as_object_mut().unwrap().remove("auto"),
         Some(serde_json::json!({
-            "machine": "apollo", "reason": "room", "summary": "auto · 40% free"
+            "machine": "apollo", "reason": "room", "summary": "auto · 40% free",
+            "note": null, "stale_at": "2026-12-31T12:03:00Z"
         }))
     );
+    let free_percents = |body: &Value| {
+        let rows = body["machines"].as_array().expect("rows");
+        rows.iter()
+            .map(|row| row["free_percent"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(free_percents(&body), [22, 40, 100]);
+    // Only the excluded row gains a field, and its stale form keeps it.
+    let excluded_row = body["machines"][2].as_object_mut().unwrap();
+    assert_eq!(
+        excluded_row.remove("auto_note"),
+        Some("not automatic".into())
+    );
+    let stale = excluded_row["stale"].as_object_mut().unwrap();
+    assert_eq!(stale.remove("auto_note"), Some("not automatic".into()));
     assert_eq!(body, json(&before));
     let text = rig.run(&[], now);
     assert_success(&text);
@@ -233,8 +249,14 @@ printf '{"schema_version":1,"age_seconds":0,"state":"ok",%s}\n200\n' "$counts"
     assert_eq!(
         body["auto"],
         serde_json::json!({
-            "machine": "athena", "reason": "unchecked", "summary": "auto · couldn't check capacity"
+            "machine": "athena", "reason": "unchecked", "summary": "auto · couldn't check capacity",
+            "note": "couldn't check capacity", "stale_at": "2026-12-31T12:03:00Z"
         })
+    );
+    let notes = [0, 1, 2].map(|row| body["machines"][row]["auto_note"].clone());
+    assert_eq!(
+        notes,
+        ["last check failed", "last check failed", "not automatic"]
     );
 }
 
@@ -254,6 +276,7 @@ agents:
     let out = rig.run(&["-f", "json"], now);
     assert_success(&out);
     assert!(json(&out).get("auto").is_none());
+    assert_eq!(json(&out)["machines"][0]["auto_note"], "not automatic");
     let text = rig.run(&[], now);
     assert_success(&text);
     assert!(stdout(&text).ends_with(" · not automatic\n"));

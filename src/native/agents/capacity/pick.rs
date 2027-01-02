@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, fmt};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::native::{
@@ -12,8 +12,15 @@ use crate::native::{
 
 use super::{
     cache::{find_matching, CapacityCacheDoc},
-    model::{project_machine, MachineStatus, Tone},
+    gauge::free_percent,
+    model::{
+        fmt_utc_sec, project_machine, truncate_to_second, MachineStatus, Tone,
+        STALE_AFTER_SECS,
+    },
 };
+
+/// What a list of machines says about one that `%sase:auto` never picks.
+pub(crate) const NOT_AUTOMATIC: &str = "not automatic";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PickRefusal<'a> {
@@ -57,7 +64,13 @@ pub(crate) enum PickReason {
 pub(crate) struct MachinePick<'a> {
     pub(crate) machine: &'a AgentMachine,
     pub(crate) reason: PickReason,
+    /// When clients stop showing this pick: with the reading behind it. An
+    /// unchecked pick rests on no reading, so it lasts as long as a new one.
+    pub(crate) stale_at: String,
+    /// The unrounded share that ranks it: free for room, load for a queue.
     ratio: f64,
+    /// The share free after the draft's promises, as a row shows it.
+    free_percent: u64,
 }
 
 /// The capacity command has already checked, so it uses the save wording.
@@ -66,10 +79,15 @@ impl Serialize for MachinePick<'_> {
         &self,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("MachinePick", 3)?;
+        let mut fields = serializer.serialize_struct("MachinePick", 5)?;
         fields.serialize_field("machine", &self.machine.name)?;
         fields.serialize_field("reason", &self.reason)?;
         fields.serialize_field("summary", &self.summary(false))?;
+        // A room pick's percentage is already on the machine's own row.
+        let note =
+            (self.reason != PickReason::Room).then(|| self.detail(false));
+        fields.serialize_field("note", &note)?;
+        fields.serialize_field("stale_at", &self.stale_at)?;
         fields.end()
     }
 }
@@ -81,9 +99,7 @@ impl MachinePick<'_> {
 
     pub(crate) fn detail(&self, preview: bool) -> String {
         match self.reason {
-            PickReason::Room => {
-                format!("{}% free", (100.0 * self.ratio).round())
-            }
+            PickReason::Room => format!("{}% free", self.free_percent),
             PickReason::Queue => "all full, shortest line".into(),
             PickReason::Unchecked if preview => {
                 "checks again when you save".into()
@@ -152,13 +168,16 @@ pub(crate) fn pick_machine<'a>(
         .filter(|machine| machine.capacity_pacing)
         .map(|machine| {
             let units = promised.get(&machine.name).copied().unwrap_or(0);
-            let (reason, ratio) = reading(machine, doc, now, units)
-                .unwrap_or((PickReason::Unchecked, 0.0));
-            MachinePick {
+            reading(machine, doc, now, units).unwrap_or_else(|| MachinePick {
                 machine,
-                reason,
-                ratio,
-            }
+                reason: PickReason::Unchecked,
+                stale_at: fmt_utc_sec(
+                    truncate_to_second(now)
+                        + Duration::seconds(STALE_AFTER_SECS),
+                ),
+                ratio: 0.0,
+                free_percent: 0,
+            })
         })
         // min_by keeps the first row when both the score and default tie.
         .min_by(|a, b| {
@@ -173,12 +192,12 @@ pub(crate) fn pick_machine<'a>(
         .ok_or(PickRefusal::AllExcluded)
 }
 
-fn reading(
-    machine: &AgentMachine,
+fn reading<'a>(
+    machine: &'a AgentMachine,
     doc: &CapacityCacheDoc,
     now: DateTime<Utc>,
     promised: u64,
-) -> Option<(PickReason, f64)> {
+) -> Option<MachinePick<'a>> {
     let entry = find_matching(doc, machine)?;
     // A failed check can leave the last good reading on display.
     if entry.last_error.is_some() {
@@ -186,16 +205,22 @@ fn reading(
     }
     let row = project_machine(machine, entry.last_good.as_ref(), None, now);
     let limit = row.limit?;
-    if row.status != MachineStatus::Live
-        || row.tone == Tone::Blocked
-        || limit <= 0.0
-    {
+    if row.status != MachineStatus::Live || row.tone == Tone::Blocked {
         return None;
     }
-    if row.room? > promised {
-        Some((PickReason::Room, (row.free? - promised as f64) / limit))
+    let free = row.free? - promised as f64;
+    let free_percent = free_percent(free, limit)?;
+    let (reason, ratio) = if row.room? > promised {
+        (PickReason::Room, free / limit)
     } else {
         let load = row.used? + promised as f64 + row.queued? as f64;
-        Some((PickReason::Queue, load / limit))
-    }
+        (PickReason::Queue, load / limit)
+    };
+    Some(MachinePick {
+        machine,
+        reason,
+        stale_at: row.stale_at?,
+        ratio,
+        free_percent,
+    })
 }
