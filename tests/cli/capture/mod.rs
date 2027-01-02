@@ -44,6 +44,7 @@ mod complete_transfer_notes;
 mod complete_wikilink_task;
 mod copy_text;
 mod day_span_fills;
+mod deep_notes;
 mod draft;
 mod draft_links;
 mod draft_refs;

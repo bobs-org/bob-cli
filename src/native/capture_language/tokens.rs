@@ -674,8 +674,7 @@ pub(super) fn parent_task_selector_tokens<'a>(
     item: &CaptureItem<'a>,
 ) -> Vec<ParentTaskSelectorToken<'a>> {
     let mut selectors = Vec::new();
-    // Deeper lines select only where the parsers admit them: beneath a
-    // requirement chain, exactly like a level-2 line.
+    // Nested lines select at every level the parsers admit.
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (line_index, item_line) in item.lines.iter().enumerate() {
         let line = item_line.raw;

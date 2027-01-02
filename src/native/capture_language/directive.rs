@@ -2011,7 +2011,7 @@ fn scan_template_line(
     scan_line_inner(
         line.text,
         line.start,
-        child_line.then_some(super::draft::TWO_LEVEL_CAP),
+        child_line.then_some(super::model::AuthoredDepth::MAX_LEVEL),
     )
 }
 

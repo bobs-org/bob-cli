@@ -16,6 +16,7 @@ metadata:
     - decisions:existing-task-links-carry-notes
     - decisions:drawers-keep-their-names
     - decisions:capture-clip-is-line-owned
+    - decisions:capture-notes-nest-at-any-depth
 ---
 
 **Applies to.** bob-cli and Bob Mac Capture.
@@ -65,3 +66,5 @@ and non-drawer capture rules remain in force — see
 Superseded in part: a note-less existing-task link `@route:id` followed by bullets is also an under-task position — see [[decisions:existing-task-links-carry-notes]].
 
 Superseded in part: multi-note items no longer refuse `%c`; each line's `%c` files the clipboard beneath that line — see [[decisions:capture-clip-is-line-owned]].
+
+Superseded in part: authored bullets, drawer notes included, are no longer limited to two levels; a bullet may sit at most one level below the bullet above it — see [[decisions:capture-notes-nest-at-any-depth]].

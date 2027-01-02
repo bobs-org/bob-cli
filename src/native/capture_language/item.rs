@@ -18,11 +18,7 @@ use super::project_relationships::{
     assign_row_relationships, parent_line_relationships,
 };
 use super::project_tasks::*;
-use super::req_bullets::{
-    invalid_child_line_message, is_deep_placeholder_row, leading_checkbox,
-    LevelGate as ReqLevelGate, ReqHost, FREE_LEVELS as REQ_FREE_LEVELS,
-    LIST_FREE_LEVELS as REQ_LIST_FREE_LEVELS,
-};
+use super::req_bullets::{leading_checkbox, LevelGate, ReqHost};
 use super::start_selection::*;
 use super::tokens::*;
 use crate::native::task_tags::TaskTagCatalog;
@@ -1389,8 +1385,7 @@ pub(super) fn select_target_run_for_item(
         .and_then(|outcome| outcome.route.map(|route| route.token.kind));
     let parent_is_project_note =
         matches!(parent_route, Some(CaptureKind::ProjectNote { .. }));
-    // Deeper children count only where the parsers admit them: beneath a
-    // requirement chain, exactly like a level-2 child.
+    // Nested children count at every level the parsers admit.
     let admitted_children = admitted_child_lines(&masked_item, child_lines);
     let child_seals_note = admitted_children
         .iter()
@@ -1497,8 +1492,7 @@ pub(super) fn find_editor_target_run(
         .and_then(|outcome| outcome.route.map(|route| route.token.kind));
     let parent_is_project_note =
         matches!(parent_route, Some(CaptureKind::ProjectNote { .. }));
-    // Deeper children count only where the parsers admit them: beneath a
-    // requirement chain, exactly like a level-2 child.
+    // Nested children count at every level the parsers admit.
     let admitted_children = admitted_child_lines(&masked_item, child_lines);
     let child_seals_note = admitted_children
         .iter()
@@ -1733,9 +1727,7 @@ fn parse_list_bullet_item<'a>(
             return Err(CaptureItemParseError::generic(missing_text_error()));
         };
         return Err(match classify_authored_line(line.raw) {
-            AuthoredLineClass::Item(authored)
-                if authored.depth == AuthoredDepth::NESTED =>
-            {
+            AuthoredLineClass::Item(authored) if authored.depth.is_nested() => {
                 coded(
                     "orphaned_nested_bullet",
                     orphaned_nested_bullet_error(line.line_number),
@@ -1743,7 +1735,7 @@ fn parse_list_bullet_item<'a>(
             }
             _ => coded(
                 "invalid_child_line",
-                invalid_child_line_error(line.line_number),
+                malformed_child_line_error(line.line_number),
             ),
         });
     }
@@ -1942,9 +1934,8 @@ fn parse_list_bullet_item<'a>(
     let mut sub_bullets = Vec::new();
     let mut sub_bullet_lines = Vec::new();
     let mut sub_bullet_marks = Vec::new();
-    // Levels count after the list shift: the bullet is the item line, so
-    // only requirement chains nest past its first nested level.
-    let mut level_gate = ReqLevelGate::new(REQ_LIST_FREE_LEVELS);
+    // Levels count after the list shift: the bullet is the item line.
+    let mut level_gate = LevelGate::default();
     for line in item.lines.iter().skip(1) {
         let line_number = line.line_number;
         let authored = match classify_authored_line(line.raw) {
@@ -1970,10 +1961,15 @@ fn parse_list_bullet_item<'a>(
                         sub_bullets.len() + 1,
                     )
                 {
-                    let mark = leading_checkbox(line.raw.text);
-                    level_gate.push(slot.depth.level(), mark.is_some());
+                    if !level_gate.admits(slot.depth.level()) {
+                        return Err(coded(
+                            "invalid_child_line",
+                            skipped_level_error(line_number),
+                        ));
+                    }
+                    level_gate.push(slot.depth.level());
                     sub_bullet_lines.push(line_number);
-                    sub_bullet_marks.push(mark);
+                    sub_bullet_marks.push(leading_checkbox(line.raw.text));
                     sub_bullets.push(slot);
                 }
                 continue;
@@ -1983,21 +1979,16 @@ fn parse_list_bullet_item<'a>(
             {
                 authored
             }
-            AuthoredLineClass::Invalid
-                if !notes && is_deep_placeholder_row(line.raw.text) =>
-            {
-                continue;
-            }
             AuthoredLineClass::Item(_) => {
                 return Err(coded(
                     "invalid_child_line",
-                    invalid_child_line_message(line_number, !notes),
+                    skipped_level_error(line_number),
                 ));
             }
             AuthoredLineClass::Invalid => {
                 return Err(coded(
                     "invalid_child_line",
-                    invalid_child_line_error(line_number),
+                    malformed_child_line_error(line_number),
                 ));
             }
         };
@@ -2154,13 +2145,11 @@ fn parse_list_bullet_item<'a>(
         // The bullet line is this item's text line, so its nested lines sit
         // one level higher than their lexical depth: exactly as `<text>
         // @route` plus those lines as direct children would parse (the
-        // equivalence invariant). Deeper lines pass only beneath
-        // requirement chains above.
+        // equivalence invariant).
         let depth = authored.depth.shallower();
-        let mark = leading_checkbox(authored.body);
-        level_gate.push(depth.level(), mark.is_some());
+        level_gate.push(depth.level());
         sub_bullet_lines.push(line_number);
-        sub_bullet_marks.push(mark);
+        sub_bullet_marks.push(leading_checkbox(authored.body));
         sub_bullets.push(super::clip_placement::with_line_clip(
             AuthoredSubBullet {
                 body,
@@ -2229,7 +2218,6 @@ fn parse_list_bullet_item<'a>(
     super::req_bullets::apply_to_execution(
         ReqHost::from_kind(&kind, &parent_body),
         &parent_body,
-        REQ_LIST_FREE_LEVELS,
         &mut sub_bullets,
         &sub_bullet_lines,
         &sub_bullet_marks,
@@ -2901,8 +2889,7 @@ fn interpret_execution_move(
 }
 
 /// The child lines of `item` its parsers admit, each with its authored
-/// line: levels within two always, deeper ones only beneath a requirement
-/// chain. `child_lines` is `item.lines[1..]`.
+/// line. `child_lines` is `item.lines[1..]`.
 fn admitted_child_lines<'i, 'a>(
     item: &CaptureItem<'a>,
     child_lines: &'i [ItemLine<'a>],
@@ -3571,22 +3558,9 @@ fn parse_capture_item_masked<'a>(
     let mut sub_bullet_moves: Vec<Option<MoveBulletHit>> = Vec::new();
     let mut sub_bullet_marks: Vec<Option<char>> = Vec::new();
     let mut has_first_level_owner = false;
-    let mut level_gate = ReqLevelGate::new(REQ_FREE_LEVELS);
+    let mut level_gate = LevelGate::default();
     for line in child_lines {
         let line_number = line.line_number;
-        // The item's kind is final only after every child line, so deeper
-        // lines pass a lexical gate here and the host-aware resolver
-        // re-checks them below. Refusal copy reads the host known so far.
-        let nests_reqs = || {
-            provisional_req_host(
-                aggregate.route.as_ref().map(|route| &route.token.kind),
-                &parent_outcome.body,
-                forced_route.is_some(),
-                forced_section.is_some(),
-                note,
-            )
-            .nests_reqs()
-        };
         let authored = match classify_authored_line(line.raw) {
             AuthoredLineClass::EmptyOrPlaceholder => {
                 refuse_empty_child_task_directives(
@@ -3612,41 +3586,31 @@ fn parse_capture_item_masked<'a>(
                     if depth.is_nested() && !has_first_level_owner {
                         return Err(orphaned_nested_bullet_error(line_number));
                     }
+                    if !level_gate.admits(depth.level()) {
+                        return Err(skipped_level_error(line_number));
+                    }
                     sub_bullets.push(slot);
                     sub_bullet_lines.push(line_number);
                     sub_bullet_stripped.push(None);
                     sub_bullet_moves.push(None);
-                    let mark = leading_checkbox(line.raw.text);
-                    sub_bullet_marks.push(mark);
-                    level_gate.push(depth.level(), mark.is_some());
+                    sub_bullet_marks.push(leading_checkbox(line.raw.text));
+                    level_gate.push(depth.level());
                     if depth.is_first() {
                         has_first_level_owner = true;
                     }
                 }
                 continue;
             }
-            AuthoredLineClass::Item(authored)
-                if level_gate.admits(authored.depth.level()) =>
-            {
-                authored
-            }
-            AuthoredLineClass::Invalid
-                if is_deep_placeholder_row(line.raw.text) && nests_reqs() =>
-            {
-                continue;
-            }
-            AuthoredLineClass::Item(_) => {
-                return Err(invalid_child_line_message(
-                    line_number,
-                    nests_reqs(),
-                ));
-            }
+            AuthoredLineClass::Item(authored) => authored,
             AuthoredLineClass::Invalid => {
-                return Err(invalid_child_line_error(line_number));
+                return Err(malformed_child_line_error(line_number));
             }
         };
         if authored.depth.is_nested() && !has_first_level_owner {
             return Err(orphaned_nested_bullet_error(line_number));
+        }
+        if !level_gate.admits(authored.depth.level()) {
+            return Err(skipped_level_error(line_number));
         }
         let child_line = RawLine {
             text: authored.body,
@@ -3846,9 +3810,8 @@ fn parse_capture_item_masked<'a>(
         sub_bullet_lines.push(line_number);
         sub_bullet_stripped.push(child_stripped);
         sub_bullet_moves.push(move_hit);
-        let mark = leading_checkbox(authored.body);
-        sub_bullet_marks.push(mark);
-        level_gate.push(authored.depth.level(), mark.is_some());
+        sub_bullet_marks.push(leading_checkbox(authored.body));
+        level_gate.push(authored.depth.level());
         if authored.depth.is_first() {
             has_first_level_owner = true;
         }
@@ -3999,7 +3962,6 @@ fn parse_capture_item_masked<'a>(
         apply_execution_reqs(
             &link_kind,
             &parent_outcome.body,
-            REQ_FREE_LEVELS,
             &mut sub_bullets,
             &sub_bullet_lines,
             &sub_bullet_marks,
@@ -4067,7 +4029,6 @@ fn parse_capture_item_masked<'a>(
         apply_execution_reqs(
             &kind,
             &parent_outcome.body,
-            REQ_FREE_LEVELS,
             &mut sub_bullets,
             &sub_bullet_lines,
             &sub_bullet_marks,
@@ -4129,7 +4090,6 @@ fn parse_capture_item_masked<'a>(
         apply_execution_reqs(
             &CaptureKind::Task,
             &parent_outcome.body,
-            REQ_FREE_LEVELS,
             &mut sub_bullets,
             &sub_bullet_lines,
             &sub_bullet_marks,
@@ -4399,7 +4359,6 @@ fn parse_capture_item_masked<'a>(
     apply_execution_reqs(
         &kind,
         &parent_outcome.body,
-        REQ_FREE_LEVELS,
         &mut sub_bullets,
         &sub_bullet_lines,
         &sub_bullet_marks,
@@ -4541,32 +4500,12 @@ fn parse_capture_item_masked<'a>(
     ))
 }
 
-/// The requirement host an execution item has so far, while its child
-/// lines are still being read: forced destinations and `%n` decide first,
-/// then the destination marker seen so far, else a new task.
-fn provisional_req_host(
-    kind: Option<&CaptureKind>,
-    parent_body: &str,
-    forced_route: bool,
-    forced_section: bool,
-    note: bool,
-) -> ReqHost {
-    if note || forced_section {
-        return ReqHost::Ineligible;
-    }
-    if forced_route {
-        return ReqHost::NewTask;
-    }
-    ReqHost::from_kind(kind.unwrap_or(&CaptureKind::Task), parent_body)
-}
-
 /// Resolve an execution item's requirement positions once its kind is
 /// final, as `String` errors for the main parse path (their codes come
 /// from `req_bullets::code_for_message`).
 fn apply_execution_reqs(
     kind: &CaptureKind,
     parent_body: &str,
-    free_levels: u8,
     sub_bullets: &mut Vec<AuthoredSubBullet>,
     line_numbers: &[usize],
     marks: &[Option<char>],
@@ -4574,7 +4513,6 @@ fn apply_execution_reqs(
     super::req_bullets::apply_to_execution(
         ReqHost::from_kind(kind, parent_body),
         parent_body,
-        free_levels,
         sub_bullets,
         line_numbers,
         marks,

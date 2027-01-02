@@ -154,9 +154,8 @@ It shares the phase-grammar tokenizer and `@token` classification with \
 highlighting derived from that command. TEXT accepts the same \
 blank-line-separated batch draft `bob capture` does; completion always scopes \
 to the item and physical line the cursor is on, so only that item's first \
-(parent) line offers a leading marker and a later column-zero or valid \
-nested authored line (deeper than two spaces only beneath a requirement) only \
-completes its own trailing marker. A \
+(parent) line offers a leading marker and a later authored line, at any \
+valid depth, only completes its own trailing marker. A \
 cursor on a blank separator row returns an empty success. The \
 service decides whether completion applies at all: an unrecognized marker, \
 a cursor in plain body text, a cursor on an authored line's indentation or \
@@ -378,7 +377,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 69` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 70` while `schema_version` stays 1. Completion stays empty inside \
 a `%sase:` recipe line, inline `%sase:` tail, or child `sase` fence (and in \
 the indentation before a recipe line's marker), where recipe tokens are opaque. \
 Text before an inline recipe — and notes below a recipe line — still completes, \

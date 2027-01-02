@@ -281,8 +281,8 @@ pub(crate) fn completion_at(
         .first()
         .map(|line| line.raw.start)
         .unwrap_or(item.start);
-    // Deeper child lines lose their bullet prefix only where the parsers
-    // admit them: beneath a requirement chain, exactly like level 2.
+    // Child lines lose their bullet prefix at every level the parsers
+    // admit.
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (index, item_line) in item.lines.iter().enumerate() {
         let Some(line) = lines.iter().find(|line| {
@@ -779,6 +779,22 @@ fn reserved_tag_at_item_edge(
     })
 }
 
+/// The type markers on one authored child line at any level.
+pub(crate) fn scan_child_line(
+    line: RawLine<'_>,
+    item: &CaptureItem<'_>,
+) -> Vec<TypeMarkerOccurrence> {
+    scan_line_with_positions(
+        line.text,
+        line.start,
+        Some(super::model::AuthoredDepth::MAX_LEVEL),
+        Some(item),
+    )
+    .into_iter()
+    .map(|(occurrence, _)| occurrence)
+    .collect()
+}
+
 fn collect_item_with_positions(
     item: &CaptureItem<'_>,
 ) -> Vec<(TypeMarkerOccurrence, bool)> {
@@ -789,8 +805,8 @@ fn collect_item_with_positions(
         .first()
         .map(|line| line.raw.start)
         .unwrap_or(item.start);
-    // Deeper child lines lose their bullet prefix only where the parsers
-    // admit them: beneath a requirement chain, exactly like level 2.
+    // Child lines lose their bullet prefix at every level the parsers
+    // admit.
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (index, item_line) in item.lines.iter().enumerate() {
         let Some(line) = lines.iter().find(|line| {
@@ -912,9 +928,9 @@ pub(crate) fn marker_only_child_lines(
     occurrences: &[TypeMarkerOccurrence],
 ) -> Vec<(usize, usize)> {
     let mut skips = Vec::new();
-    // Stays at two levels: a deeper marker-only row beneath a requirement
-    // chain is already a skipped placeholder in task hosts, and dropping
-    // it here would hide it from an ineligible host's refusal.
+    // Stays at two levels: where bullets nest freely a deeper marker-only
+    // row is already a skipped placeholder, and dropping it here would hide
+    // it from the refusal of a host that stops at two levels.
     for line in item.lines.iter().skip(1) {
         let raw = line.raw;
         let (body_start, body) = super::draft::strip_authored_bullet(

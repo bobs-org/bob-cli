@@ -207,7 +207,7 @@ fn capture_authored_bullets_reject_indented_or_nonbullet_lines() {
 
         assert_eq!(output.status.code(), Some(2), "{name}");
         assert!(
-            stderr(&output).contains("must be a column-zero bullet"),
+            stderr(&output).contains("must be a bullet using"),
             "{name}: {}",
             format_output(&output)
         );

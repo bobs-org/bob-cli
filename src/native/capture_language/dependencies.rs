@@ -1932,8 +1932,8 @@ fn visit_item_dependency_lines(
         parent_deps.blocked_partials.retain(|range| *range != star);
     }
     visit(parent.raw.start, None, &parent_deps);
-    // Deeper lines count only where the parsers admit them: beneath a
-    // requirement chain, with list bullets counting levels after the shift.
+    // Nested lines count where the parsers admit them, with list bullets
+    // counting levels after the shift.
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (child, admitted) in children.iter().zip(admitted.iter().skip(1)) {
         let Some(admitted) = admitted else {

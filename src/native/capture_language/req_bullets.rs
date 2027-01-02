@@ -8,36 +8,29 @@
 //!
 //! A checkbox bullet (`[c]` followed by whitespace or end of line) is a
 //! requirement where it lands directly under a task or another
-//! requirement. Levels 1 and 2 are admitted exactly as before; a deeper
-//! level is admitted only beneath a requirement chain: its parent is a
-//! requirement, or a note whose own parent is a requirement.
+//! requirement.
 //!
-//! Before an item's host is known, the parser loops use [`LevelGate`], a
-//! lexical pre-check that only lets a deeper line through when the
-//! checkbox shape of its ancestors could make it a requirement chain.
+//! Depth is one rule for every bullet, checkbox or not: it may sit at most
+//! one level below the bullet above it. The parser loops apply it through
+//! [`LevelGate`] as they read, before the item's host is known.
 
+use super::dependencies::extract_line_dependencies;
 use super::draft::{
-    classify_authored_line, marker_only_placeholder_after_prefix, AuthoredLine,
-    AuthoredLineClass, TWO_LEVEL_CAP,
+    classify_authored_line, AuthoredLine, AuthoredLineClass, TWO_LEVEL_CAP,
 };
 use super::editor_model::{
     Diagnostic, EditorMode, ReqMarker, Severity, Span, SpanKind,
 };
 use super::editor_parse::parse_editor_line;
-use super::line::{invalid_child_line_error, normalize_task_text};
+use super::line::{
+    is_free_nesting_child_line_error, normalize_task_text, skipped_level_error,
+};
 use super::model::{
     tokenize_with_spans, AuthoredDepth, AuthoredSubBullet, CaptureItem,
-    CaptureKind, ReqBulletInfo,
+    CaptureKind, RawLine, ReqBulletInfo,
 };
 use super::project_tasks::split_leading_checkbox;
 use crate::native::task_reqs::{copy, MAX_REQ_DEPTH};
-
-/// Authored levels admitted without a requirement chain on ordinary items.
-pub(crate) const FREE_LEVELS: u8 = 2;
-/// Authored levels admitted without a requirement chain on a `@route`
-/// task-list bullet, counted after the list shift: the bullet is the item
-/// line, so its notes gain no extra nesting.
-pub(crate) const LIST_FREE_LEVELS: u8 = 1;
 
 /// Where an item's authored bullets land, derived from its resolved shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,18 +107,6 @@ impl ReqHost {
             Self::SingleNote
         }
     }
-
-    /// Hosts where requirements can nest, so a refused deeper line's copy
-    /// teaches the requirement chain.
-    pub(crate) fn nests_reqs(self) -> bool {
-        matches!(
-            self,
-            Self::NewTask
-                | Self::ExistingTask
-                | Self::SameLineReq
-                | Self::ProjectNote
-        )
-    }
 }
 
 /// The checkbox mark that starts `text`, when it starts with `[c]`
@@ -161,108 +142,39 @@ pub(crate) fn checkbox_range(
     Some((base + start, base + end))
 }
 
-/// A deeper marker-only row (`    - `), which deeper typing produces. In
-/// task hosts it is a harmless placeholder like a `- ` row.
-pub(crate) fn is_deep_placeholder_row(text: &str) -> bool {
-    let spaces = text.bytes().take_while(|byte| *byte == b' ').count();
-    spaces >= 4
-        && spaces % 2 == 0
-        && u8::try_from(spaces / 2 + 1)
-            .is_ok_and(|level| level <= AuthoredDepth::MAX_LEVEL)
-        && marker_only_placeholder_after_prefix(text, spaces)
-}
-
-/// `invalid_child_line` copy. Hosts where requirements nest add the hint
-/// that deeper bullets nest only beneath a requirement; every other host
-/// keeps today's exact sentence.
-pub(crate) fn invalid_child_line_message(
-    line_number: usize,
-    nests_reqs: bool,
-) -> String {
-    let base = invalid_child_line_error(line_number);
-    if nests_reqs {
-        format!(
-            "{base}; deeper bullets nest only beneath a requirement (`- [ ] …`)"
-        )
-    } else {
-        base
-    }
-}
-
-/// The `bob capture` usage code for a requirement-position message.
+/// The `bob capture` usage code for a bullet-position message.
 pub(crate) fn code_for_message(message: &str) -> Option<&'static str> {
     match message {
         copy::REQ_IN_DRAWER => Some("req_in_drawer"),
         copy::REQ_PARENT => Some("req_parent"),
         copy::REQ_STATE => Some("req_state"),
         copy::REQ_DEPTH => Some("req_depth"),
-        _ if message.ends_with(
-            "; deeper bullets nest only beneath a requirement (`- [ ] …`)",
-        ) =>
-        {
+        _ if is_free_nesting_child_line_error(message) => {
             Some("invalid_child_line")
         }
         _ => None,
     }
 }
 
-/// Lexical admission of deeper authored levels, before the item's host is
-/// known. Levels up to `free_levels` always pass (the caller keeps its
-/// orphan check); a deeper line passes only directly beneath a checkbox
-/// bullet, or beneath a plain bullet whose parent is a checkbox bullet,
-/// and never as a jump of more than one level. [`resolve`] re-checks every
-/// admitted line once the host is known.
-#[derive(Debug, Clone)]
+/// The one depth rule: a bullet may sit at most one level below the bullet
+/// above it. Levels count from the item's own line, which is level 0; in a
+/// split list that is the list bullet, so its children count after
+/// [`AuthoredDepth::shallower`].
+///
+/// Callers record only the rows they keep. A placeholder or a row holding
+/// nothing but markers is no parent, and it does not reset the level.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LevelGate {
-    free_levels: u8,
-    /// The ancestor chain of the next line: strictly increasing levels,
-    /// each with whether that bullet starts with a checkbox.
-    stack: Vec<(u8, bool)>,
+    last: u8,
 }
 
 impl LevelGate {
-    pub(crate) fn new(free_levels: u8) -> Self {
-        Self {
-            free_levels,
-            stack: Vec::new(),
-        }
-    }
-
     pub(crate) fn admits(&self, level: u8) -> bool {
-        if level <= self.free_levels {
-            return true;
-        }
-        let ancestors: Vec<(u8, bool)> = self
-            .stack
-            .iter()
-            .copied()
-            .filter(|(ancestor, _)| *ancestor < level)
-            .collect();
-        let Some((parent_level, parent_checkbox)) = ancestors.last().copied()
-        else {
-            return false;
-        };
-        if parent_level + 1 != level {
-            return false;
-        }
-        if parent_checkbox {
-            return true;
-        }
-        ancestors.len() >= 2 && {
-            let (grand_level, grand_checkbox) = ancestors[ancestors.len() - 2];
-            grand_level + 2 == level && grand_checkbox
-        }
+        level <= self.last.saturating_add(1)
     }
 
-    pub(crate) fn push(&mut self, level: u8, checkbox: bool) {
-        while self
-            .stack
-            .last()
-            .is_some_and(|(ancestor, _)| *ancestor >= level)
-        {
-            self.stack.pop();
-        }
-        self.stack.push((level, checkbox));
+    pub(crate) fn push(&mut self, level: u8) {
+        self.last = level;
     }
 }
 
@@ -277,17 +189,15 @@ pub(crate) struct AdmittedLine<'a> {
 /// The lexical admission every task-host helper shares with the parser
 /// loops: for each line of `item` (index 0 is the item line, always
 /// `None`), the authored line and its effective level when the parsers
-/// admit it. Levels within the free levels always pass; deeper ones only
-/// beneath a requirement chain ([`LevelGate`]). List items count levels
-/// after the shift. Empty, placeholder, invalid, and refused lines map to
-/// `None`, so on lines no deeper than two this matches the two-level
-/// classifier exactly.
+/// admit it ([`LevelGate`]). List items count levels after the shift.
+/// Empty, placeholder, invalid, and refused lines map to `None`. A row that
+/// holds only markers is admitted, so its markers are still read, but like
+/// in the loops it is no parent.
 pub(crate) fn admitted_authored_lines<'a>(
     item: &CaptureItem<'a>,
 ) -> Vec<Option<AdmittedLine<'a>>> {
     let list = item.list.is_some();
-    let mut gate =
-        LevelGate::new(if list { LIST_FREE_LEVELS } else { FREE_LEVELS });
+    let mut gate = LevelGate::default();
     let mut admitted = Vec::with_capacity(item.lines.len());
     for (index, line) in item.lines.iter().enumerate() {
         if index == 0 {
@@ -309,10 +219,48 @@ pub(crate) fn admitted_authored_lines<'a>(
             admitted.push(None);
             continue;
         }
-        gate.push(level, leading_checkbox(authored.body).is_some());
+        if keeps_row(item, line.raw, authored) {
+            gate.push(level);
+        }
         admitted.push(Some(AdmittedLine { authored, level }));
     }
     admitted
+}
+
+/// Whether the parsers keep this row as a bullet or clip slot, rather than
+/// dropping it once its type markers, directives, and relationship
+/// modifiers leave.
+fn keeps_row(
+    item: &CaptureItem<'_>,
+    line: RawLine<'_>,
+    authored: AuthoredLine<'_>,
+) -> bool {
+    // Nearly every row starts with a word, and this runs for each line on
+    // each keystroke.
+    if !authored.body.starts_with(['#', '%', '&', '*', '~']) {
+        return true;
+    }
+    let (tokens, _) = extract_line_dependencies(
+        tokenize_with_spans(authored.body),
+        authored.body,
+        0,
+        false,
+    );
+    if tokens.is_empty() {
+        return false;
+    }
+    let types = super::type_marker::scan_child_line(line, item);
+    tokens.iter().any(|token| {
+        let start = authored.body_start + token.start;
+        let end = authored.body_start + token.end;
+        let marker = token.text.starts_with('%')
+            || types.iter().any(|marker| {
+                marker.is_marker()
+                    && marker.span().start <= start
+                    && end <= marker.span().end
+            });
+        !marker || super::clip_placement::is_clip_token(token.text)
+    })
 }
 
 /// Whether the line at `index` nests under no bullet, so the editor
@@ -329,10 +277,19 @@ pub(crate) fn is_orphaned_line(
     if item.list.as_ref().is_some_and(|list| list.ownerless) {
         return true;
     }
-    let Some(Some(line)) = admitted.get(index) else {
-        return false;
+    let level = match (admitted.get(index), item.lines.get(index)) {
+        (Some(Some(line)), _) => line.level,
+        // The gate refuses a nested line with nothing above it, and that
+        // line is the orphan.
+        (Some(None), Some(line)) if index > 0 && item.list.is_none() => {
+            match classify_authored_line(line.raw) {
+                AuthoredLineClass::Item(authored) => authored.depth.level(),
+                _ => return false,
+            }
+        }
+        _ => return false,
     };
-    line.level > 1
+    level > 1
         && !admitted[..index].iter().flatten().any(|previous| {
             previous.level == 1 && keeps_text(previous.authored.body)
         })
@@ -443,13 +400,10 @@ fn has_children(bullets: &[ReqBullet], index: usize) -> bool {
 }
 
 /// Resolve every bullet's role and refusal. `item_mark` is the item
-/// line's leading checkbox (same-line form and drawer items);
-/// `free_levels` is [`FREE_LEVELS`] or, after a list shift,
-/// [`LIST_FREE_LEVELS`].
+/// line's leading checkbox (same-line form and drawer items).
 pub(crate) fn resolve(
     host: ReqHost,
     item_mark: Option<char>,
-    free_levels: u8,
     bullets: &[ReqBullet],
 ) -> ReqResolution {
     let mut refusals = Vec::new();
@@ -457,20 +411,15 @@ pub(crate) fn resolve(
     let mut item_line = None;
     let root = match host {
         ReqHost::Ineligible => {
+            let mut gate = LevelGate::default();
             for (index, bullet) in bullets.iter().enumerate() {
-                if bullet.level > free_levels {
-                    refusals.push(ReqRefusal {
-                        bullet: Some(index),
-                        code: "invalid_child_line",
-                        message: invalid_child_line_message(
-                            bullet.line_number,
-                            false,
-                        ),
-                    });
-                    roles.push(ReqRole::Refused);
-                } else {
+                if gate.admits(bullet.level) {
                     roles.push(ReqRole::Note);
+                } else {
+                    push_skipped_level(&mut refusals, index, bullet, gate.last);
+                    roles.push(ReqRole::Refused);
                 }
+                gate.push(bullet.level);
             }
             return ReqResolution {
                 item_line,
@@ -497,7 +446,6 @@ pub(crate) fn resolve(
             }
         }
     };
-    let nests = host.nests_reqs();
     let mut stack: Vec<(u8, Node)> = vec![(0, root)];
     for (index, bullet) in bullets.iter().enumerate() {
         while stack.len() > 1
@@ -508,19 +456,11 @@ pub(crate) fn resolve(
             stack.pop();
         }
         let (parent_level, parent) = *stack.last().expect("root stays");
-        let grand = stack
-            .len()
-            .checked_sub(2)
-            .and_then(|position| stack.get(position))
-            .map(|(_, node)| *node);
         let role = role_for(
             index,
             bullet,
             parent_level,
             parent,
-            grand,
-            free_levels,
-            nests,
             bullets,
             &mut refusals,
         );
@@ -534,44 +474,19 @@ pub(crate) fn resolve(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn role_for(
     index: usize,
     bullet: &ReqBullet,
     parent_level: u8,
     parent: Node,
-    grand: Option<Node>,
-    free_levels: u8,
-    nests: bool,
     bullets: &[ReqBullet],
     refusals: &mut Vec<ReqRefusal>,
 ) -> ReqRole {
     if parent == Node::Role(ReqRole::Refused) {
         return ReqRole::Refused;
     }
-    let deep = bullet.level > free_levels;
     if bullet.level > parent_level + 1 {
-        // A jump. At admitted levels the parser already reported the
-        // orphaned bullet; deeper jumps stay `invalid_child_line`.
-        if deep {
-            refusals.push(ReqRefusal {
-                bullet: Some(index),
-                code: "invalid_child_line",
-                message: invalid_child_line_message(bullet.line_number, nests),
-            });
-        }
-        return ReqRole::Refused;
-    }
-    let is_req = |node: Option<Node>| {
-        matches!(node, Some(Node::Role(ReqRole::Req { .. })))
-    };
-    let is_note = |node: Node| node == Node::Role(ReqRole::Note);
-    if deep && !(is_req(Some(parent)) || (is_note(parent) && is_req(grand))) {
-        refusals.push(ReqRefusal {
-            bullet: Some(index),
-            code: "invalid_child_line",
-            message: invalid_child_line_message(bullet.line_number, nests),
-        });
+        push_skipped_level(refusals, index, bullet, parent_level);
         return ReqRole::Refused;
     }
     let role = match (bullet.mark, parent) {
@@ -620,6 +535,25 @@ fn role_for(
     role
 }
 
+/// Refuse a skipped level. A second-level bullet with nothing above it is
+/// left out: the parsers already reported it as orphaned, or its first-level
+/// drawer title is still being typed.
+fn push_skipped_level(
+    refusals: &mut Vec<ReqRefusal>,
+    index: usize,
+    bullet: &ReqBullet,
+    parent_level: u8,
+) {
+    if parent_level == 0 && bullet.level == 2 {
+        return;
+    }
+    refusals.push(ReqRefusal {
+        bullet: Some(index),
+        code: "invalid_child_line",
+        message: skipped_level_error(bullet.line_number),
+    });
+}
+
 fn refusal(bullet: Option<usize>, code: &'static str) -> ReqRefusal {
     let message = match code {
         "req_in_drawer" => copy::REQ_IN_DRAWER,
@@ -643,7 +577,6 @@ fn refusal(bullet: Option<usize>, code: &'static str) -> ReqRefusal {
 pub(crate) fn apply_to_execution(
     host: ReqHost,
     item_body: &str,
-    free_levels: u8,
     sub_bullets: &mut Vec<AuthoredSubBullet>,
     line_numbers: &[usize],
     marks: &[Option<char>],
@@ -671,7 +604,7 @@ pub(crate) fn apply_to_execution(
         ReqHost::SameLineReq | ReqHost::Drawer => leading_checkbox(item_body),
         _ => None,
     };
-    let resolution = resolve(host, item_mark, free_levels, &bullets);
+    let resolution = resolve(host, item_mark, &bullets);
     if let Some(first) = resolution.refusals.first() {
         return Err(first.clone());
     }
@@ -702,7 +635,7 @@ pub(crate) fn reresolve_forced_target(
         .map(|bullet| bullet.req.map(|_| ' '))
         .collect();
     let host = ReqHost::from_kind(kind, item_body);
-    apply_to_execution(host, item_body, FREE_LEVELS, sub_bullets, &[], &marks)
+    apply_to_execution(host, item_body, sub_bullets, &[], &marks)
 }
 
 /// One editor bullet's line facts, aligned with the item's sub-bullets.
@@ -745,7 +678,6 @@ pub(crate) fn apply_to_editor(
     item_body: &str,
     item_mark_range: Option<(usize, usize)>,
     item_line_range: (usize, usize),
-    free_levels: u8,
     sub_bullets: &mut Vec<AuthoredSubBullet>,
     lines: &[ReqLine],
     spans: &mut Vec<Span>,
@@ -772,7 +704,7 @@ pub(crate) fn apply_to_editor(
         ReqHost::SameLineReq | ReqHost::Drawer => leading_checkbox(item_body),
         _ => None,
     };
-    let resolution = resolve(host, item_mark, free_levels, &bullets);
+    let resolution = resolve(host, item_mark, &bullets);
     for refusal in &resolution.refusals {
         let range = match refusal.bullet {
             Some(index) => lines[index].range,

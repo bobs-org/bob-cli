@@ -46,7 +46,7 @@ fn capture_parse_lists_words_without_a_vault() {
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("JSON");
     assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["grammar"], 69);
+    assert_eq!(value["grammar"], 70);
     assert_eq!(value["input"], draft);
     assert_eq!(
         value["spelling"],

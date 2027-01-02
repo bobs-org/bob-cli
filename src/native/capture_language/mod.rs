@@ -211,7 +211,11 @@ mod type_marker;
 /// before, and `record:: no` was refused as an unknown field.
 /// Grammar 69 reserves `auto` in the machine slot of a SASE tail, recipe
 /// line or child fence. Capture resolves it to a configured name on save.
-pub(crate) const GRAMMAR_REVISION: u32 = 69;
+/// Grammar 70 lets note bullets nest as deep as they are indented, each at
+/// most one level below the bullet above it. Only requirement chains could
+/// pass two levels before. A deep `%c` or `%p` that earlier grammars dropped
+/// is filed or refused.
+pub(crate) const GRAMMAR_REVISION: u32 = 70;
 
 #[cfg(test)]
 mod tests;

@@ -91,7 +91,10 @@ fn authored_line_classifier_accepts_first_level_and_nested_items() {
 
 #[test]
 fn authored_line_classifier_accepts_placeholders_without_items() {
-    for raw in ["", "   ", "- ", "-\t", "-", " -", "  -", "  - "] {
+    for raw in [
+        "", "   ", "- ", "-\t", "-", " -", "  -", "  - ", "    - ", "    -",
+        "   -", "      + ", "      *",
+    ] {
         let line = RawLine {
             text: raw,
             start: 0,
@@ -173,10 +176,6 @@ fn authored_line_classifier_rejects_odd_tabbed_and_mixed_prefixes() {
         "\t  - tab then spaces",
         "    \t- four spaces then tab",
         "    -body",
-        // A marker-only row deeper than two levels is not a placeholder.
-        "    - ",
-        "    -",
-        "      - ",
     ] {
         assert_eq!(
             classify_authored_line(raw_line(raw)),
@@ -194,6 +193,9 @@ fn capped_authored_line_classifier_refuses_levels_past_the_cap() {
         ("  - second", Some(2)),
         ("    - third", None),
         ("      - fourth", None),
+        // A marker-only row past the cap is not a placeholder.
+        ("    - ", None),
+        ("      -", None),
     ] {
         let class = classify_authored_line_capped(raw_line(raw), TWO_LEVEL_CAP);
         match expected {
@@ -282,31 +284,55 @@ fn authored_depth_levels_and_predicates() {
 }
 
 #[test]
-fn task_host_parsers_refuse_a_third_level_outside_requirement_chains() {
-    // Every task-host parser refuses a third level beneath plain notes
-    // with today's code and range; the copy gains the requirement hint.
-    for raw in [
-        "Task\n- note\n  - nested\n    - deep",
-        "@work+abc\n- note\n  - nested\n    - deep",
-        "@work\n- task one\n  - note\n    - deep",
+fn every_note_host_nests_bullets_at_any_depth() {
+    // The bullets under each item, as both parsers read them.
+    for (raw, depths) in [
+        (
+            "Task\n- a\n  - b\n    - c\n      - d\n- e",
+            vec![1, 2, 3, 4, 1],
+        ),
+        ("@work T\n- a\n  - b\n    - c\n      - d", vec![1, 2, 3, 4]),
+        ("@work^id T\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("@work:id T\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        (
+            "@work+abc\n- a\n  - b\n    - c\n      - d",
+            vec![1, 2, 3, 4],
+        ),
+        ("@work+abc note\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("@work+abc [ ] req\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("@work+abc#notes\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        (
+            "@work+abc\n- **Benefits**\n  - a\n    - b\n      - c",
+            vec![1, 2, 3, 4],
+        ),
+        ("@work:abc\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("^work:abc\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("@work^ship@ Ship\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        (
+            "@work^ship@ Ship\n- **Ideas**\n  - a\n    - b",
+            vec![1, 2, 3],
+        ),
+        ("@work#Ideas note\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("note %n\n- a\n  - b\n    - c", vec![1, 2, 3]),
+        ("@work\n- T\n  - a\n    - b\n      - c", vec![1, 2, 3]),
+        ("@work#Ideas\n- T\n  - a\n    - b\n      - c", vec![1, 2, 3]),
     ] {
-        let error = execute(raw).expect_err("third level refuses");
-        assert!(
-            error.contains("must be a column-zero bullet or a two-space")
-                && error.ends_with(
-                    "deeper bullets nest only beneath a requirement (`- [ ] …`)"
-                ),
-            "{raw:?}: {error}"
+        let draft = execute_draft(raw).expect(raw);
+        assert_eq!(
+            sub_bullet_depths(&draft.items[0].parsed.sub_bullets),
+            depths,
+            "{raw:?}"
         );
         let parsed = editor(raw);
-        let deep_start = raw.rfind("    - ").expect("deep line");
         assert!(
-            parsed.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code == "invalid_child_line"
-                    && diagnostic.range == Some((deep_start, raw.len()))
-            }),
+            parsed.diagnostics.is_empty(),
             "{raw:?}: {:?}",
             parsed.diagnostics
+        );
+        assert_eq!(
+            sub_bullet_depths(&parsed.items[0].sub_bullets),
+            depths,
+            "{raw:?}"
         );
     }
 }
@@ -402,13 +428,12 @@ fn execution_batch_parser_prefixes_item_and_line_context() {
 }
 
 #[test]
-fn execution_rejects_indented_or_deeper_child_lines() {
+fn execution_rejects_oddly_indented_child_lines() {
     let error = execute("parent\n   - too deep").unwrap_err();
     assert_eq!(
         error,
-        "capture line 2 must be a column-zero bullet or a two-space nested \
-bullet using \"-\", \"*\", or \"+\" followed by a space or tab, or be left \
-blank"
+        "capture line 2 must be a bullet using \"-\", \"*\", or \"+\" followed by \
+a space or tab, indented two spaces per level, or be left blank"
     );
 }
 

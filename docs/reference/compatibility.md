@@ -68,9 +68,20 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 69` revision. Clients can use it to distinguish
+additive top-level `grammar: 70` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 69 accepts `%sase:auto` and `sase @auto` in a draft
+envelope. Grammar 70 lets note bullets nest as deep as they are
+[indented](../capture.md#authored-sub-bullets), each at most one level below the
+bullet above it. Drafts that earlier grammars accepted read the same, with these
+exceptions. A `%c` deeper than two levels is now filed at its own depth, and a
+deep `%p1` or a bullet that skips a level past a `%c` is now refused; earlier
+grammars dropped those rows without a word. Under `@notebook+id`, a bullet
+nested below another lands one level beneath it instead of two, and a nested
+bullet with no bullet above it is refused instead of dropped. In a new
+project note, the `%c` of a bullet below the first level lands after that
+bullet's children instead of before them. Two `invalid_child_line` messages have new text.
+
+Grammar 69 accepts `%sase:auto` and `sase @auto` in a draft
 with [capacity pacing](../agents.md#capacity-pacing) enabled. The machine
 span has no hue. A capture reports the resolved name in `machine` and adds
 an optional [`machine_pick`](json-capture.md#sase-block-recipes). Saved notes

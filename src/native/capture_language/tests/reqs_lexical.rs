@@ -1,4 +1,4 @@
-//! Lexical capture helpers on requirement-chain lines: the shared
+//! Lexical capture helpers on deep authored lines: the shared
 //! admission helper, and the completion, parent-selector, and typing-alias
 //! readers that treat an admitted deeper line exactly like a level-2 line.
 
@@ -36,16 +36,17 @@ const LEVEL_2: &str = "@work T\n- [ ] r1\n  - [ ] r2 ";
 const LEVEL_3: &str = "@work T\n- [ ] r1\n  - [ ] r2\n    - [ ] r3 ";
 const LEVEL_4: &str =
     "@work T\n- [ ] r1\n  - [ ] r2\n    - [ ] r3\n      - [ ] r4 ";
+const NOTES_3: &str = "@work T\n- n1\n  - n2\n    - n3 ";
 
 #[test]
-fn admitted_authored_lines_follow_the_requirement_gate() {
+fn admitted_authored_lines_follow_the_level_gate() {
     for (raw, expected) in [
         ("Task\n- a\n  - b", vec![None, Some(1), Some(2)]),
         (
             "Task\n- [ ] a\n  - [ ] b\n    - [ ] c\n      - [ ] d",
             vec![None, Some(1), Some(2), Some(3), Some(4)],
         ),
-        // A requirement's note, and that note's one nested note.
+        // A requirement's notes.
         (
             "Task\n- [ ] a\n  - [ ] b\n    - note",
             vec![None, Some(1), Some(2), Some(3)],
@@ -54,18 +55,23 @@ fn admitted_authored_lines_follow_the_requirement_gate() {
             "Task\n- [ ] a\n  - note\n    - deep",
             vec![None, Some(1), Some(2), Some(3)],
         ),
-        // A note under a note, and a level jump, stay refused.
         (
-            "Task\n- a\n  - b\n    - c",
-            vec![None, Some(1), Some(2), None],
+            "Task\n- a\n  - b\n    - c\n      - d",
+            vec![None, Some(1), Some(2), Some(3), Some(4)],
         ),
+        // A level jump stays refused.
         ("Task\n- [ ] a\n      - jump", vec![None, Some(1), None]),
         // Placeholders and malformed indentation are never admitted.
         ("Task\n- \n   - odd\n\t- tab", vec![None, None, None, None]),
+        // A row that holds only a relationship is read, but is no parent.
+        (
+            "Task\n- a\n  - &work:ex\n    - c",
+            vec![None, Some(1), Some(2), None],
+        ),
         // A refused line does not poison a later requirement chain.
         (
-            "Task\n- a\n  - b\n    - c\n- [ ] r\n  - [ ] s\n    - [ ] t",
-            vec![None, Some(1), Some(2), None, Some(1), Some(2), Some(3)],
+            "Task\n- a\n    - jump\n- [ ] r\n  - [ ] s\n    - [ ] t",
+            vec![None, Some(1), None, Some(1), Some(2), Some(3)],
         ),
         // Task-list bullets count levels after the shift.
         (
@@ -74,20 +80,22 @@ fn admitted_authored_lines_follow_the_requirement_gate() {
         ),
         (
             "@work\n- Task A\n  - note\n    - deep",
-            vec![None, Some(1), None],
+            vec![None, Some(1), Some(2)],
         ),
+        ("@work\n- Task A\n    - jump", vec![None, None]),
     ] {
         assert_eq!(admitted_levels(raw), expected, "{raw:?}");
     }
 }
 
 #[test]
-fn deep_requirement_lines_complete_like_level_two() {
+fn deep_lines_complete_like_level_two() {
     for token in ["&wo", "*wo", "+Exi", "@wo", "~wo", "#fi"] {
         let level_2 = format!("{LEVEL_2}{token}");
         let expected = trailing_field(&level_2, token)
             .unwrap_or_else(|| panic!("{level_2:?} completes"));
-        for raw in [format!("{LEVEL_3}{token}"), format!("{LEVEL_4}{token}")] {
+        for prefix in [LEVEL_3, LEVEL_4, NOTES_3] {
+            let raw = format!("{prefix}{token}");
             assert_eq!(
                 trailing_field(&raw, token).as_ref(),
                 Some(&expected),
@@ -108,9 +116,9 @@ fn refused_deep_lines_stay_inert() {
     for raw in [
         "Task\n- note\n    - deep +abc",
         "Task\n- note\n    - deep &wo",
-        "Task\n- note\n  - sub\n    - deep @wo",
+        "Task\n- note\n  - sub\n        - jump @wo",
         "Task\n- [ ] r1\n      - jump *wo",
-        "@work\n- Task A\n  - note\n    - deep ~wo",
+        "@work\n- Task A\n  - note\n      - jump ~wo",
     ] {
         assert_eq!(field(raw, raw.len()), None, "{raw:?}");
         let draft = split_capture_draft(raw);
@@ -146,7 +154,7 @@ fn parent_selectors_read_admitted_deep_lines() {
 
 #[test]
 fn typing_aliases_and_separator_toggles_work_on_deep_lines() {
-    for prefix in [LEVEL_2, LEVEL_3, LEVEL_4] {
+    for prefix in [LEVEL_2, LEVEL_3, LEVEL_4, NOTES_3] {
         let raw = format!("{prefix},");
         let rewrite = rewrite_draft(&raw, Some(raw.len()));
         assert_alias_applied(&raw, &rewrite);
@@ -185,6 +193,8 @@ fn leading_markers_on_deep_lines_read_like_level_two() {
             "@work T\n- [ ] r1\n  - [ ] r2\n    - #fix deep",
             SpanKind::TaskType,
         ),
+        ("@work T\n- n1\n  - n2\n    - #fix deep", SpanKind::TaskType),
+        ("@work T\n- n1\n  - n2\n    - %c deep", SpanKind::Directive),
         ("@work T\n- [ ] r1\n  - %c deep", SpanKind::Directive),
         (
             "@work T\n- [ ] r1\n  - [ ] r2\n    - %c deep",
@@ -199,5 +209,20 @@ fn leading_markers_on_deep_lines_read_like_level_two() {
             Some("deep"),
             "{raw:?}"
         );
+    }
+}
+
+#[test]
+fn a_project_row_after_a_deep_one_still_picks_its_id() {
+    for suffix in [" ^", " :"] {
+        let level_2 = format!("@work^ship@ Ship\n- Row\n  - a\n- Next{suffix}");
+        let expected = field(&level_2, level_2.len())
+            .unwrap_or_else(|| panic!("{level_2:?} completes"));
+        let deep =
+            format!("@work^ship@ Ship\n- Row\n  - a\n    - b\n- Next{suffix}");
+        let found = field(&deep, deep.len())
+            .unwrap_or_else(|| panic!("{deep:?} completes"));
+        assert_eq!(found.context, expected.context, "{deep:?}");
+        assert_eq!(found.query, expected.query, "{deep:?}");
     }
 }

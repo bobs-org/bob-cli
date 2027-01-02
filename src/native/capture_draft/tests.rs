@@ -43,8 +43,8 @@ fn original_metadata_and_non_authored_subtrees_are_absent() {
         "- [ ] #task Next\n",
     );
     let result = draft(source).unwrap();
-    assert_eq!(result.text,"Fix the parser\n- Keep this wrapped line\n  - Checklist\n  - deep\n- 2026-12-30: prose");
-    assert_eq!(result.raised, 1);
+    assert_eq!(result.text,"Fix the parser\n- Keep this wrapped line\n  - Checklist\n    - deep\n- 2026-12-30: prose");
+    assert_eq!(result.raised, 0);
     let counts: std::collections::BTreeMap<_, _> =
         serde_json::to_value(&result.left_out)
             .unwrap()
@@ -104,7 +104,7 @@ fn links_and_code_remain_literal() {
 }
 
 #[test]
-fn deep_requirements_keep_two_more_note_levels() {
+fn only_requirements_past_sixteen_pull_their_notes_up() {
     let mut buffer = "- [ ] #task Deep".to_string();
     for depth in 1..=17 {
         buffer
@@ -120,7 +120,16 @@ fn deep_requirements_keep_two_more_note_levels() {
     assert_eq!(lines[17], format!("{}- [ ] level 17", "  ".repeat(15)));
     assert_eq!(lines[18], format!("{}- note 18", "  ".repeat(16)));
     assert_eq!(lines[19], format!("{}- note 19", "  ".repeat(17)));
-    assert_eq!(lines[20], format!("{}- note 20", "  ".repeat(17)));
+    assert_eq!(lines[20], format!("{}- note 20", "  ".repeat(18)));
+}
+
+#[test]
+fn four_note_levels_copy_as_they_are() {
+    let result =
+        draft("- [ ] #task T\n\t- a\n\t\t- b\n\t\t\t- c\n\t\t\t\t- d\n\t- e")
+            .unwrap();
+    assert_eq!(result.text, "T\n- a\n  - b\n    - c\n      - d\n- e");
+    assert_eq!(result.raised, 0);
 }
 
 #[test]

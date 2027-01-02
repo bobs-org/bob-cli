@@ -97,18 +97,13 @@ fn refusals_report_the_shared_codes_and_copy() {
 }
 
 #[test]
-fn a_third_level_note_keeps_invalid_child_line_with_the_requirement_hint() {
+fn a_skipped_level_is_invalid_child_line_and_says_how_to_fix_it() {
     let (_temp, vault) = vault();
-    let json = refusal(
-        &vault,
-        &["--dry-run"],
-        "Fix\n- note\n  - nested\n    - deep",
-    );
+    let json = refusal(&vault, &["--dry-run"], "Fix\n- note\n    - jump");
     assert_eq!(json["code"], "invalid_child_line", "{json}");
-    assert!(
-        json["error"].as_str().unwrap_or_default().ends_with(
-            "deeper bullets nest only beneath a requirement (`- [ ] …`)"
-        ),
+    assert_eq!(
+        json["error"],
+        "capture item 1 starting on line 1: capture line 3 skips a level; indent it at most two spaces past the bullet above it",
         "{json}"
     );
 }
@@ -164,12 +159,15 @@ fn dry_run_and_capture_parse_agree_on_codes_and_depths() {
         "Fix\n- note\n  - [ ] bad",
         "Fix\n- [x] done",
         "Fix\n- NOTES\n  - [ ] bad",
-        "Fix\n- note\n  - nested\n    - deep",
+        "Fix\n- note\n  - nested\n    - [ ] deep",
+        "Fix\n- **NOTES**\n  - nested\n    - [ ] deep",
+        "Fix\n- note\n    - jump",
+        "Fix\n- note\n    - %c",
         "Fix\n- [ ] a\n      - jump",
         "@work+ex#notes\n- [ ] bad",
         "@work+ex Call Morgan\n- [ ] bad",
         "@work+ex [x] done",
-        "@work\n- Task A\n  - note\n    - deep",
+        "@work\n- Task A\n  - note\n      - jump",
     ] {
         let json = refusal(&vault, &["--dry-run"], draft);
         let parsed = parse(draft);

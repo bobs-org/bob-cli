@@ -2828,8 +2828,7 @@ fn completion_field_in_view(
     let scan_line = if leading {
         line
     } else {
-        // Deeper lines complete only where the parsers admit them:
-        // beneath a requirement chain, exactly like a level-2 line.
+        // Nested lines complete at every level the parsers admit.
         let authored = (*admitted.get(line_index)?)?.authored;
         if cursor < authored.body_start {
             return None;
@@ -3421,18 +3420,19 @@ fn project_task_owner_index(
     item: &CaptureItem<'_>,
     line_index: usize,
 ) -> Option<usize> {
+    let admitted = super::req_bullets::admitted_authored_lines(item);
     let mut owner = None;
     for (index, line) in
         item.lines.iter().enumerate().take(line_index + 1).skip(1)
     {
-        match classify_authored_line_capped(line.raw, TWO_LEVEL_CAP) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
-            AuthoredLineClass::Invalid => return None,
-            AuthoredLineClass::Item(authored) => match authored.depth {
-                AuthoredDepth::FIRST => owner = Some(index),
-                AuthoredDepth::NESTED if owner.is_some() => {}
-                _ => return None,
-            },
+        match admitted[index] {
+            Some(line) if line.authored.depth.is_first() => {
+                owner = Some(index);
+            }
+            Some(_) if owner.is_some() => {}
+            None if classify_authored_line(line.raw)
+                == AuthoredLineClass::EmptyOrPlaceholder => {}
+            _ => return None,
         }
     }
     owner
@@ -3449,9 +3449,7 @@ fn task_bullet_line<'a>(
     if item.list.is_some() && line_index == 0 {
         return Some(raw);
     }
-    let AuthoredLineClass::Item(authored) =
-        classify_authored_line_capped(raw, TWO_LEVEL_CAP)
-    else {
+    let AuthoredLineClass::Item(authored) = classify_authored_line(raw) else {
         return None;
     };
     Some(RawLine {

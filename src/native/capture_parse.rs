@@ -492,7 +492,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 69` for the capture-language revision while \
+Success JSON reports `grammar: 70` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -509,7 +509,9 @@ beneath a task's first line as equal to the inline tail (and attaches a \
 `Make recipe line` rewrite to a refused child `- %sase: …` bullet). Grammar 67 \
 accepts `0` as an `x=` block count (`x=question0`). Grammar 68 accepts \
 `- record:: no` beneath a `!note:block-id` question. Grammar 69 treats `auto` in `%sase:auto` or a draft \
-`sase @auto` fence as a `sase_machine` span without a hue. \
+`sase @auto` fence as a `sase_machine` span without a hue. Grammar 70 lets \
+note bullets nest as deep as they are indented, each at most one level below \
+the bullet above it. \
 SASE payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
 mapping for marker offsets, structural indentation, and line endings; the `%sase:`, `%sase!`, \
@@ -523,7 +525,7 @@ empty task-item start, `.` types `@`, `/` types `#`, and `\\` types `%`. An admi
 under a task or requirement) reports a `req_marker` span with its \
 requirement `depth`; refused positions report `req_in_drawer`, \
 `req_parent`, `req_state`, or `req_depth` on the bullet's line, and \
-`sub_bullet_depths` can exceed 2 beneath requirements. Gmail URLs add `gmail_url` spans with offline \
+`sub_bullet_depths` gives each bullet's level, 1 and up. Gmail URLs add `gmail_url` spans with offline \
 `gmail: {verdict, date_hint?}`, decoded thread `key`, and saved-label `title`. \
 Configured `capture.route_scopes` digits report a `route_scope` span with the \
 digit in `key` and the kind in `title`, plus `needs: [\"route\"]`; submitting \
@@ -6646,7 +6648,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 69);
+        assert_eq!(value["grammar"], 70);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6720,7 +6722,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 69);
+        assert_eq!(value["grammar"], 70);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7579,7 +7581,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 69);
+        assert_eq!(value["grammar"], 70);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

@@ -1,13 +1,13 @@
-//! Requirement bullets: the shared position resolver, the lexical level
-//! gate, and both parsers (`bob capture` items and `capture-parse`).
+//! Requirement bullets: the shared position resolver, the level gate, and both parsers (`bob capture` items and `capture-parse`).
 
 use super::super::line::{
     empty_child_after_markers_error, invalid_child_line_error,
+    malformed_child_line_error, orphaned_nested_bullet_error,
+    skipped_level_error,
 };
 use super::super::req_bullets::{
-    checkbox_range, code_for_message, invalid_child_line_message,
-    is_deep_placeholder_row, resolve, LevelGate, ReqBullet, ReqHost, ReqRole,
-    FREE_LEVELS, LIST_FREE_LEVELS,
+    checkbox_range, code_for_message, resolve, LevelGate, ReqBullet, ReqHost,
+    ReqRole,
 };
 use super::*;
 use crate::native::task_reqs::copy;
@@ -38,7 +38,7 @@ fn header(level: u8) -> ReqBullet {
 }
 
 fn roles(host: ReqHost, bullets: &[ReqBullet]) -> Vec<ReqRole> {
-    resolve(host, None, FREE_LEVELS, bullets).roles
+    resolve(host, None, bullets).roles
 }
 
 fn codes_for(
@@ -46,7 +46,7 @@ fn codes_for(
     item_mark: Option<char>,
     bullets: &[ReqBullet],
 ) -> Vec<(Option<usize>, &'static str)> {
-    resolve(host, item_mark, FREE_LEVELS, bullets)
+    resolve(host, item_mark, bullets)
         .refusals
         .iter()
         .map(|refusal| (refusal.bullet, refusal.code))
@@ -127,8 +127,7 @@ fn a_checkbox_under_a_note_is_req_parent() {
 #[test]
 fn the_same_line_form_makes_the_item_line_a_requirement() {
     let bullets = [req(1), note(1), req(2), note(2)];
-    let resolution =
-        resolve(ReqHost::SameLineReq, Some(' '), FREE_LEVELS, &bullets);
+    let resolution = resolve(ReqHost::SameLineReq, Some(' '), &bullets);
     assert_eq!(resolution.item_line, Some(1));
     assert_eq!(
         resolution.roles,
@@ -144,8 +143,7 @@ fn the_same_line_form_makes_the_item_line_a_requirement() {
 #[test]
 fn a_pre_checked_same_line_item_is_req_state_and_silences_its_bullets() {
     let bullets = [req(1), bullet(1, Some('x'))];
-    let resolution =
-        resolve(ReqHost::SameLineReq, Some('x'), FREE_LEVELS, &bullets);
+    let resolution = resolve(ReqHost::SameLineReq, Some('x'), &bullets);
     assert_eq!(resolution.item_line, None);
     assert_eq!(resolution.roles, vec![ReqRole::Refused, ReqRole::Refused]);
     assert_eq!(
@@ -214,20 +212,20 @@ fn project_notes_keep_rows_and_take_requirements_under_task_rows() {
 }
 
 #[test]
-fn ineligible_hosts_keep_checkboxes_as_notes_and_refuse_a_third_level() {
-    let bullets = [req(1), req(2), req(3)];
-    let resolution = resolve(ReqHost::Ineligible, None, FREE_LEVELS, &bullets);
-    assert_eq!(
-        resolution.roles,
-        vec![ReqRole::Note, ReqRole::Note, ReqRole::Refused]
+fn ineligible_hosts_keep_checkboxes_as_notes_and_refuse_only_jumps() {
+    let resolution = resolve(
+        ReqHost::Ineligible,
+        None,
+        &[req(1), req(2), req(3), note(4)],
     );
+    assert_eq!(resolution.roles, vec![ReqRole::Note; 4]);
+    assert!(resolution.refusals.is_empty(), "{:?}", resolution.refusals);
+
+    let resolution = resolve(ReqHost::Ineligible, None, &[req(1), note(3)]);
+    assert_eq!(resolution.roles, vec![ReqRole::Note, ReqRole::Refused]);
     assert_eq!(resolution.refusals.len(), 1);
     assert_eq!(resolution.refusals[0].code, "invalid_child_line");
-    assert_eq!(
-        resolution.refusals[0].message,
-        invalid_child_line_error(4),
-        "ineligible hosts keep today's copy"
-    );
+    assert_eq!(resolution.refusals[0].message, skipped_level_error(4));
 }
 
 // ---------------------------------------------------------------------------
@@ -235,42 +233,72 @@ fn ineligible_hosts_keep_checkboxes_as_notes_and_refuse_a_third_level() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_requirement_note_keeps_exactly_one_nested_note_level() {
-    let bullets = [req(1), note(2), note(3), note(4)];
+fn notes_nest_at_any_depth_under_every_host() {
+    for host in [
+        ReqHost::NewTask,
+        ReqHost::ExistingTask,
+        ReqHost::SameLineReq,
+        ReqHost::SingleNote,
+        ReqHost::Drawer,
+        ReqHost::ProjectNote,
+        ReqHost::Ineligible,
+    ] {
+        let chain: Vec<ReqBullet> = (1..=6).map(note).collect();
+        let resolution = resolve(host, None, &chain);
+        assert!(
+            resolution.refusals.is_empty(),
+            "{host:?}: {:?}",
+            resolution.refusals
+        );
+    }
     assert_eq!(
-        roles(ReqHost::NewTask, &bullets),
-        vec![depth(1), ReqRole::Note, ReqRole::Note, ReqRole::Refused]
+        roles(ReqHost::NewTask, &[req(1), note(2), note(3), note(4)]),
+        vec![depth(1), ReqRole::Note, ReqRole::Note, ReqRole::Note]
     );
-    let resolution = resolve(ReqHost::NewTask, None, FREE_LEVELS, &bullets);
-    assert_eq!(resolution.refusals[0].code, "invalid_child_line");
     assert_eq!(
-        resolution.refusals[0].message,
-        invalid_child_line_message(bullets[3].line_number, true)
+        roles(ReqHost::NewTask, &[header(1), note(2), note(3), note(4)]),
+        vec![
+            ReqRole::DrawerHeader,
+            ReqRole::DrawerEntry,
+            ReqRole::DrawerEntry,
+            ReqRole::DrawerEntry
+        ]
     );
 }
 
 #[test]
-fn a_third_level_under_plain_notes_and_level_jumps_stay_invalid() {
-    for bullets in [
-        vec![note(1), note(2), note(3)],
-        vec![req(1), req(3)],
-        vec![note(1), req(2), req(3)],
+fn a_deep_checkbox_gets_its_real_reason() {
+    assert_eq!(
+        codes_for(ReqHost::NewTask, None, &[note(1), note(2), req(3)]),
+        vec![(Some(2), "req_parent")]
+    );
+    assert_eq!(
+        codes_for(ReqHost::NewTask, None, &[header(1), note(2), req(3)]),
+        vec![(Some(2), "req_in_drawer")]
+    );
+    assert_eq!(
+        codes_for(ReqHost::NewTask, None, &[req(1), note(2), note(3), req(4)]),
+        vec![(Some(3), "req_parent")]
+    );
+}
+
+#[test]
+fn level_jumps_stay_invalid() {
+    for (bullets, index) in [
+        (vec![req(1), req(3)], 1),
+        (vec![note(1), note(3)], 1),
+        // A dedent lowers the limit again.
+        (vec![note(1), note(2), note(3), note(1), note(3)], 4),
     ] {
-        let found = codes_for(ReqHost::NewTask, None, &bullets);
-        assert!(
-            found.iter().any(|(_, code)| *code == "invalid_child_line")
-                || found.iter().any(|(_, code)| *code == "req_parent"),
-            "{bullets:?}: {found:?}"
+        let resolution = resolve(ReqHost::NewTask, None, &bullets);
+        assert_eq!(resolution.refusals.len(), 1, "{bullets:?}");
+        assert_eq!(resolution.refusals[0].bullet, Some(index), "{bullets:?}");
+        assert_eq!(resolution.refusals[0].code, "invalid_child_line");
+        assert_eq!(
+            resolution.refusals[0].message,
+            skipped_level_error(bullets[index].line_number)
         );
     }
-    assert_eq!(
-        codes_for(ReqHost::NewTask, None, &[note(1), note(2), note(3)]),
-        vec![(Some(2), "invalid_child_line")]
-    );
-    assert_eq!(
-        codes_for(ReqHost::NewTask, None, &[req(1), req(3)]),
-        vec![(Some(1), "invalid_child_line")]
-    );
     // The refused `req_parent` bullet's subtree reports nothing further.
     assert_eq!(
         codes_for(ReqHost::NewTask, None, &[note(1), req(2), req(3)]),
@@ -322,33 +350,13 @@ fn an_empty_requirement_is_a_placeholder_unless_it_has_children() {
         ..req(1)
     };
     let bullets = [empty, note(1)];
-    let resolution = resolve(ReqHost::NewTask, None, FREE_LEVELS, &bullets);
+    let resolution = resolve(ReqHost::NewTask, None, &bullets);
     assert!(resolution.refusals.is_empty());
     assert!(resolution.is_placeholder(&bullets, 0));
     let bullets = [empty, note(2)];
-    let resolution = resolve(ReqHost::NewTask, None, FREE_LEVELS, &bullets);
+    let resolution = resolve(ReqHost::NewTask, None, &bullets);
     assert_eq!(resolution.refusals[0].code, "empty_child_after_markers");
     assert!(!resolution.is_placeholder(&bullets, 0));
-}
-
-#[test]
-fn list_levels_count_after_the_shift() {
-    // After the shift, a list bullet's first nested level is free; a
-    // second only nests beneath a requirement chain.
-    let resolution = resolve(
-        ReqHost::NewTask,
-        None,
-        LIST_FREE_LEVELS,
-        &[note(1), note(2)],
-    );
-    assert_eq!(resolution.refusals[0].code, "invalid_child_line");
-    let resolution = resolve(
-        ReqHost::NewTask,
-        None,
-        LIST_FREE_LEVELS,
-        &[req(1), note(2), note(3), req(2)],
-    );
-    assert!(resolution.refusals.is_empty(), "{:?}", resolution.refusals);
 }
 
 #[test]
@@ -429,44 +437,36 @@ fn hosts_map_from_kinds_and_modes_alike() {
 }
 
 #[test]
-fn the_level_gate_lets_deeper_lines_through_only_under_checkbox_chains() {
-    let mut gate = LevelGate::new(FREE_LEVELS);
+fn the_level_gate_admits_one_level_past_the_last_row() {
+    let mut gate = LevelGate::default();
     assert!(gate.admits(1));
-    gate.push(1, true);
+    assert!(!gate.admits(2), "nothing above it");
+    gate.push(1);
     assert!(gate.admits(2));
-    gate.push(2, false);
-    assert!(gate.admits(3), "a note whose parent is a checkbox");
-    gate.push(3, false);
-    assert!(!gate.admits(4), "a note of a note");
-    assert!(!gate.admits(5), "a jump");
-    gate.push(1, false);
-    gate.push(2, false);
-    assert!(!gate.admits(3));
+    assert!(!gate.admits(3), "a jump");
+    gate.push(2);
+    gate.push(3);
+    assert!(gate.admits(4));
+    gate.push(1);
+    assert!(gate.admits(2));
+    assert!(!gate.admits(3), "a dedent lowers the limit");
 }
 
 #[test]
-fn spans_codes_and_placeholder_rows() {
+fn spans_and_codes() {
     assert_eq!(checkbox_range("[ ] text", 10), Some((10, 14)));
     assert_eq!(checkbox_range("[x]\ttext", 0), Some((0, 4)));
     assert_eq!(checkbox_range("[ ]", 5), Some((5, 8)));
     assert_eq!(checkbox_range("[link] text", 0), None);
     assert_eq!(checkbox_range("[[x]] text", 0), None);
-    assert!(is_deep_placeholder_row("    - "));
-    assert!(is_deep_placeholder_row("      -"));
-    assert!(!is_deep_placeholder_row("  - "));
-    assert!(!is_deep_placeholder_row("     - "));
     assert_eq!(code_for_message(copy::REQ_IN_DRAWER), Some("req_in_drawer"));
     assert_eq!(code_for_message(copy::REQ_PARENT), Some("req_parent"));
     assert_eq!(code_for_message(copy::REQ_STATE), Some("req_state"));
     assert_eq!(code_for_message(copy::REQ_DEPTH), Some("req_depth"));
-    assert_eq!(
-        code_for_message(&invalid_child_line_message(4, true)),
-        Some("invalid_child_line")
-    );
-    assert_eq!(
-        code_for_message(&invalid_child_line_message(4, false)),
-        None
-    );
+    for message in [skipped_level_error(4), malformed_child_line_error(4)] {
+        assert_eq!(code_for_message(&message), Some("invalid_child_line"));
+    }
+    assert_eq!(code_for_message(&invalid_child_line_error(4)), None);
 }
 
 // ---------------------------------------------------------------------------
@@ -600,15 +600,81 @@ fn the_depth_bound_holds_at_sixteen_and_refuses_seventeen() {
 }
 
 #[test]
-fn the_level_jump_and_a_third_level_note_keep_invalid_child_line() {
+fn both_parsers_refuse_a_skipped_level_alike() {
     for (raw, line) in [
         ("Fix\n- [ ] a\n      - jump", 3),
-        ("Fix\n- note\n  - nested\n    - deep", 4),
+        // After a dedent.
+        ("Fix\n- a\n  - b\n    - c\n- d\n    - jump", 6),
+        // A placeholder is no parent.
+        ("Fix\n- a\n  - \n    - jump", 4),
+        // So is a row that holds only a relationship.
+        ("Fix @work\n- a\n  - &work:ex\n    - jump", 4),
+        // A list bullet is the item line, so its children start one up.
+        ("@work\n- task\n    - jump", 3),
+        ("@work\n- task\n  - a\n      - jump", 4),
+        // `%c` slots pass through the gate too.
+        ("Fix\n- a\n    - %c", 3),
+        ("@work\n- task\n  - a\n      - %c", 4),
     ] {
-        let error = execute(raw).expect_err(raw);
-        assert_eq!(error, invalid_child_line_message(line, true), "{raw:?}");
-        assert_eq!(codes(&editor(raw)), vec!["invalid_child_line"], "{raw:?}");
+        let error = execute_draft(raw).expect_err(raw);
+        assert!(
+            error.ends_with(&skipped_level_error(line)),
+            "{raw:?}: {error}"
+        );
+        let parsed = editor(raw);
+        assert_eq!(codes(&parsed), vec!["invalid_child_line"], "{raw:?}");
+        assert_eq!(
+            parsed.diagnostics[0].message,
+            skipped_level_error(line),
+            "{raw:?}"
+        );
     }
+}
+
+#[test]
+fn a_level_three_row_with_nothing_above_it_is_an_orphan() {
+    for (raw, line) in [
+        ("Fix\n    - orphan", 2),
+        ("Fix\n    - orphan\n- later", 2),
+        ("@work\n    - orphan", 2),
+        ("@work\n  - orphan", 2),
+    ] {
+        let error = execute_draft(raw).expect_err(raw);
+        assert!(
+            error.ends_with(&orphaned_nested_bullet_error(line)),
+            "{raw:?}: {error}"
+        );
+        assert_eq!(
+            codes(&editor(raw)),
+            vec!["orphaned_nested_bullet"],
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn a_placeholder_does_not_reset_the_level() {
+    let raw = "Fix\n- a\n  - b\n    - \n    - c\n- \n      - d";
+    let parsed = execute(raw).expect("placeholders are skipped");
+    assert_eq!(sub_bullet_depths(&parsed.sub_bullets), vec![1, 2, 3, 4]);
+    let parsed = editor(raw);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert_eq!(sub_bullet_depths(&parsed.sub_bullets), vec![1, 2, 3, 4]);
+}
+
+#[test]
+fn a_deep_clip_or_marker_row_is_never_dropped() {
+    let raw = "Task\n- a\n  - b\n    - %c";
+    let parsed = execute(raw).expect("a deep slot files");
+    assert!(parsed.sub_bullets.last().is_some_and(|bullet| bullet.slot));
+    assert!(editor(raw).diagnostics.is_empty());
+
+    let raw = "Task\n- a\n  - b\n    - %p1";
+    assert_eq!(
+        execute(raw).expect_err("a marker row"),
+        empty_child_after_markers_error(4)
+    );
+    assert_eq!(codes(&editor(raw)), vec!["empty_child_after_markers"]);
 }
 
 #[test]
@@ -677,13 +743,13 @@ fn task_list_bullets_count_levels_after_the_shift() {
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     assert_eq!(marker_depths(&parsed).len(), 2);
 
-    // A plain note's nested note still refuses after the shift.
-    let raw = "@work\n- Task A\n  - note\n    - deep";
-    let error = execute_draft(raw).expect_err("note chain");
-    assert!(
-        error.ends_with(&invalid_child_line_message(4, true)),
-        "{error}"
+    let raw = "@work\n- Task A\n  - note\n    - deep\n      - deeper";
+    let draft = execute_draft(raw).expect("note chain");
+    assert_eq!(
+        sub_bullet_depths(&draft.items[0].parsed.sub_bullets),
+        vec![1, 2, 3]
     );
+    assert!(editor(raw).diagnostics.is_empty());
 }
 
 #[test]
@@ -703,29 +769,40 @@ fn sealed_project_notes_take_requirements_under_task_rows() {
     assert_eq!(marker_depths(&editor).len(), 2);
 
     let raw = "@work^ship@ Ship it\n- Row one\n  - plain\n    - deep";
-    assert_eq!(
-        execute(raw).expect_err("row note chain"),
-        invalid_child_line_message(4, true)
-    );
+    let parsed = execute(raw).expect("row note chain");
+    assert_eq!(sub_bullet_depths(&parsed.sub_bullets), vec![1, 2, 3]);
 }
 
 #[test]
-fn ineligible_items_keep_todays_checkbox_and_level_rules() {
-    // A Pomodoro note keeps checkbox bullets as plain text and refuses a
-    // third level with today's copy.
-    let raw = "%n Standup\n- [ ] a\n  - [ ] b\n    - [ ] c";
-    let error = execute(raw).expect_err("third level");
-    assert_eq!(error, invalid_child_line_error(4));
+fn ineligible_items_keep_checkboxes_as_text_at_every_level() {
+    let raw = "Standup %n\n- [ ] a\n  - [ ] b\n    - [ ] c";
+    let parsed = execute(raw).expect("Pomodoro note");
+    assert_eq!(sub_bullet_depths(&parsed.sub_bullets), vec![1, 2, 3]);
+    assert_eq!(parsed.sub_bullets[2].body, "[ ] c");
     let parsed = editor(raw);
     assert!(!span_kinds(&parsed).contains(&SpanKind::ReqMarker));
-    assert!(
-        parsed
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message == invalid_child_line_error(4)),
-        "{:?}",
-        parsed.diagnostics
-    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+#[test]
+fn hosts_that_give_levels_a_meaning_keep_their_depth_and_text() {
+    for raw in [
+        "x\n- did it\n  - how\n    - deep",
+        "x\n- did it\n  - how\n    - #fix",
+        "x=\n- did it\n  - how\n    - deep",
+        "@nb\n- #Git\n  - note\n    - deep",
+    ] {
+        let parsed = editor(raw);
+        assert!(!parsed.diagnostics.is_empty(), "{raw:?}");
+        let error = execute_draft(raw).expect_err(raw);
+        assert!(!error.contains("skips a level"), "{raw:?}: {error}");
+        for diagnostic in &parsed.diagnostics {
+            assert!(
+                !diagnostic.message.contains("skips a level"),
+                "{raw:?}: {diagnostic:?}"
+            );
+        }
+    }
 }
 
 #[test]

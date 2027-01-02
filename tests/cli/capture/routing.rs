@@ -607,7 +607,7 @@ fn capture_rejects_stdin_continuation_text_that_is_not_a_bullet() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr).trim(),
-        "bob capture: capture item 1 starting on line 1: capture line 2 must be a column-zero bullet or a two-space nested bullet using \"-\", \"*\", or \"+\" followed by a space or tab, or be left blank"
+        "bob capture: capture item 1 starting on line 1: capture line 2 must be a bullet using \"-\", \"*\", or \"+\" followed by a space or tab, indented two spaces per level, or be left blank"
     );
     assert!(!vault.join("work.md").exists());
 }

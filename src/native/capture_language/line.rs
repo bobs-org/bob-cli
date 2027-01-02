@@ -287,6 +287,36 @@ tab, or be left blank"
     )
 }
 
+/// The end of [`malformed_child_line_error`], which
+/// `req_bullets::code_for_message` recognizes.
+const MALFORMED_CHILD_LINE_TAIL: &str = "must be a bullet using \"-\", \"*\", \
+or \"+\" followed by a space or tab, indented two spaces per level, or be left \
+blank";
+
+/// The end of [`skipped_level_error`], which
+/// `req_bullets::code_for_message` recognizes.
+const SKIPPED_LEVEL_TAIL: &str =
+    "skips a level; indent it at most two spaces past the bullet above it";
+
+/// A continuation line that is no bullet at any level, under a host whose
+/// bullets nest freely. [`invalid_child_line_error`] is the sentence of the
+/// hosts that stop at two levels.
+pub(super) fn malformed_child_line_error(line_number: usize) -> String {
+    format!("capture line {line_number} {MALFORMED_CHILD_LINE_TAIL}")
+}
+
+/// A bullet more than one level below the bullet above it.
+pub(super) fn skipped_level_error(line_number: usize) -> String {
+    format!("capture line {line_number} {SKIPPED_LEVEL_TAIL}")
+}
+
+/// Whether `message` is one of the two free-nesting `invalid_child_line`
+/// sentences, possibly behind an item prefix.
+pub(super) fn is_free_nesting_child_line_error(message: &str) -> bool {
+    message.ends_with(SKIPPED_LEVEL_TAIL)
+        || message.ends_with(MALFORMED_CHILD_LINE_TAIL)
+}
+
 pub(super) fn empty_child_after_markers_error(line_number: usize) -> String {
     format!(
         "capture line {line_number} has no text left after its capture \

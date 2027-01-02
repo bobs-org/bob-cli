@@ -13,7 +13,7 @@ use crate::native::{
     agents::links::strip_agent_links,
     capture::{line_spans, list_item_body},
     capture_drawers::{drawer_body_title, drawer_header_body, drawer_key},
-    capture_language::{normalize_task_text, req_bullets::FREE_LEVELS},
+    capture_language::{normalize_task_text, AuthoredDepth},
     collect_done::{trailing_block_id_in_line, vault_relative_link_target},
     config,
     note_stamp::strip_note_stamp,
@@ -294,7 +294,7 @@ pub(super) fn read(
         } else {
             (
                 (source.rows[parent].depth + 1)
-                    .min(req_depth + usize::from(FREE_LEVELS)),
+                    .min(usize::from(AuthoredDepth::MAX_LEVEL)),
                 req_depth,
             )
         };

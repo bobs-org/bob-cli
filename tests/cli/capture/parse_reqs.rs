@@ -1,6 +1,6 @@
 //! `bob capture-parse` requirement bullets: `req_marker` spans with a
 //! depth, the shared refusal codes on each bullet's line, and authored
-//! levels past two beneath requirement chains.
+//! levels past two.
 
 use crate::support::*;
 
@@ -60,7 +60,7 @@ fn at(text: &str, needle: &str) -> u64 {
 fn nested_requirements_report_req_marker_spans_with_depths() {
     let text = "Fix export\n- [ ] Handles CRLF\n  - [ ] Windows\n    - [ ] Mixed files\n      - seen in March\n        - twice\n- see the ticket";
     let value = parse(text);
-    assert_eq!(value["grammar"], 69, "{value}");
+    assert_eq!(value["grammar"], 70, "{value}");
     assert_eq!(value["mode"], "task", "{value}");
     assert!(diagnostics(&value).is_empty(), "{value}");
     let first = at(text, "[ ] Handles");
@@ -103,9 +103,19 @@ fn each_refusal_reports_its_code_on_the_bullets_whole_line() {
         ("@work+ex#notes\n- [ ] bad", "req_in_drawer", "- [ ] bad"),
         ("@work+ex Call Morgan\n- [ ] bad", "req_parent", "- [ ] bad"),
         (
-            "Fix\n- note\n  - nested\n    - deep",
+            "Fix\n- note\n  - nested\n    - [ ] deep",
+            "req_parent",
+            "    - [ ] deep",
+        ),
+        (
+            "Fix\n- **NOTES**\n  - nested\n    - [ ] deep",
+            "req_in_drawer",
+            "    - [ ] deep",
+        ),
+        (
+            "Fix\n- note\n    - jump",
             "invalid_child_line",
-            "    - deep",
+            "    - jump",
         ),
     ] {
         let value = parse(text);
@@ -193,11 +203,11 @@ fn task_lists_count_levels_after_the_shift() {
     );
 
     let value = parse("@work\n- Task A\n  - note\n    - deep");
-    let codes: Vec<String> = diagnostics(&value)
-        .into_iter()
-        .map(|(code, ..)| code)
-        .collect();
-    assert_eq!(codes, vec!["invalid_child_line"], "{value}");
+    assert!(diagnostics(&value).is_empty(), "{value}");
+    assert_eq!(
+        value["items"][0]["sub_bullet_depths"],
+        serde_json::json!([1, 2])
+    );
 }
 
 #[test]

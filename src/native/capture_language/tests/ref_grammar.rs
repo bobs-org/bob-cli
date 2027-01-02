@@ -340,7 +340,7 @@ fn url_list_requires_every_line() {
     let raw = "https://a.example/1\nnot a url";
     assert_eq!(split_capture_draft(raw).items.len(), 1);
     let error = draft_routing(raw, None).expect_err("child line is invalid");
-    assert!(error.contains("column-zero bullet"), "{error}");
+    assert!(error.contains("must be a bullet using"), "{error}");
 
     // A lone URL is one item, never a list.
     assert_eq!(split_capture_draft("https://a.example/1").items.len(), 1);

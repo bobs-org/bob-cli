@@ -1,4 +1,4 @@
-//! Requirement-chain lines at level 3 and deeper: `capture-complete`,
+//! Authored lines at level 3 and deeper: `capture-complete`,
 //! `capture-parse`, `capture-rewrite`, and `bob capture` read an admitted
 //! deep line exactly like a level-2 line, and refused deep lines stay
 //! inert.
@@ -215,8 +215,8 @@ fn refused_deep_lines_stay_inert() {
         let value = complete(&vault, raw);
         assert_eq!(value["context"], Value::Null, "{raw:?}: {value}");
     }
-    // `+abc` beneath a plain note keeps today's refusal: no picker and no
-    // task-selection error.
+    // `+abc` on a skipped level is refused for the level alone: no picker and
+    // no task-selection error.
     let raw = "Task\n- note\n    - deep +abc";
     let value = parse(raw);
     assert_eq!(value["needs"], serde_json::json!([]), "{value}");
@@ -245,10 +245,11 @@ fn refused_deep_lines_stay_inert() {
 }
 
 #[test]
-fn a_deep_marker_only_row_in_a_notes_list_is_still_refused() {
+fn a_deep_marker_only_row_in_a_notes_list_reads_like_level_two() {
     let temp = TempDir::new("bob-cli-capture-reqs-lexical-notes-list");
     let vault = vault(&temp);
-    let dry = dry_run(&vault, "@work#Tasks\n- [ ] a\n  - [ ] b\n    - #fix");
-    assert_eq!(dry["ok"], false, "{dry}");
-    assert_eq!(dry["code"], "invalid_child_line", "{dry}");
+    let shallow = dry_run(&vault, "@work#Ideas\n- a\n  - #fix");
+    let deep = dry_run(&vault, "@work#Ideas\n- a\n  - b\n    - #fix");
+    assert_eq!(deep["ok"], shallow["ok"], "{deep}\n{shallow}");
+    assert_eq!(deep["code"], shallow["code"], "{deep}\n{shallow}");
 }

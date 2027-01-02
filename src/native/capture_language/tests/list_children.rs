@@ -28,6 +28,10 @@ const TWINS: &[(&str, &str)] = &[
         "task one @work\n- [ ] r1 ",
     ),
     (
+        "@work\n- task one\n  - note\n    - deep ",
+        "task one @work\n- note\n  - deep ",
+    ),
+    (
         "@work\n- task one\n  - [ ] r1\n    - [ ] r2 ",
         "task one @work\n- [ ] r1\n  - [ ] r2 ",
     ),
@@ -318,9 +322,9 @@ fn real_orphans_still_get_nothing() {
         "@work\n  - note ",
         "@work\n  - a\n  - note ",
         "@work\n  - a\n  - note\n- task ",
-        // A jump past the list's free level.
+        // A skipped level.
         "@work\n- task one\n    - note ",
-        "@work\n- task one\n  - note\n    - deep ",
+        "@work\n- task one\n  - note\n      - jump ",
     ] {
         // The marker goes on the orphaned line, even with a bullet below.
         let (head, tail) = match raw.strip_suffix("\n- task ") {

@@ -82,16 +82,29 @@ fn capture_draft_human_output_separates_omissions_and_refuses_actions() {
     assert_success(&output);
     assert_eq!(
         stdout(&output),
-        "Pay \\$\n- Call Bob \\@work\n  - note\n  - deeper\n"
+        "Pay \\$\n- Call Bob \\@work\n  - note\n    - deeper\n"
     );
     assert!(stderr(&output).contains("1 dropped requirement"));
-    assert!(stderr(&output).contains("1 bullet moved up"));
+    assert!(!stderr(&output).contains("moved up"));
     let rows = preview(vault.path(), stdout(&output).trim());
     assert!(
         rows[0].starts_with("- [ ] #task Pay $ [created_at::"),
         "{rows:?}"
     );
     assert_eq!(rows[1].replace('\\', ""), "\t- Call Bob @work");
+    // Requirements stop at sixteen deep, so the seventeenth moves up.
+    let mut deep = String::from("- [ ] #task Deep");
+    for level in 1..=17 {
+        deep.push_str(&format!("\n{}- [ ] r{level}", "  ".repeat(level)));
+    }
+    let output = run_with_stdin(
+        bob_command()
+            .args(["capture-draft", "-l1", "-b"])
+            .arg(vault.path()),
+        &deep,
+    );
+    assert_success(&output);
+    assert!(stderr(&output).contains("1 bullet moved up"));
     let output = run_with_stdin(
         bob_command()
             .args(["capture-draft", "-l1", "-fjson", "-b"])

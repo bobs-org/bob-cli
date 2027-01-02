@@ -1974,14 +1974,14 @@ Prepare the launch review
 ```
 
 Within one capture item, every physical line after the first must be a
-first-level Markdown item at column zero or a nested Markdown item prefixed
-by exactly two ASCII spaces. At either level, `-`, `*`, or `+` must be
-followed by at least one space or tab. The source marker and separating
-whitespace are stripped, and each item is rendered with the canonical
-`- <body>` marker. First-level items render one indentation unit beneath the
-captured parent; nested items render two units beneath the parent and attach
-to the nearest preceding nonempty first-level authored item. The unit matches
-the target note's dominant tab-or-two-space child indentation, with a tab for
+Markdown bullet. A first-level bullet starts at column zero, and each level
+below it adds two ASCII spaces. **A bullet may sit at most one level below the
+bullet above it**, and levels go as deep as you indent them, up to 64. At every
+level, `-`, `*`, or `+` must be followed by at least one space or tab. The
+source marker and separating whitespace are stripped, and each item is rendered
+with the canonical `- <body>` marker. First-level items render one indentation
+unit beneath the captured parent, and each deeper level adds one more. The unit
+matches the target note's dominant tab-or-two-space child indentation, with a tab for
 a fresh note:
 
 ```markdown
@@ -1992,15 +1992,21 @@ a fresh note:
 		- Verify the links
 ```
 
-A marker with nothing after it (`- ` or `  - ` alone) is a harmless
+The rule holds wherever capture files notes: under new and existing tasks, in
+task lists, new project notes, `@route#section` notes, `%n` Pomodoro notes, and
+notebook notes. Records, Work Logs, question answers, `- #Section` groups, and
+notebook creation give each level a fixed meaning, so they keep their own depth.
+
+A marker with nothing after it (`- ` or `  - ` alone, at any depth) is a harmless
 placeholder and produces no child; this keeps interactive editors safe while
-a row is only half-typed. Placeholder rows do not clear the current
-first-level owner, so a later nested item still attaches to it. A true blank
+a row is only half-typed. A placeholder is no parent and does not clear the
+bullet above it, so a later nested item still attaches there. So is a row that
+holds only relationship modifiers. A true blank
 row ends the item and starts the next item at the following nonblank line.
-One-space, three-or-more-space, tabbed, wrapped, or ordinary continuation
-prose is a usage error naming the physical line number. A nonempty nested
-item before any first-level authored item is an `orphaned_nested_bullet`
-error, and an item that becomes empty only because its whole body was a
+A bullet that skips a level, and odd-space, tabbed, wrapped, or ordinary
+continuation prose, is an `invalid_child_line` usage error naming the physical
+line number. A nonempty nested item with no bullet above it is an
+`orphaned_nested_bullet` error, and an item that becomes empty only because its whole body was a
 capture marker is rejected the same way. Every recognized
 terminal `%s<N>`, `%p<N>`, `%...`, and `@route`/`@route#`/`@route^block-id`/
 `@route:block-id`/`@route+block-id`/`@route^block-id@`
@@ -2015,7 +2021,7 @@ route-bearing marker or run on another physical line remains a duplicate
 slot. Only the first physical line of an item accepts a leading target run;
 later lines compose trailing runs only. A `sub_bullet`
 capture (`@route+block-id`) nests the newly captured line under the selected
-existing task, then preserves both authored levels relative to that new line.
+existing task, then keeps the authored levels relative to that new line.
 
 Under a task, a first-level `- #future-work` is a drawer shortcut. Accepting a
 completion row inserts a whole-bold header, for example `- **Future Work**`,
@@ -2040,8 +2046,8 @@ with nested notes becomes a verbatim `## Future Work` section. On an existing
 
 A checkbox bullet (a body that starts with `[c]` followed by a space, a tab,
 or the end of the line) directly under a task or another requirement is a
-[task requirement](task-requirements.md). Requirement chains may nest past
-two levels; each deeper level adds two more spaces:
+[task requirement](task-requirements.md). Requirements nest like every other
+bullet:
 
 ```text
 Fix the export
@@ -2066,18 +2072,12 @@ Fix the export
 | New project note, under a task row | Requirement, depth 1 of that row | Note of that row |
 | New project note, under a section | `req_in_drawer` | Section entry |
 
-Levels 1 and 2 keep their existing rules. A deeper bullet is admitted only
-when its parent is a requirement, or a note whose own parent is a
-requirement, so a requirement's note keeps one nested note level. Any other
-third-level bullet, and a jump of more than one level, stays
-`invalid_child_line`; under a task the message adds that deeper bullets nest
-only beneath a requirement (`- [ ] …`). A task-list bullet counts levels after
-the list shift, so its notes gain no extra nesting. An admitted deeper line
-reads like a level-2 line: its markers, modifiers, `+query` picks, completion
-pickers, and typing aliases work as they do one level up. Every other item
-(notebook routes and lists, `@route` note lists, `@route#section` and
-`--section` bullets, records, close logs, Pomodoro starts and closes,
-transfers, merge-ins, and templates) keeps its existing checkbox and level
+These positions hold at every depth, so a checkbox under a note is `req_parent`
+at level 3 as it is at level 2. A deep line reads like a level-2 line: its
+markers, modifiers, `+query` picks, completion pickers, and typing aliases all
+work. Every other item (notebook routes and lists, `@route` note lists,
+`@route#section` and `--section` bullets, records, close logs, Pomodoro starts
+and closes, transfers, merge-ins, and templates) keeps its existing checkbox
 rules.
 
 Each checkbox is checked in order: its position (`req_in_drawer`, then
@@ -2089,15 +2089,14 @@ error diagnostic on the bullet's whole line. An empty `- [ ] ` with nothing
 nested is a harmless placeholder like a lone `- `: no diagnostic and no write
 (a note-less `@route+id` whose only bullets are placeholders reads like
 `@route+id` alone). An empty requirement with nested bullets is
-`empty_child_after_markers`. A deeper marker-only row (`    - `) under a
-task is a placeholder too.
+`empty_child_after_markers`.
 
 `bob capture-parse` marks each admitted requirement's checkbox with a
 `req_marker` span: the `[`, the mark, the `]`, and one following space or tab.
 The span never covers the bullet marker or the text, and its wire object adds
 `depth` (1 is a direct child of the task). Refused checkboxes get no span.
-`sub_bullet_depths` reports authored levels after any list shift and may
-exceed 2 beneath requirements. Admitted requirements on a new task, list
+`sub_bullet_depths` reports authored levels after any list shift.
+Admitted requirements on a new task, list
 task, Pomodoro-created task, or project-note row land in the reqs zone with
 their subtrees, checkbox kept. Loose notes of a new task that owns
 requirements file into `NOTES` (created only when a note lands). A new
@@ -2266,7 +2265,7 @@ byte-for-byte what the equivalent blank-line batch writes.
 | `- Call the bank :call-bank` | Next `[*]` task plus `[[dev#^call-bank]]` under the Pomodoro the task's type places in today's daily note |
 | `- Call the bank %s2 #fix :call-bank` | Trailing markers configure **this** task. A future `%s<N>` gives `[?]`, unlinked; a blocked destination project gives `[?]` + `#prj_is_blocked`, unlinked |
 | `- Deploy &dev:build` | `&`, `*`, `~`, `~~`, and `%c` work per task. A later bullet may name a task an earlier bullet creates, because items plan in order against staged content |
-| `  - detail` (nested) | A child of that task, one indentation unit beneath it |
+| `  - detail` (nested) | A child of that task, one indentation unit beneath it; deeper lines nest further |
 | `- [ ] Call the bank` | A leading open checkbox is dropped; the bullet becomes an open task |
 
 A bullet's nested lines open the same completion pickers as the child lines
@@ -10144,7 +10143,10 @@ or `Link`) and the headline for before the capture, after it, and a run with
 nothing left to do. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 69.
+`capture-parse` and `capture-complete` report grammar revision 70.
+Grammar 70 lets [note bullets](#authored-sub-bullets) nest as deep as they
+are indented, each at most one level below the bullet above it. Before, only
+requirement chains could pass two levels.
 Grammar 69 accepts [`%sase:auto`](#machine-menu) and `sase @auto` in draft
 fences. Bob reports the chosen machine and writes its name when saving.
 Grammar 68 adds the bullet `- record:: no` beneath a [question](questions.md#draft-decline), which closes it without a record; `record::no` was a plain detail there before. Grammar 67 accepts `0` as an `x=` block count, for a past session that [takes no time](#sessions-that-take-no-time). Grammar 66 admits a [SASE recipe line](#sase-recipes) — a line beneath a task's first line starting, after any indentation, with `%sase:` or exact `%sase!` — equal in parse, preview, and written bytes to the inline form. Typing `%sa`, picking the CAPTURE AS `%sase:` row, or chaining `auto_apply.lead` after `%o:a` now writes the recipe on its own indented line (`\n  %sase: ` or `\n  %sase:`); typing `%sa` alone on a line beneath a task indents it in place, and typing `- %sa` turns a child bullet into a recipe line. A bulleted child `- %sase: …` stays `invalid_sase_block` and carries a diagnostic rewrite (`Make recipe line`). Grammar 65 lets a trailing `^id` [name the requirement or nested note it ends](#naming-a-requirement-or-note) in every task draft. In a task list or a new project that was `misplaced_project_task_id`, and a lone `^` there asked for the task's ID instead of the row's. An ID the note or the draft already uses is refused as `block_id_in_use`, and task IDs that differ only by case are duplicates now. Grammar 64 parses every line as before, but `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes). Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
@@ -11907,7 +11909,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 69` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
+Success JSON includes top-level `grammar: 70` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -12441,7 +12443,7 @@ parse bodies for an editor's own preview, not rendered Markdown: they carry
 no target-selected indentation or `- ` marker, unlike `bob capture`'s own
 `sub_bullets` output field. When `sub_bullets` is present,
 `sub_bullet_depths` is an aligned optional array of authored levels (`1`,
-`2`, and deeper beneath [requirement](#requirement-bullets) chains), one per
+`2`, `3`, and so on), one per
 body, so version-tolerant clients can preserve hierarchy without a breaking
 schema change. Older clients may ignore the additive field; clients
 talking to an older `bob` that omits it should treat every body as depth `1`.
@@ -12624,10 +12626,10 @@ near-duplicates stay commit-time, because only the vault knows),
 `invalid_pomodoro_route`, `invalid_pomodoro_block_id`, `invalid_pomodoro_name`, `invalid_pomodoro_start` (a malformed `=<X>` suffix, one on a project-note `@` form, a whole-item start near miss such as `=3 more` or `=3x`, or a whole-item named-start near miss such as `=bugs=3`, `=deep work`, or `=3bugs more`, with the range on the extra text, child line, name, or token for overflow), `invalid_pomodoro_adjustment` (a zero magnitude, an overflow, or extra text/markers/child lines on an adjustment-first item), `invalid_pomodoro_shift` (a zero magnitude, an overflow, or extra text/markers/child lines on a shift-first item), `invalid_pomodoro_close` (a leading selection-shaped token with extra text/markers/child lines, a malformed task-number list, `#name=x…`, a project-note `=x`, or an `%s<N>`/`%p<N>`/`%` conflict on a close item, with the range on the extra text, child line, offending list part, `#name`, or conflicting marker), `invalid_pomodoro_link` (a near miss or conflict on a solo `@route:block-id…` / `^route:block-id…` item, such as extra text, authored children, terminal markers on a complete shape, or an operator-only first-line body after a link start; the operator-only case ranges the operators and teaches the glued `+` spelling for one `++[N]` token), `invalid_project_note_marker` (a project-note shape error: a misordered `@`, a `#name` without its `@` seal, text after the seal, or an `=` suffix), `retired_project_note_marker` (a `+` project-note spelling, teaching both `@`-sealed forms), `misplaced_project_task_id` (a task ID on the parent line, a ` :id` on a nested bullet, or a nested bullet that holds only an ID), `block_id_in_use` (a [named row](#naming-a-requirement-or-note) whose ID its note or the draft already uses, with a free name to try), `misplaced_project_relationship` (a `&`, `*`, `~`, or `~~` modifier in a new project on a line that is not a first-level task bullet), `invalid_project_task_id` (a malformed, reserved, empty-body, or checkbox-bearing ` :` / ` ^` task ID), `duplicate_project_task_id` (two tasks with one ID in a list or item, ignoring case and naming both lines), `empty_list` (a list header with no bullets), `list_header_marker` (item-wide markers on a list header line, which stands alone), `list_bullet_marker` (a route-changing marker on a list bullet), `list_bullet_checkbox` (a non-open checkbox on a list bullet), `template_list` (a list header in a `%t` template body), `unused_project_note_pomodoro` (a `^`-form `#name` with no ` :` task, ranged on the name; the `:` offer form is never flagged at parse time, and `bob capture` refuses its `#name` only when the note has nothing to offer or link), `unsupported_explicit_toggle`, `retired_priority_marker` (a typed `p:<N>` token, teaching `%p<N>`),
 `pomodoro_note_conflict` (a `%n` directive on the same item as `@route`,
 `%s<N>`, or `%p<N>`),
-`invalid_child_line` (a later physical line is not blank, a column-zero
-authored bullet, or a two-space nested authored bullet),
-`orphaned_nested_bullet` (a nonempty nested item has no preceding first-level
-authored owner), `empty_child_after_markers` (an authored bullet has no text
+`invalid_child_line` (a later physical line is neither blank nor an authored bullet indented two
+spaces per level, skips a level, or nests deeper than its host allows),
+`orphaned_nested_bullet` (a nonempty nested item has no bullet above it to
+attach to), `empty_child_after_markers` (an authored bullet has no text
 left once its capture markers are removed),
 `duplicate_capture_marker` (a later line in the same item resolves a route,
 schedule, priority, or `%c` a prior line already resolved),
@@ -13571,7 +13573,7 @@ valid relative suggestions. The menu opens a bare `%z` with
 For a blank-line-separated batch draft, completion always scopes to the item
 and physical line the cursor is on: only that item's first (parent) line
 offers a leading marker, matching `bob capture-parse`'s leading-wins
-precedence, and a later valid column-zero or two-space nested authored line
+precedence, and a later valid authored line at any depth
 only completes its own trailing marker. A cursor sitting on a separator row,
 a later line's source indentation, `-`/`*`/`+` bullet marker, or marker
 separator is never completable. Orphaned nested lines do not provide
@@ -14740,8 +14742,8 @@ The draft keeps words, links, images, inline code, personal tags outside
 Bob's catalog, notes and named drawers. Wrapped lines join their bullet.
 Requirements marked `[ ]`, `[x]` or `[X]` start open. Checklists inside notes
 or drawers become plain bullets. Capture files loose notes under **Notes**
-when a task has requirements. Ordinary bullets have two levels. Requirements
-can nest 16 deep with two more levels of notes below them.
+when a task has requirements. Bullets keep their depth, up to 64 levels, and
+requirements can nest 16 deep.
 
 Bob removes task metadata, IDs, agent links and canonical note timestamps
 including their signers. Dates in prose stay. Managed links, mail wires,

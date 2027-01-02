@@ -484,8 +484,8 @@ pub(crate) fn detect_list_header(line: &RawLine<'_>) -> Option<ListHeader> {
 
 /// Group a header-led block into its ownerless leading lines plus one
 /// per-bullet block (each bullet plus the nested lines that follow it).
-/// Placeholders never start a block and never reset the current bullet; any
-/// other non-bullet line joins the current block (or the ownerless prefix
+/// Placeholders never start a block and never reset the current bullet, and
+/// only deep ones are kept; any other non-bullet line joins the current block (or the ownerless prefix
 /// when no bullet precedes it) so the item parser reports its existing
 /// orphan/nested/continuation diagnostic.
 #[derive(Default)]
@@ -519,7 +519,18 @@ fn group_list_blocks_elements<'a>(
             }
             DraftElement::Line(line) => {
                 match classify_authored_line(line.raw) {
-                    AuthoredLineClass::EmptyOrPlaceholder => continue,
+                    // A deep placeholder stays with its bullet, so a
+                    // reader that stops at two levels still refuses it.
+                    AuthoredLineClass::EmptyOrPlaceholder => {
+                        if let Some(block) = current.as_mut()
+                            && classify_authored_line_capped(
+                                line.raw,
+                                TWO_LEVEL_CAP,
+                            ) == AuthoredLineClass::Invalid
+                        {
+                            block.lines.push(line);
+                        }
+                    }
                     AuthoredLineClass::Item(authored)
                         if authored.depth.is_first() =>
                     {
@@ -1349,13 +1360,13 @@ pub(crate) enum AuthoredLineClass<'a> {
     Invalid,
 }
 
-/// The authored-level cap for every reader that sees only a first-level
-/// bullet and one nested level: the notebook, record, close-log, section,
-/// and Pomodoro hosts, and every first-level-only rule. Task-host lexical
-/// helpers (selectors, type markers, directives, dependencies, target runs,
-/// child-line completion, and typing aliases) read deeper lines through
-/// `req_bullets::admitted_authored_lines` instead, so they agree with the
-/// parsers on lines admitted beneath a requirement chain.
+/// The authored-level cap for every reader that gives each level a fixed
+/// meaning: records, Work Logs, question answers, `- #Section` groups, and
+/// notebook creation, plus every first-level-only rule. Everywhere else
+/// bullets nest freely, and the lexical helpers (selectors, type markers,
+/// directives, dependencies, target runs, child-line completion, and typing
+/// aliases) read them through `req_bullets::admitted_authored_lines`, so
+/// they agree with the parsers.
 pub(crate) const TWO_LEVEL_CAP: u8 = 2;
 
 /// Classify one physical continuation line at any authored level. A real
@@ -1363,9 +1374,9 @@ pub(crate) const TWO_LEVEL_CAP: u8 = 2;
 /// which is level `L`, up to [`AuthoredDepth::MAX_LEVEL`]. Whitespace-only
 /// rows are batch separators before strict item parsing reaches this
 /// classifier; when classified directly, they and marker-only placeholder
-/// rows within the first two levels are harmless. Every other nonempty
-/// shape, including odd indentation, tabs, mixed prefixes, and a deeper
-/// marker-only row, is invalid.
+/// rows at any indentation up to the deepest level are harmless. Every other
+/// nonempty shape, including odd indentation, tabs, and mixed prefixes, is
+/// invalid.
 pub(crate) fn classify_authored_line<'a>(
     line: RawLine<'a>,
 ) -> AuthoredLineClass<'a> {
@@ -1387,11 +1398,7 @@ pub(crate) fn classify_authored_line_capped<'a>(
         strip_authored_bullet(line.text, max_level)
     {
         if body.trim().is_empty() {
-            return if depth.level() <= TWO_LEVEL_CAP {
-                AuthoredLineClass::EmptyOrPlaceholder
-            } else {
-                AuthoredLineClass::Invalid
-            };
+            return AuthoredLineClass::EmptyOrPlaceholder;
         }
         return AuthoredLineClass::Item(AuthoredLine {
             body,
@@ -1400,7 +1407,7 @@ pub(crate) fn classify_authored_line_capped<'a>(
         });
     }
 
-    if is_marker_only_placeholder(line.text) {
+    if is_marker_only_placeholder(line.text, max_level) {
         return AuthoredLineClass::EmptyOrPlaceholder;
     }
 
@@ -1459,10 +1466,12 @@ pub(super) fn strip_bullet_marker_at(
     Some((end, &line_text[end..]))
 }
 
-pub(super) fn is_marker_only_placeholder(line_text: &str) -> bool {
-    marker_only_placeholder_after_prefix(line_text, 0)
-        || marker_only_placeholder_after_prefix(line_text, 1)
-        || marker_only_placeholder_after_prefix(line_text, 2)
+/// A bullet marker with nothing after it, no further in than `max_level`.
+/// Odd indentation is fine, since the row says nothing yet.
+fn is_marker_only_placeholder(line_text: &str, max_level: u8) -> bool {
+    let spaces = line_text.bytes().take_while(|byte| *byte == b' ').count();
+    spaces <= 2 * usize::from(max_level.saturating_sub(1))
+        && marker_only_placeholder_after_prefix(line_text, spaces)
 }
 
 pub(super) fn marker_only_placeholder_after_prefix(

@@ -22,11 +22,7 @@ use super::project_relationships::{
     MisplacedReason, MISPLACED_PROJECT_RELATIONSHIP_CODE,
 };
 use super::project_tasks::*;
-use super::req_bullets::{
-    checkbox_range, invalid_child_line_message, is_deep_placeholder_row,
-    LevelGate as ReqLevelGate, ReqHost, ReqLine,
-    FREE_LEVELS as REQ_FREE_LEVELS, LIST_FREE_LEVELS as REQ_LIST_FREE_LEVELS,
-};
+use super::req_bullets::{checkbox_range, LevelGate, ReqHost, ReqLine};
 use super::todo_marks::{
     holds_marker_word, without_front, CopiedLine, CopiedSlice,
 };
@@ -6180,9 +6176,7 @@ pub(super) fn parse_editor_list_item<'a>(
     if list.ownerless {
         let line = &item.lines[0];
         let (code, message) = match classify_authored_line(line.raw) {
-            AuthoredLineClass::Item(authored)
-                if authored.depth == AuthoredDepth::NESTED =>
-            {
+            AuthoredLineClass::Item(authored) if authored.depth.is_nested() => {
                 (
                     "orphaned_nested_bullet",
                     orphaned_nested_bullet_error(line.line_number),
@@ -6190,7 +6184,7 @@ pub(super) fn parse_editor_list_item<'a>(
             }
             _ => (
                 "invalid_child_line",
-                invalid_child_line_error(line.line_number),
+                malformed_child_line_error(line.line_number),
             ),
         };
         return error_item(
@@ -6415,9 +6409,8 @@ pub(super) fn parse_editor_list_item<'a>(
     }
     let mut sub_bullets = Vec::new();
     let mut req_lines: Vec<ReqLine> = Vec::new();
-    // Levels count after the list shift: the bullet is the item line, so
-    // only requirement chains nest past its first nested level.
-    let mut level_gate = ReqLevelGate::new(REQ_LIST_FREE_LEVELS);
+    // Levels count after the list shift: the bullet is the item line.
+    let mut level_gate = LevelGate::default();
     for line in item.lines.iter().skip(1) {
         let line_number = line.line_number;
         let authored = match classify_authored_line(line.raw) {
@@ -6448,15 +6441,22 @@ pub(super) fn parse_editor_list_item<'a>(
                         sub_bullets.len() + 1,
                     )
                 {
-                    let req_line = ReqLine::new(
+                    if !level_gate.admits(slot.depth.level()) {
+                        return error_item(
+                            spans.clone(),
+                            needs.clone(),
+                            "invalid_child_line",
+                            skipped_level_error(line_number),
+                            Some((line.raw.start, line.raw.end)),
+                        );
+                    }
+                    level_gate.push(slot.depth.level());
+                    req_lines.push(ReqLine::new(
                         line_number,
                         (line.raw.start, line.raw.end),
                         line.raw.text,
                         line.raw.start,
-                    );
-                    level_gate
-                        .push(slot.depth.level(), req_line.mark.is_some());
-                    req_lines.push(req_line);
+                    ));
                     sub_bullets.push(slot);
                 }
                 continue;
@@ -6466,26 +6466,18 @@ pub(super) fn parse_editor_list_item<'a>(
             {
                 authored
             }
-            AuthoredLineClass::Invalid
-                if !notes && is_deep_placeholder_row(line.raw.text) =>
-            {
-                continue;
-            }
-            AuthoredLineClass::Item(_) | AuthoredLineClass::Invalid => {
-                // Only a well-formed deeper bullet learns the requirement
-                // chain; malformed lines keep today's sentence.
-                let deep_bullet = matches!(
-                    classify_authored_line(line.raw),
-                    AuthoredLineClass::Item(_)
-                );
+            refused => {
+                let message = match refused {
+                    AuthoredLineClass::Item(_) => {
+                        skipped_level_error(line_number)
+                    }
+                    _ => malformed_child_line_error(line_number),
+                };
                 return error_item(
                     spans.clone(),
                     needs.clone(),
                     "invalid_child_line",
-                    invalid_child_line_message(
-                        line_number,
-                        !notes && deep_bullet,
-                    ),
+                    message,
                     Some((line.raw.start, line.raw.end)),
                 );
             }
@@ -6673,14 +6665,13 @@ pub(super) fn parse_editor_list_item<'a>(
             line.raw.end,
             sub_bullets.len() + 1,
         ));
-        let req_line = ReqLine::new(
+        level_gate.push(depth.level());
+        req_lines.push(ReqLine::new(
             line_number,
             (line.raw.start, line.raw.end),
             authored.body,
             authored.body_start,
-        );
-        level_gate.push(depth.level(), req_line.mark.is_some());
-        req_lines.push(req_line);
+        ));
     }
     let req_host = if notes {
         ReqHost::Ineligible
@@ -6692,7 +6683,6 @@ pub(super) fn parse_editor_list_item<'a>(
         &owner_body,
         None,
         (parent_line.raw.start, parent_line.raw.end),
-        REQ_LIST_FREE_LEVELS,
         &mut sub_bullets,
         &req_lines,
         &mut spans,
@@ -7496,16 +7486,17 @@ pub(super) fn parse_editor_item_inner<'a>(
     let mut child_move_hits: Vec<Option<MoveBulletHit>> = Vec::new();
     let mut req_lines: Vec<ReqLine> = Vec::new();
     let mut has_first_level_owner = false;
-    let mut level_gate = ReqLevelGate::new(REQ_FREE_LEVELS);
+    let mut level_gate = LevelGate::default();
     for line in item.lines.iter().skip(1) {
         let line_number = line.line_number;
         let raw = line.raw;
-        // The item's mode is final only after every child line, so deeper
-        // lines pass a lexical gate here and the host-aware resolver
-        // re-checks them below. Refusal copy reads the mode known so far.
-        // A `%n` item becomes a Pomodoro note after this parse.
-        let nests_reqs = !has_note
-            && ReqHost::from_mode(mode, &body, section.as_deref()).nests_reqs();
+        let skipped_level = || Diagnostic {
+            severity: Severity::Error,
+            code: "invalid_child_line",
+            message: skipped_level_error(line_number),
+            range: Some((raw.start, raw.end)),
+            rewrite: None,
+        };
         let authored = match classify_authored_line(raw) {
             AuthoredLineClass::EmptyOrPlaceholder => {
                 let before = diagnostics.len();
@@ -7541,18 +7532,21 @@ pub(super) fn parse_editor_item_inner<'a>(
                         });
                         continue;
                     }
+                    if !level_gate.admits(depth.level()) {
+                        diagnostics.push(skipped_level());
+                        continue;
+                    }
                     child_task_tokens.push(None);
                     child_task_stripped.push(None);
                     child_task_lines.push(line_number);
                     child_move_hits.push(None);
-                    let req_line = ReqLine::new(
+                    level_gate.push(depth.level());
+                    req_lines.push(ReqLine::new(
                         line_number,
                         (raw.start, raw.end),
                         raw.text,
                         raw.start,
-                    );
-                    level_gate.push(depth.level(), req_line.mark.is_some());
-                    req_lines.push(req_line);
+                    ));
                     sub_bullets.push(slot);
                     if depth.is_first() {
                         has_first_level_owner = true;
@@ -7560,30 +7554,12 @@ pub(super) fn parse_editor_item_inner<'a>(
                 }
                 continue;
             }
-            AuthoredLineClass::Item(authored)
-                if level_gate.admits(authored.depth.level()) =>
-            {
-                authored
-            }
-            AuthoredLineClass::Invalid
-                if nests_reqs && is_deep_placeholder_row(raw.text) =>
-            {
-                continue;
-            }
-            AuthoredLineClass::Item(_) | AuthoredLineClass::Invalid => {
-                // Only a well-formed deeper bullet learns the requirement
-                // chain; malformed lines keep today's sentence.
-                let deep_bullet = matches!(
-                    classify_authored_line(raw),
-                    AuthoredLineClass::Item(_)
-                );
+            AuthoredLineClass::Item(authored) => authored,
+            AuthoredLineClass::Invalid => {
                 diagnostics.push(Diagnostic {
                     severity: Severity::Error,
                     code: "invalid_child_line",
-                    message: invalid_child_line_message(
-                        line_number,
-                        nests_reqs && deep_bullet,
-                    ),
+                    message: malformed_child_line_error(line_number),
                     range: Some((raw.start, raw.end)),
                     rewrite: None,
                 });
@@ -7598,6 +7574,10 @@ pub(super) fn parse_editor_item_inner<'a>(
                 range: Some((raw.start, raw.end)),
                 rewrite: None,
             });
+            continue;
+        }
+        if !level_gate.admits(authored.depth.level()) {
+            diagnostics.push(skipped_level());
             continue;
         }
 
@@ -7752,6 +7732,8 @@ pub(super) fn parse_editor_item_inner<'a>(
             Some(super::drawer_bullet::DrawerBulletHit::Incomplete { .. })
                 | Some(super::drawer_bullet::DrawerBulletHit::Invalid { .. })
         ) {
+            // An unfinished drawer title still owns the bullets under it.
+            level_gate.push(authored.depth.level());
             if authored.depth.is_first() {
                 has_first_level_owner = true;
             }
@@ -7823,15 +7805,13 @@ pub(super) fn parse_editor_item_inner<'a>(
                     raw.end,
                     sub_bullets.len() + 1,
                 ));
-                let req_line = ReqLine::new(
+                level_gate.push(authored.depth.level());
+                req_lines.push(ReqLine::new(
                     line_number,
                     (raw.start, raw.end),
                     authored.body,
                     authored.body_start,
-                );
-                level_gate
-                    .push(authored.depth.level(), req_line.mark.is_some());
-                req_lines.push(req_line);
+                ));
                 if authored.depth.is_first() {
                     has_first_level_owner = true;
                 }
@@ -9424,7 +9404,6 @@ pub(super) fn parse_editor_item_inner<'a>(
         &body,
         item_mark_range,
         (parent_line.start, parent_line.end),
-        REQ_FREE_LEVELS,
         &mut sub_bullets,
         &req_lines,
         &mut spans,

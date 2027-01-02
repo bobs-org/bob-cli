@@ -125,7 +125,8 @@ refuse with `notebook_section_ambiguous`; unquoted near misses refuse with
 `notebook_section_near_miss` and quoted selectors create verbatim; otherwise
 a missing section creates a `##` at EOF that keeps typed capitals in any
 word that contains an uppercase letter), named notes carry `^id`, sub-notes
-append unstamped after their parent at any depth, and `--route`, `--section`,
+append unstamped after their parent at any depth, notes and sub-notes keep
+the [nesting you type](capture.md#authored-sub-bullets), and `--route`, `--section`,
 and `--task` follow the destination. A later glued `@nb#` lists disk
 sections plus sections earlier valid items in the same draft create. Human
 `@nb` list summaries say `note(s)` and count emitted notes, not section

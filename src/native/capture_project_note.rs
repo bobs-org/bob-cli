@@ -363,6 +363,41 @@ struct FirstGroup<'a> {
     nested: Vec<(usize, &'a AuthoredSubBullet)>,
 }
 
+/// The rows beneath one first-level bullet. A nested note's clip follows
+/// that note's own children, and a slot's clip takes its place.
+fn nested_rows(
+    nested: &[(usize, &AuthoredSubBullet)],
+    base_level: u8,
+    clips: &HashMap<usize, Vec<String>>,
+) -> Vec<String> {
+    let mut rows = Vec::with_capacity(nested.len());
+    // Clips whose note may still have children: (level, rows).
+    let mut open: Vec<(u8, &[String])> = Vec::new();
+    for (index, bullet) in nested {
+        let level = bullet.depth.level();
+        while let Some((_, clip)) =
+            open.pop_if(|(open_level, _)| *open_level >= level)
+        {
+            rows.extend_from_slice(clip);
+        }
+        let clip = clips.get(index);
+        if let Some(clip) = clip
+            && bullet.slot
+        {
+            rows.extend_from_slice(clip);
+            continue;
+        }
+        rows.push(nested_line(bullet, base_level));
+        if let Some(clip) = clip {
+            open.push((level, clip));
+        }
+    }
+    while let Some((_, clip)) = open.pop() {
+        rows.extend_from_slice(clip);
+    }
+    rows
+}
+
 struct PendingTask {
     status: char,
     block_id: Option<String>,
@@ -469,21 +504,12 @@ pub(crate) fn render_project_note_with_clips(
             // Section entries sit at the section's left edge; anything
             // deeper keeps its authored shape beneath its entry. Slots
             // splice at their position; other sites nest after their
-            // anchor.
-            let mut note_lines: Vec<String> = Vec::new();
-            for (nested_index, nested) in &group.nested {
-                if nested.slot
-                    && let Some(slot_lines) = clips.get(nested_index)
-                {
-                    note_lines.extend(slot_lines.iter().cloned());
-                    continue;
-                }
-                note_lines
-                    .push(nested_line(nested, group.owner.depth.level() + 1));
-                if let Some(extra) = clips.get(nested_index) {
-                    note_lines.extend(extra.iter().cloned());
-                }
-            }
+            // anchor's own children.
+            let mut note_lines = nested_rows(
+                &group.nested,
+                group.owner.depth.level() + 1,
+                clips,
+            );
             note_lines.extend(owner_clip_lines);
             match section_index.get(&normalized) {
                 Some(&index) => {
@@ -553,22 +579,12 @@ pub(crate) fn render_project_note_with_clips(
             // Assemble the row with line-owned clips before
             // canonicalization, so a row owning requirements files its
             // clips into `**Notes**` like any other loose note.
-            let mut raw_lines: Vec<String> = Vec::with_capacity(
-                1 + group.nested.len() + owner_clip_lines.len(),
-            );
-            raw_lines.push(task_line);
-            for (nested_index, nested) in &group.nested {
-                if nested.slot
-                    && let Some(slot_lines) = clips.get(nested_index)
-                {
-                    raw_lines.extend(slot_lines.iter().cloned());
-                    continue;
-                }
-                raw_lines.push(nested_line(nested, group.owner.depth.level()));
-                if let Some(extra) = clips.get(nested_index) {
-                    raw_lines.extend(extra.iter().cloned());
-                }
-            }
+            let mut raw_lines = vec![task_line];
+            raw_lines.extend(nested_rows(
+                &group.nested,
+                group.owner.depth.level(),
+                clips,
+            ));
             raw_lines.extend(owner_clip_lines);
             let row_block = raw_lines.join("\n");
             let row_lines: Vec<String> =

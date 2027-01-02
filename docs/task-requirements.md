@@ -679,8 +679,8 @@ A `- [ ] text` bullet is a req wherever its structural parent is a task or
 a req: under a new task item, under a note-less `@route+id`, nested under a
 req bullet at any depth, nested under a project-note capture's task bullet,
 and in the same-line `[ ]` form. A plain bullet under a req bullet is a note
-of that req. Capture's authored depth is numeric; levels past 2 are admitted
-only beneath a req chain. The `..` alias and Ctrl+G T from the canceled
+of that req. Notes and reqs share one
+[nesting rule](capture.md#authored-sub-bullets). The `..` alias and Ctrl+G T from the canceled
 epic are **not** built.
 
 Each refusal is reported on the bullet's byte range in `capture-parse` and

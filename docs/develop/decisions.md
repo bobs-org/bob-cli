@@ -1528,7 +1528,7 @@ while the stage is open follows [Hidden Walk Marks Refresh On Show](#hidden-walk
 
 ## Capture Bullets Mirror The Task Block {#capture-bullets-mirror-the-task-block}
 
-**Status:** Superseded in part by [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes), [Drawers Keep Their Real Names](#drawers-keep-their-names), [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned)
+**Status:** Superseded in part by [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes), [Drawers Keep Their Real Names](#drawers-keep-their-names), [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned), [Capture Notes Nest At Any Depth](#capture-notes-nest-at-any-depth)
 
 A first-level capture bullet is its task's child: ALL-CAPS with notes is a drawer, a leading # names one, and note-less @file+id files each bullet as a note.
 
@@ -1579,6 +1579,8 @@ and non-drawer capture rules remain in force — see
 Superseded in part: a note-less existing-task link `@route:id` followed by bullets is also an under-task position — see [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes).
 
 Superseded in part: multi-note items no longer refuse `%c`; each line's `%c` files the clipboard beneath that line — see [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned).
+
+Superseded in part: authored bullets, drawer notes included, are no longer limited to two levels; a bullet may sit at most one level below the bullet above it — see [Capture Notes Nest At Any Depth](#capture-notes-nest-at-any-depth).
 
 ## Capture Clip Lands On The Line It Is Typed On {#capture-clip-is-line-owned}
 
@@ -2102,6 +2104,45 @@ Rejected alternatives:
 Supersedes in part [Capture Tags Existing Tasks](#capture-tags-existing-tasks) and [Capture Edits A Task's SASE Block Through An Explicit Plus Target](#capture-edits-sase-blocks) for the rule that nothing else shares the item. Builds on [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes).
 
 Superseded in part by [Agent Tasks Land In Today](#agent-tasks-land-in-today), for a newly added `#agent` only: an item that newly adds `#agent` also links the task into today's note, so it writes that link and the Next lane besides the edit and the notes, and it refuses while the task sits in an inbox. Every other item still writes exactly what two items would.
+
+## Capture Notes Nest At Any Depth {#capture-notes-nest-at-any-depth}
+
+**Status:** Accepted
+
+A capture bullet may sit at most one level below the bullet above it, at any depth, wherever capture files notes; hosts that give levels a meaning keep their own depth.
+
+**Applies to.** bob-cli capture, and Bob Mac Capture as its thin client.
+
+**Claim.** A capture bullet may sit at most one level below the bullet above it, at any
+depth, wherever capture files notes: new and existing tasks, task lists, new project
+notes, section notes, Pomodoro notes, and notebook notes. Each level is two more spaces. A
+skipped level is refused, and a placeholder is never a parent. Records, Work Logs,
+question answers, `- #Section` groups, and notebook creation give each level a fixed
+meaning, so they keep their own depth. What a checkbox means does not change with depth.
+
+**Why.** The draft should read like the block it writes, and vault notes already nest
+deeper than two levels. The old cap let bullets pass two levels only beneath a requirement,
+which refused ordinary notes. It also dropped text: a third-level `%c` or `%p1` previewed
+as fine and then wrote nothing. Rejected alternatives:
+
+- **A cap of three levels.** It only moves the wall.
+- **Deeper bullets only under existing tasks.** The same bullets would then work on one
+  route and fail on the next.
+
+**Cost.** A bullet indented too far by accident under a deep note now files where it was
+typed, when two levels used to refuse it. Six hosts nest freely and five do not, so the
+fixed-depth ones must keep saying so in their own error text.
+
+**Reopens when.** A fixed-depth host gains somewhere to put a deeper bullet, or a reader
+of captured notes cannot handle deep nesting.
+
+**Evidence.** `plan:202701/capture_deeper_note_bullets.md` with its reviewer answer
+`depth_record = yes`; bead `bob-cli-1bv`; grammar 70; "Authored sub-bullets" in
+`docs/capture.md`.
+
+Supersedes in part [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block) (the two-level
+authored grammar). It leaves [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task) and
+[Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned) as they are.
 
 ## Capture Percent O Tags Tasks {#capture-percent-o-tags-tasks}
 

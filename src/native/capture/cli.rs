@@ -50,21 +50,20 @@ bullet or sub-bullet route is selected, and written to mac_inbox.md unless an \
 @route token, @@ declaration, or --route target is provided. Existing target files \
 prefer a Tasks section, then fall back to the last top-level task block. Missing \
 target files are created when needed.\n\n\
-Within each item, every later physical line must be either a column-zero \
-Markdown bullet or a nested bullet prefixed by exactly two ASCII spaces. At \
-either depth, '-', '*', or '+' must be followed by a space or tab; the source \
-marker and separator are stripped and the item is rendered with the canonical \
-'- <body>' marker. Column-zero authored items render one target-selected \
-indentation unit beneath the parent; two-space source items render two units \
-beneath the parent and attach to the nearest preceding nonempty column-zero \
-authored item. A marker-only placeholder is skipped and never clears that \
-owner. Unsupported indentation, prose continuation, or an orphaned nested \
+Within each item, every later physical line must be a Markdown bullet: at \
+column zero, or indented two ASCII spaces per level. A bullet may sit at most \
+one level below the bullet above it, and notes nest as deep as they are \
+indented (up to 64 levels). Records, Work Logs, question answers, '- #Section' \
+groups, and notebook creation keep their own depth. At every level, '-', '*', \
+or '+' must be followed by a space or tab; the source marker and separator are \
+stripped and the item is rendered with the canonical '- <body>' marker, one \
+target-selected indentation unit beneath its parent. A marker-only \
+placeholder is skipped and is never a parent. A skipped level, odd \
+indentation, prose continuation, or an orphaned nested \
 item fails with a usage error naming the physical line, and so does an item \
 left with no text once its own capture markers are removed. A checkbox \
 bullet (`- [ ] …`) directly under a task or another requirement is a \
-requirement, and requirement chains may nest deeper than two levels (each \
-deeper level adds two spaces; a requirement's note keeps one nested note \
-level). A requirement under a drawer, under a note, pre-checked, or deeper \
+requirement, at any depth. A requirement under a drawer, under a note, pre-checked, or deeper \
 than 16 is refused `req_in_drawer`, `req_parent`, `req_state`, or \
 `req_depth`; an empty `- [ ] ` with nothing nested is skipped. Admitted \
 requirements on a new task, list task, Pomodoro-created task, or \

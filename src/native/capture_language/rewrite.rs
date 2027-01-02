@@ -3361,8 +3361,7 @@ fn candidate_selects_plain_marker(
             let (line_text, line_base, line_end) = if leading {
                 (line.raw.text, line.raw.start, line.raw.end)
             } else {
-                // Deeper lines toggle only where the parsers admit them:
-                // beneath a requirement chain, exactly like level 2.
+                // Nested lines toggle at every level the parsers admit.
                 match super::req_bullets::admitted_authored_lines(item)
                     [position]
                 {
@@ -4020,8 +4019,7 @@ pub(super) fn deletion_line_context<'a>(
                 content_end: physical.end,
             };
         }
-        return match classify_authored_line_capped(item_line.raw, TWO_LEVEL_CAP)
-        {
+        return match classify_authored_line(item_line.raw) {
             AuthoredLineClass::Item(authored) => DeletionLineContext {
                 physical,
                 content_start: authored.body_start,

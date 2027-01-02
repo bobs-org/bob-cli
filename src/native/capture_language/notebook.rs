@@ -1279,40 +1279,60 @@ fn body_without_marker(item: &CaptureItem<'_>, marker: &RouteMarker) -> String {
     }
 }
 
+/// The child bullets of a notebook note, nested as deep as they are
+/// indented.
 fn notebook_sub_bullets(
     item: &CaptureItem<'_>,
 ) -> Result<Vec<AuthoredSubBullet>, CaptureItemParseError> {
+    collect_notebook_sub_bullets(item, super::model::AuthoredDepth::MAX_LEVEL)
+}
+
+/// The child bullets of a notebook creation or a `- #Section` group, whose
+/// two levels each have a fixed meaning.
+fn two_level_notebook_sub_bullets(
+    item: &CaptureItem<'_>,
+) -> Result<Vec<AuthoredSubBullet>, CaptureItemParseError> {
+    collect_notebook_sub_bullets(item, super::draft::TWO_LEVEL_CAP)
+}
+
+fn collect_notebook_sub_bullets(
+    item: &CaptureItem<'_>,
+    max_level: u8,
+) -> Result<Vec<AuthoredSubBullet>, CaptureItemParseError> {
+    use super::line::{
+        invalid_child_line_error, malformed_child_line_error,
+        orphaned_nested_bullet_error, skipped_level_error,
+    };
+
     // Split list items already own the first-level bullet as their
     // parent line. Remaining lines are that note's children, so a draft
     // nested `  - …` is FIRST relative to the split item.
     let list = item.list.is_some();
+    let nests_freely = max_level > super::draft::TWO_LEVEL_CAP;
+    let fans_out = nests_freely && fans_out_to_sub_notes(item);
     let occurrences = super::directive::collect_item(item);
+    let mut gate = super::req_bullets::LevelGate::default();
     let mut sub_bullets = Vec::new();
     for line in item.lines.iter().skip(1) {
-        match super::draft::classify_authored_line_capped(
-            line.raw,
-            super::draft::TWO_LEVEL_CAP,
+        let refuse = |code: &'static str, message: String| {
+            CaptureItemParseError::coded_at(
+                code,
+                message,
+                Some((line.raw.start, line.raw.end)),
+            )
+        };
+        let (depth, body) = match super::draft::classify_authored_line_capped(
+            line.raw, max_level,
         ) {
             super::draft::AuthoredLineClass::EmptyOrPlaceholder => {
-                if let Some(depth) =
+                let Some(depth) =
                     super::clip_placement::placeholder_bullet_depth(
                         line.raw.text,
                     )
-                    && let Some(slot) = super::clip_placement::slot_bullet(
-                        if list {
-                            super::model::AuthoredDepth::FIRST
-                        } else {
-                            depth
-                        },
-                        &occurrences,
-                        line.line_number,
-                        line.raw.start,
-                        line.raw.end,
-                        sub_bullets.len() + 1,
-                    )
-                {
-                    sub_bullets.push(slot);
-                }
+                else {
+                    continue;
+                };
+                (depth, String::new())
             }
             super::draft::AuthoredLineClass::Item(authored) => {
                 let raw = authored.body.trim().to_string();
@@ -1328,42 +1348,89 @@ fn notebook_sub_bullets(
                 } else {
                     raw
                 };
-                let depth = if list {
-                    super::model::AuthoredDepth::FIRST
-                } else {
-                    authored.depth
-                };
-                if body.is_empty() {
-                    if let Some(slot) = super::clip_placement::slot_bullet(
-                        depth,
-                        &occurrences,
-                        line.line_number,
-                        line.raw.start,
-                        line.raw.end,
-                        sub_bullets.len() + 1,
-                    ) {
-                        sub_bullets.push(slot);
-                    }
-                    continue;
-                }
-                sub_bullets.push(super::clip_placement::with_line_clip(
-                    AuthoredSubBullet::new(body, depth),
-                    &occurrences,
-                    line.line_number,
-                    line.raw.start,
-                    line.raw.end,
-                    sub_bullets.len() + 1,
-                ));
+                (authored.depth, body)
             }
             super::draft::AuthoredLineClass::Invalid => {
-                return Err(CaptureItemParseError::coded(
+                return Err(refuse(
                     "invalid_child_line",
-                    super::line::invalid_child_line_error(line.line_number),
+                    if nests_freely {
+                        malformed_child_line_error(line.line_number)
+                    } else {
+                        invalid_child_line_error(line.line_number)
+                    },
+                ));
+            }
+        };
+        let depth = if list { depth.shallower() } else { depth };
+        let bullet = if body.is_empty() {
+            let Some(slot) = super::clip_placement::slot_bullet(
+                depth,
+                &occurrences,
+                line.line_number,
+                line.raw.start,
+                line.raw.end,
+                sub_bullets.len() + 1,
+            ) else {
+                continue;
+            };
+            slot
+        } else {
+            super::clip_placement::with_line_clip(
+                AuthoredSubBullet::new(body, depth),
+                &occurrences,
+                line.line_number,
+                line.raw.start,
+                line.raw.end,
+                sub_bullets.len() + 1,
+            )
+        };
+        if nests_freely && !gate.admits(depth.level()) {
+            let nothing_above = sub_bullets.is_empty() && !list;
+            if nothing_above && fans_out {
+                return Err(refuse(
+                    "orphaned_nested_bullet",
+                    orphaned_nested_bullet_error(line.line_number),
+                ));
+            }
+            // A note's own child may sit two spaces in from the start.
+            if !(nothing_above && depth == super::model::AuthoredDepth::NESTED)
+            {
+                return Err(refuse(
+                    "invalid_child_line",
+                    skipped_level_error(line.line_number),
                 ));
             }
         }
+        gate.push(depth.level());
+        sub_bullets.push(bullet);
     }
     Ok(sub_bullets)
+}
+
+/// The route and parent note ID of a line that is only `@nb+id`.
+fn lone_sub_note_marker(line: &str) -> Option<(&str, &str)> {
+    let marker = line.trim().strip_prefix('@')?;
+    let (route, id) = marker.split_once('+')?;
+    (super::markers::is_route_token(route) && super::tokens::is_block_id(id))
+        .then_some((route, id))
+}
+
+fn is_first_level_line(line: super::model::RawLine<'_>) -> bool {
+    matches!(
+        super::draft::classify_authored_line(line),
+        super::draft::AuthoredLineClass::Item(authored)
+            if authored.depth.is_first()
+    )
+}
+
+/// Whether the item is a lone `@nb+id` above first-level bullets, each of
+/// which becomes its own sub-note.
+fn fans_out_to_sub_notes(item: &CaptureItem<'_>) -> bool {
+    item.list.is_none()
+        && item.lines.first().is_some_and(|parent| {
+            lone_sub_note_marker(parent.raw.text).is_some()
+        })
+        && super::drawer_bullet::item_has_first_level_line(item)
 }
 
 #[derive(Debug, Clone)]
@@ -2867,7 +2934,7 @@ fn refuse_notebook_create_children(
             }
         }
     }
-    let sub_bullets = match notebook_sub_bullets(item) {
+    let sub_bullets = match two_level_notebook_sub_bullets(item) {
         Ok(bullets) => bullets,
         Err(error)
             if error.code == Some("invalid_child_line")
@@ -2939,7 +3006,7 @@ fn claim_notebook_create<'a>(
         priority_level_count,
     )?;
     refuse_notebook_create_plan(item)?;
-    let sub_bullets = notebook_sub_bullets(item)?;
+    let sub_bullets = two_level_notebook_sub_bullets(item)?;
     let occurrences = super::directive::collect_item(item);
     let parent_clip = item.lines.first().and_then(|parent| {
         super::clip_placement::clip_request_in_range(
@@ -3016,7 +3083,8 @@ fn notebook_create_editor_view(
                 range: error.span.or(Some(claim.token_range)),
                 rewrite: None,
             }],
-            sub_bullets: notebook_sub_bullets(item).unwrap_or_default(),
+            sub_bullets: two_level_notebook_sub_bullets(item)
+                .unwrap_or_default(),
         });
     }
     let mut spans = vec![
@@ -3124,7 +3192,7 @@ fn notebook_create_editor_view(
         needs,
         spans,
         diagnostics,
-        sub_bullets: notebook_sub_bullets(item).unwrap_or_default(),
+        sub_bullets: two_level_notebook_sub_bullets(item).unwrap_or_default(),
     })
 }
 
@@ -3284,23 +3352,9 @@ fn fanout_notebook_plus<'a>(
         return Ok(None);
     };
     let trimmed = parent.raw.text.trim();
-    let Some(marker) = trimmed.strip_prefix('@') else {
+    let Some((route_part, rest)) = lone_sub_note_marker(trimmed) else {
         return Ok(None);
     };
-    if marker.starts_with('@') {
-        return Ok(None);
-    }
-    let Some((route_part, rest)) = marker.split_once('+') else {
-        return Ok(None);
-    };
-    if rest.contains(['#', '^', ':', '=', '!', '/']) {
-        return Ok(None);
-    }
-    if !super::markers::is_route_token(route_part)
-        || !super::tokens::is_block_id(rest)
-    {
-        return Ok(None);
-    }
     match policy.lookup(route_part, item.start) {
         NotebookRouteLookup::Hit(_) => {}
         NotebookRouteLookup::Miss => return Ok(None),
@@ -3315,19 +3369,17 @@ fn fanout_notebook_plus<'a>(
             ));
         }
     }
-    if trimmed.split_whitespace().nth(1).is_some() {
+    if !fans_out_to_sub_notes(item) {
         return Ok(None);
     }
-    let first_level = item.lines.iter().skip(1).any(|line| {
-        matches!(
-            super::draft::classify_authored_line_capped(line.raw, super::draft::TWO_LEVEL_CAP),
-            super::draft::AuthoredLineClass::Item(authored)
-                if authored.depth == super::model::AuthoredDepth::FIRST
-        )
-    });
-    if !first_level {
-        return Ok(None);
-    }
+    // Every line must have a parent before the bullets split apart.
+    notebook_sub_bullets(item)?;
+    let count = item
+        .lines
+        .iter()
+        .skip(1)
+        .filter(|line| is_first_level_line(line.raw))
+        .count();
     let mut outcomes = Vec::new();
     let mut current: Vec<super::model::ItemLine<'a>> = Vec::new();
     let flush = |block: &[super::model::ItemLine<'a>],
@@ -3370,7 +3422,21 @@ fn fanout_notebook_plus<'a>(
             })
             .chain(block.iter().skip(1).copied())
             .collect(),
-            list: None,
+            // Like a split list bullet, this one is its item's line, so
+            // the bullets beneath it count one level shallower.
+            list: Some(super::model::ListContext {
+                kind: super::model::ListKind::Notes,
+                route: route_part.to_ascii_lowercase(),
+                section: None,
+                header_line: parent.line_number,
+                position: outcomes.len() + 1,
+                count,
+                exact: false,
+                header_start: parent.raw.start,
+                header_end: parent.raw.end,
+                ownerless: false,
+                has_section_hash: false,
+            }),
             sase_fences: Vec::new(),
             sase_recipe_lines: Vec::new(),
         };
@@ -3400,36 +3466,26 @@ fn fanout_notebook_plus<'a>(
             claim.marker.token_range,
             options.priority_level_count,
         )?;
-        outcomes.push(finish_notebook_claim(
+        let mut outcome = finish_notebook_claim(
             &child,
             claim,
             clip,
             Some(trimmed.to_string()),
-        )?);
+        )?;
+        outcome.list = None;
+        outcomes.push(outcome);
         Ok(())
     };
     for line in item.lines.iter().skip(1).copied() {
-        match super::draft::classify_authored_line_capped(
-            line.raw,
-            super::draft::TWO_LEVEL_CAP,
-        ) {
-            super::draft::AuthoredLineClass::EmptyOrPlaceholder => continue,
-            super::draft::AuthoredLineClass::Item(authored)
-                if authored.depth == super::model::AuthoredDepth::FIRST =>
-            {
-                if !current.is_empty() {
-                    flush(&current, &mut outcomes)?;
-                    current.clear();
-                }
-                current.push(line);
-            }
-            _ => current.push(line),
+        if is_first_level_line(line.raw) && !current.is_empty() {
+            flush(&current, &mut outcomes)?;
+            current.clear();
         }
+        current.push(line);
     }
     if !current.is_empty() {
         flush(&current, &mut outcomes)?;
     }
-    let count = outcomes.len();
     let marker = trimmed.to_string();
     let line = parent.line_number;
     for (index, outcome) in outcomes.iter_mut().enumerate() {
@@ -3558,7 +3614,8 @@ fn list_section_bullet_editor_view(
                 needs: Vec::new(),
                 spans: vec![header_span],
                 diagnostics: vec![diagnostic],
-                sub_bullets: notebook_sub_bullets(item).unwrap_or_default(),
+                sub_bullets: two_level_notebook_sub_bullets(item)
+                    .unwrap_or_default(),
             })
         }
         NotebookBodyOutcome::Pending {
@@ -3618,7 +3675,8 @@ fn list_section_bullet_editor_view(
                 needs,
                 spans,
                 diagnostics,
-                sub_bullets: notebook_sub_bullets(item).unwrap_or_default(),
+                sub_bullets: two_level_notebook_sub_bullets(item)
+                    .unwrap_or_default(),
             })
         }
         NotebookBodyOutcome::Ready(plan) => {
@@ -3657,7 +3715,8 @@ fn list_section_bullet_editor_view(
                 needs: Vec::new(),
                 spans,
                 diagnostics,
-                sub_bullets: notebook_sub_bullets(item).unwrap_or_default(),
+                sub_bullets: two_level_notebook_sub_bullets(item)
+                    .unwrap_or_default(),
             })
         }
     }
@@ -3697,6 +3756,24 @@ fn lone_header_editor_view(
         diagnostics: Vec::new(),
         sub_bullets: Vec::new(),
     }
+}
+
+/// A note's child bullets for the editor, or none and the refusal
+/// `bob capture` reports for them.
+fn editor_sub_bullets(
+    item: &CaptureItem<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<AuthoredSubBullet> {
+    notebook_sub_bullets(item).unwrap_or_else(|error| {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: error.code.unwrap_or("invalid_child_line"),
+            message: error.message,
+            range: error.span,
+            rewrite: None,
+        });
+        Vec::new()
+    })
 }
 
 pub(crate) fn editor_view_for_item(
@@ -3826,11 +3903,13 @@ pub(crate) fn editor_view_for_item(
         if clip.is_some() {
             body = strip_clip_tokens(&body);
         }
-        let sub_bullets = notebook_sub_bullets(item).unwrap_or_default();
+        let mut diagnostics = Vec::new();
+        let sub_bullets = editor_sub_bullets(item, &mut diagnostics);
         let mut needs = Vec::new();
         if body.trim().is_empty()
             && trailing.is_none()
             && sub_bullets.is_empty()
+            && diagnostics.is_empty()
             && clip.is_none()
         {
             needs.push(Need::NotebookNote);
@@ -3843,7 +3922,6 @@ pub(crate) fn editor_view_for_item(
                 Some(header_range),
             ));
         }
-        let mut diagnostics = Vec::new();
         let mut spans = vec![Span {
             start: list.header_start,
             end: list.header_end,
@@ -4057,7 +4135,7 @@ pub(crate) fn editor_view_for_item(
             )
         }
     };
-    let sub_bullets = notebook_sub_bullets(item).unwrap_or_default();
+    let sub_bullets = editor_sub_bullets(item, &mut diagnostics);
     let clip = match refuse_notebook_item_markers(
         item,
         &claim.marker.route,
