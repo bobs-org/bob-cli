@@ -28,6 +28,7 @@ use crate::native::{
     collect_done::ArchivePairIndex,
     conflict_journal::ChangeRecord,
     conflicts::{note_name, Evidence},
+    idea_notes::{display, partner_on_disk},
     note_tasks,
     parent_notes::{self, ParentError},
     ref_residence::{self, ResidenceOutcome},
@@ -458,10 +459,15 @@ fn free_id(
     if Some(id.as_str()) == reserved {
         return Ok(id);
     }
-    // Others may still get the IDs they reserved.
-    let promised = Queue::read(vault)
-        .map_err(|error| blocked(error.to_string()))?
-        .promised_ids(path, Some(&change.event));
+    // Others may still get the IDs they reserved, in either note of a pair.
+    let queue =
+        Queue::read(vault).map_err(|error| blocked(error.to_string()))?;
+    let mut promised = queue.promised_ids(path, Some(&change.event));
+    if let Some(partner) =
+        partner_on_disk(vault, Path::new(path), text.unwrap_or_default())
+    {
+        promised.extend(queue.promised_ids(&display(&partner.path), None));
+    }
     free(&promised, insert.preferred_id.as_deref())
 }
 

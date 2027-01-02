@@ -130,6 +130,28 @@ fn an_id_in_the_archive_is_taken_too() {
 }
 
 #[test]
+fn an_id_promised_in_the_other_note_of_a_pair_is_taken_too() {
+    let vault = shed(
+        "---\ntype: \"[[area]]\"\nidea_note: \"[[shed_ideas]]\"\n---\n\n# Shed\n\n- [ ] #task Sort seeds ^ref-seeds\n",
+    );
+    vault.put(
+        "shed_ideas.md",
+        "---\nparent: \"[[shed]]\"\ntype: \"[[idea_note]]\"\n---\n\n## Tasks\n",
+    );
+    vault.commit();
+    let parked = Queued {
+        target: Target {
+            path: "shed_ideas.md".to_string(),
+            block: Some("ref-seeds-2".to_string()),
+        },
+        ..queued("q-2", 2, &[])
+    };
+    vault.append(&[change(insert()), parked]);
+    let files = outcome(&vault, &change(insert())).unwrap();
+    assert!(files["shed.md"].contains(" ^ref-seeds-3\n"), "{files:?}");
+}
+
+#[test]
 fn a_reading_task_that_is_there_is_taken_over_once() {
     let known = LINE.replace("ref-seeds", "ref-kernels");
     let vault = shed(&format!("{SHED}\n{known}\n"));
