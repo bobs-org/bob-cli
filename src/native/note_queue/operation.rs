@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    dispatch::{self, AnchorTask, ClaimTask, RefuseTask},
+    dispatch::{self, AnchorTask, ClaimTask, PlaceTask, RefuseTask},
     reading::{self, InsertReading},
     Queued,
 };
@@ -31,6 +31,7 @@ const EDIT_TASK: &str = "edit_task";
 const ANCHOR_TASK: &str = "anchor_task";
 const CLAIM_TASK: &str = "claim_task";
 const REFUSE_TASK: &str = "refuse_task";
+pub(in crate::native) const PLACE_TASK: &str = "place_task";
 const INSERT_READING: &str = "insert_reading";
 
 /// The types of change this Bob can make.
@@ -43,6 +44,7 @@ pub(super) fn supported() -> BTreeMap<String, Vec<u64>> {
             vec![dispatch::ASKS_ABOUT_EDITS, dispatch::TAKES_EDITS],
         ),
         (REFUSE_TASK, vec![1]),
+        (PLACE_TASK, vec![1]),
         (INSERT_READING, vec![1]),
     ]
     .map(|(kind, versions)| (kind.to_string(), versions))
@@ -65,6 +67,7 @@ pub(in crate::native) enum Operation {
     AnchorTask(AnchorTask),
     ClaimTask(ClaimTask),
     RefuseTask(RefuseTask),
+    PlaceTask(PlaceTask),
     InsertReading(InsertReading),
 }
 
@@ -91,6 +94,7 @@ impl Operation {
             Self::AnchorTask(_) => ANCHOR_TASK,
             Self::ClaimTask(_) => CLAIM_TASK,
             Self::RefuseTask(_) => REFUSE_TASK,
+            Self::PlaceTask(_) => PLACE_TASK,
             Self::InsertReading(_) => INSERT_READING,
         }
     }
@@ -101,6 +105,7 @@ impl Operation {
             Self::EditTask(_)
             | Self::AnchorTask(_)
             | Self::RefuseTask(_)
+            | Self::PlaceTask(_)
             | Self::InsertReading(_) => 1,
         }
     }
@@ -119,6 +124,7 @@ impl Operation {
             Self::AnchorTask(anchor) => serde_json::json!(anchor),
             Self::ClaimTask(claim) => serde_json::json!(claim),
             Self::RefuseTask(refuse) => serde_json::json!(refuse),
+            Self::PlaceTask(place) => serde_json::json!(place),
             Self::InsertReading(insert) => serde_json::json!(insert),
         };
         let mut value = serde_json::json!({
@@ -150,6 +156,7 @@ impl Operation {
             ANCHOR_TASK => serde_json::from_value(body).map(Self::AnchorTask),
             CLAIM_TASK => serde_json::from_value(body).map(Self::ClaimTask),
             REFUSE_TASK => serde_json::from_value(body).map(Self::RefuseTask),
+            PLACE_TASK => serde_json::from_value(body).map(Self::PlaceTask),
             INSERT_READING => {
                 serde_json::from_value(body).map(Self::InsertReading)
             }
@@ -169,6 +176,7 @@ impl Operation {
             Self::AnchorTask(anchor) => (&anchor.before, &anchor.after),
             Self::ClaimTask(claim) => (&claim.before, &claim.after),
             Self::RefuseTask(refuse) => (&refuse.before, &refuse.after),
+            Self::PlaceTask(place) => (&place.before, &place.after),
             Self::InsertReading(insert) => return (None, &insert.block),
         };
         (Some(before), after)

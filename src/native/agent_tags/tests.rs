@@ -707,3 +707,29 @@ fn respects_custom_global_filter_settings() {
             .expect_err("custom #work owner protected");
     assert!(!err.contains("SECRET_RECIPE"), "{err}");
 }
+
+#[test]
+fn only_the_picked_machine_may_change_in_one_block() {
+    let task = |title: &str, machine: &str, recipe: &str| {
+        format!(
+            "- [ ] #task {title} #agent ^{title}\n\t```sase @{machine}\n\t{recipe}\n\t```\n"
+        )
+    };
+    let before = task("fix", "auto", "#plan") + &task("mow", "auto", "#plan");
+    let check = |after: &str| {
+        let settings = default_task_settings();
+        check_sase_block_preservation_with_machine(
+            &before, after, 0, "apollo", &settings,
+        )
+    };
+    let mow = task("mow", "auto", "#plan");
+    assert_eq!(check(&(task("fix", "apollo", "#plan") + &mow)), Ok(()));
+    for after in [
+        task("fix", "athena", "#plan") + &mow,
+        task("fix", "apollo", "#commit") + &mow,
+        task("fix", "apollo", "#plan") + &task("mow", "apollo", "#plan"),
+        "- [ ] #task fix #agent ^fix\n".to_owned() + &mow,
+    ] {
+        check(&after).expect_err(&after);
+    }
+}

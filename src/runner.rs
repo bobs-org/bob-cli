@@ -222,6 +222,14 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "place",
+        about: crate::native::agents::place_cli::PLACE_ABOUT,
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsPlace,
+            script_command: None,
+        },
+    },
+    Member {
         name: "redo",
         about: "Request changes on a returned agent run",
         leaf: Leaf {
@@ -291,6 +299,7 @@ Examples:
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents place -t work.md#^x -e DIGEST -o dispatch  Pick a machine for @auto
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
@@ -3602,6 +3611,7 @@ mod tests {
             NativeCommand::AgentsCapacity,
             NativeCommand::AgentsDrop,
             NativeCommand::AgentsList,
+            NativeCommand::AgentsPlace,
             NativeCommand::AgentsRedo,
             NativeCommand::AgentsRefuse,
             NativeCommand::AgentsRelink,

@@ -153,6 +153,10 @@ def _fixture_root(root: Path) -> Path:
         '# Agents\n\n<a id="capacity-pacing"></a>Stub.\n\n<a id="writer-pin"></a>Stub.\n',
     )
     _write(
+        root / "docs/vault-git-sync.md",
+        '# Sync\n\n<a id="queue-records"></a>Stub.\n',
+    )
+    _write(
         root / "docs/reference/json-capture.md",
         '# Capture JSON\n\n<a id="sase-block-recipes"></a>Stub.\n',
     )

@@ -80,7 +80,7 @@ use crate::native::{
 
 use super::{
     ownership::{MachineOwnership, MachineRouting},
-    waits::{Wait, WaitRule, Waits},
+    waits::{unfinished, Wait, WaitRule, Waits},
 };
 
 /// Length of the hex block digest. The dispatch loop keys requests as
@@ -190,6 +190,10 @@ pub(crate) struct Request {
     /// line number is then where the line is, or will be, in the file.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) queued: bool,
+    /// Nothing in the task or in what it waits for keeps its agent from
+    /// starting. Counts only for a tagged task.
+    #[serde(skip)]
+    pub(crate) starts_now: bool,
 }
 
 /// One TODO still in the task, in document order.
@@ -2241,6 +2245,10 @@ impl Vault<'_> {
         let blocked_reason =
             (lane == Lane::Blocked).then(|| self.blocked_reason(task, line));
         let todos = note.todos(task);
+        let waits_for = self.waits_for(relative, note, task);
+        let is_held = waits_for
+            .as_deref()
+            .is_some_and(|it| !unfinished(it).is_empty());
         let mut parent_chain = self.parent_chain(relative, Some(note.contents));
         self.add_instructions(&mut parent_chain, note);
         let mut request = Request {
@@ -2282,8 +2290,9 @@ impl Vault<'_> {
             agent_links,
             logged_runs: self.logged_runs(relative, note, task),
             question: self.question(relative, note, task),
-            waits_for: self.waits_for(relative, note, task),
+            waits_for,
             queued: false,
+            starts_now: note.can_start(task) && !is_held,
         };
         self.notes.locate_in_file(relative, &mut request);
         request

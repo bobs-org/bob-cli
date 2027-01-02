@@ -1,11 +1,11 @@
 //! Dispatch writes that a server leaves to another machine
 //! (`docs/vault-git-sync.md`, Note queue).
 //!
-//! `bob agents anchor`, `bind` and `refuse` each edit one task. They plan that
-//! edit against the notes with everything queued already in them, and this
-//! module gets it into the note: written now, or queued for the enrolled
-//! machine together with the agent notes that belong to it. What a command
-//! reports is the same either way, except that it says `queued`.
+//! `bob agents anchor`, `bind`, `refuse` and `place` each edit one task. They
+//! plan that edit against the notes with everything queued already in them,
+//! and this module gets it into the note: written now, or queued for the
+//! enrolled machine together with the agent notes that belong to it. What a
+//! command reports is the same either way, except that it says `queued`.
 //!
 //! A bind by hand is never queued. An agent runs it for itself, and its task
 //! has to be there.
@@ -25,12 +25,13 @@ use crate::native::{
     gmail::body::inert_single_line,
     note_queue::{
         dispatch::{
-            task_at, AnchorTask, ClaimTask, RefuseTask, Twin, TAKES_EDITS,
+            task_at, AnchorTask, ClaimTask, PlaceTask, RefuseTask, Twin,
+            TAKES_EDITS,
         },
         enqueue::{self, Draft, Enqueued, Route},
-        operation::{self, Operation},
+        operation::{self, Operation, PLACE_TASK},
         projection::Projection,
-        Queue, State, Target,
+        Queue, State, Streams, Target,
     },
     note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
     ob,
@@ -39,6 +40,10 @@ use crate::native::{
     vault_rewrite::{self, FileChange},
     vault_sync::hostname_slug,
 };
+
+/// The enrolled machine has to be updated or enrolled before this server may
+/// pick a machine.
+pub(super) const NOTE_QUEUE_CANNOT_PLACE: &str = "note_queue_cannot_place";
 
 /// Say in a report that its change is not in the note yet. Reports without
 /// this are as they always were.
@@ -194,6 +199,27 @@ impl Edit<'_> {
         })
     }
 
+    /// Write the machine that Bob picked for the task, which has an ID.
+    pub(super) fn place(
+        &self,
+        settings: &NoteTaskSettings,
+        folder: &str,
+        block_id: &str,
+        machine: &str,
+    ) -> Result<Step, AgentsError> {
+        let now = Version::new(self, self.before, settings, folder)?;
+        Ok(Step {
+            key: format!("{}#^{block_id} {}", self.path, now.digest),
+            block: Some(block_id.to_owned()),
+            operation: Operation::PlaceTask(PlaceTask {
+                before: self.block(self.before, settings)?,
+                after: self.block(self.after, settings)?,
+                intent_digest: now.digest,
+                machine: machine.to_owned(),
+            }),
+        })
+    }
+
     /// Link the agent of a dispatch claim. A task without an ID gets that
     /// first, because a claim names its task by it.
     pub(super) fn claim(
@@ -273,6 +299,32 @@ impl AgentsVault {
                 self.enqueue(edit.path, steps, files, now)?;
                 Ok(true)
             }
+        }
+    }
+
+    /// Refuse on a server whose enrolled machine cannot write a picked machine
+    /// into a note. Every other dispatch write goes into the note directly
+    /// then, but two machines must not both write this one.
+    pub(super) fn check_can_queue_place(&self) -> Result<(), AgentsError> {
+        let io = |message: String| AgentsError::io("io_error", message);
+        let read;
+        let streams = match self.queued.as_deref() {
+            Some(queued) => &queued.queue.streams,
+            None => {
+                read = Streams::read(&self.root).map_err(|error| {
+                    io(format!("cannot read the note queue: {error}"))
+                })?;
+                &read
+            }
+        };
+        let host = hostname_slug();
+        match enqueue::cannot_queue(&self.root, streams, &host, PLACE_TASK)
+            .map_err(io)?
+        {
+            Some(problem) => {
+                Err(AgentsError::refused(NOTE_QUEUE_CANNOT_PLACE, problem))
+            }
+            None => Ok(()),
         }
     }
 

@@ -337,8 +337,8 @@ therefore leave a change to a note for the Mac to make: it appends the change to
 `.bob/note-queue/<host>.jsonl`, and vault-sync on the one **enrolled** machine makes it.
 Every machine reads all streams and writes only its own.
 
-Two things on a server use it. `bob agents anchor`, a claim, and `bob agents refuse` queue
-what they change in a task; [Queued dispatch writes](agents.md#queued) is their side of it.
+Two things on a server use it. `bob agents anchor`, a claim, `bob agents refuse`, and
+`bob agents place` queue what they change in a task; [Queued dispatch writes](agents.md#queued) is their side of it.
 Reference intake queues the [reading task](highlights-ref-sync.md#queued-reading-tasks) of a
 reference that it files. All other commands still write notes directly. The code is
 `src/native/note_queue/`.
@@ -360,7 +360,8 @@ the sync after that, once it has seen its enrollment on the remote.
 - A server starts to queue a type of change once an enrolled machine has said that it can make
   it. Until then it writes the note itself. It queues the newest
   [version](#queue-records) which that machine can make, so an older Bob there gets
-  changes it knows.
+  changes it knows. A [picked machine](agents.md#place) is never written directly: until the
+  enrolled machine can make `place_task`, the server refuses to pick.
 - A second machine is refused. `--replace` takes over. When two machines enrolled without
   knowing of each other, neither makes changes until one of them runs `enroll --replace`.
 - A new host name or an updated Bob is published by the next sync. Changes pause for that
@@ -377,8 +378,8 @@ step 4 everything is written directly, as before.
 1. Update Bob on the Mac and on every server, and let each one sync.
 2. On the Mac, run `bob vault-sync enroll`, then `bob vault-sync` twice.
 3. On every server, sync and run `bob vault-sync status`. `note_queue` must name the Mac as
-   the enrolled machine, with `anchor_task`, `claim_task`, `refuse_task`, and
-   `insert_reading` among the changes it can make.
+   the enrolled machine, with `anchor_task`, `claim_task`, `place_task`, `refuse_task`,
+   and `insert_reading` among the changes it can make.
 4. Set `notes.servers: [athena, apollo]` in the configuration of every machine.
 5. Claim a task or file a reference on a server. After the Mac's next sync its change is in
    the note, in a commit that starts with `queue(`, and `pending` is 0 everywhere.
@@ -412,6 +413,8 @@ both are there or neither is.
 | The task is gone or closed, or its ID is not unique | It is [held](#held-changes) |
 | The same words were edited | An `edit_task` is held |
 | The task asks for something else than before | A claim is made on the task as it is now, and every edited word stays. An anchor, a refusal, and a version 1 claim are held |
+| The block names a machine before a picked one arrives | The pick counts as delivered, and the name stays |
+| The block says neither `@auto` nor a machine when a picked one arrives | It is held |
 | A dispatch change, and the task went to another machine, got another agent, or looks the same as a different number of tasks than before | It is held |
 | The new block ID of a task for an agent is taken, or the agent note is gone or about another request | It is held |
 | The ID of a new reading task is taken | The task gets another one, and its reference says so in the same commit |
@@ -475,10 +478,11 @@ as it should be.
 | `edit_task` | Turns the task into `after`. `before` is also the condition, because an edit to the same words holds the change | |
 | `anchor_task` | Gives the task the block ID in `target` | `intent_digest`, `twin` |
 | `claim_task` | Links the agent, raises the lane, and logs the pickup | `intent_digest`, `request`, `bead`, `agent_note`, `link`, `replaces`, `pickup` |
+| `place_task` | Writes `machine` where the task's `sase` block says `@auto` | `intent_digest`, `machine` |
 | `refuse_task` | Makes `row` the task's only refusal row, or removes the row when `row` is null | `intent_digest`, `twin`, `row` |
 | `insert_reading` | Adds the reading task of a reference under the block ID in `target` | `block`, `reference`, `reading`, `preferred_id`, `is_reopened`, `creates_note` |
 
-The three for agents are the same edit again on the task as it is now, with the ID, the link,
+The four for agents are the same edit again on the task as it is now, with the ID, the link,
 and the time that the server reported. `intent_digest` is [what the task asked for](agents.md#requests)
 when the change was queued:
 
@@ -491,6 +495,9 @@ when the change was queued:
 - `claim_task` version 1 has the same fields and is held like the other two. Servers queue it
   while the enrolled machine knows no newer one. One that is on its way when Bob is updated
   there stays a version 1 claim.
+- `place_task` does not look at it either. The task is known by its block ID, has to be open,
+  and has to say `@auto`. It is the only change that may touch a `sase` block, and it changes
+  the one word. A block that names a machine by then needs no change.
 
 | Field | Meaning |
 | --- | --- |

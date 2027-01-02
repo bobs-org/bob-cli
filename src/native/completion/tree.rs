@@ -38,6 +38,9 @@ impl NativeCommand {
             NativeCommand::AgentsList => {
                 crate::native::agents::cli::list_command()
             }
+            NativeCommand::AgentsPlace => {
+                crate::native::agents::place_cli::place_command()
+            }
             NativeCommand::AgentsRedo => {
                 crate::native::agents::redo_cli::redo_command()
             }

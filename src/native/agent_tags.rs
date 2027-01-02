@@ -36,6 +36,7 @@ use crate::native::{
     clock_tags::{is_tag_right_boundary, live_hash_tokens},
     markdown::{self, split_line_ending, strictly_closed_frontmatter_end},
     note_tasks::{self, NoteTaskScan, NoteTaskSettings},
+    sase_opener,
     task_close_fields::clear_close_fields,
     task_dependencies::opened_wikilink_spans,
     task_status_hooks::parse_tasks_settings,
@@ -1237,6 +1238,37 @@ pub(crate) fn check_sase_block_preservation_with_anchor(
         a.whole_block = b.whole_block;
         a.fences = b.fences.clone();
         a.status_key = b.status_key.clone();
+    }
+    check_owners_sase_blocks(&before_owners, &after_owners)
+        .map_err(SaseBlockViolation::message)
+}
+
+/// Variant of [`check_sase_block_preservation`] for the one writer that picks
+/// a machine: the block of the task on `placed_line` may say `machine` where
+/// it said `@auto`, and nothing else in any block may change.
+pub(crate) fn check_sase_block_preservation_with_machine(
+    before: &str,
+    after: &str,
+    placed_line: usize,
+    machine: &str,
+    settings: &NoteTaskSettings,
+) -> Result<(), String> {
+    let before_scan = note_tasks::scan(before, settings);
+    let after_scan = note_tasks::scan(after, settings);
+    let mut before_owners = Vec::new();
+    let mut after_owners = Vec::new();
+    collect_owners(before, &before_scan, 0, &mut before_owners);
+    collect_owners(after, &after_scan, 0, &mut after_owners);
+    let on_line =
+        |owner: &&mut OwnerRecord<'_>| owner.line_index == placed_line;
+    if let (Some(b), Some(a)) = (
+        before_owners.iter_mut().find(on_line),
+        after_owners.iter_mut().find(on_line),
+    ) && let ([was], [is]) = (b.fences.as_slice(), a.fences.as_slice())
+        && sase_opener::place_machine(was, machine).as_deref() == Some(*is)
+    {
+        a.fences = b.fences.clone();
+        a.whole_block = b.whole_block;
     }
     check_owners_sase_blocks(&before_owners, &after_owners)
         .map_err(SaseBlockViolation::message)

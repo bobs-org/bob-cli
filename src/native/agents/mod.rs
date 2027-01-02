@@ -31,6 +31,8 @@ pub(crate) mod log_run;
 pub(crate) mod model;
 pub(crate) mod note;
 pub(crate) mod ownership;
+pub(crate) mod place;
+pub(crate) mod place_cli;
 mod queued;
 pub(crate) mod redo_cli;
 pub(crate) mod refuse;

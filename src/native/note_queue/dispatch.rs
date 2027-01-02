@@ -1,16 +1,19 @@
-//! The changes that dispatch queues: a block ID, a claim, and a refusal row.
+//! The changes that dispatch queues: a block ID, a claim, a refusal row, and
+//! the machine for a task that said `@auto`.
 //!
-//! `bob agents anchor`, `bind` and `refuse` plan these against the notes with
-//! everything queued before already in them. Making one here is the same edit
-//! again, by the same functions, with the block ID, link and time that the
-//! server gave it. The machine that makes it does not claim anything itself.
+//! `bob agents anchor`, `bind`, `refuse` and `place` plan these against the
+//! notes with everything queued before already in them. Making one here is the
+//! same edit again, by the same functions, with the block ID, link, time and
+//! name that the server gave it. The machine that makes it does not claim
+//! anything or pick a machine itself.
 //!
 //! A task that is closed or belongs to another machine by now is left alone,
 //! and so is one that Bob would have to guess. What the request asked for is
 //! a condition too, except for a claim. Its agent has been started, and an
 //! edit does not make it another task, so the claim goes onto the task as it
-//! is. Only the first version of a claim still asks. The agent note is only
-//! ever touched to say where a task that moved is now.
+//! is. Only the first version of a claim still asks. A picked machine does not
+//! depend on the words either, and one that somebody typed meanwhile wins. The
+//! agent note is only ever touched to say where a task that moved is now.
 
 use std::{fs, path::Path};
 
@@ -34,7 +37,10 @@ use crate::native::{
     conflict_journal::ChangeRecord,
     conflicts::{note_name, Evidence},
     idea_notes::home_on_disk,
-    note_tasks::{self, BlockIdLookup, NoteTask, NoteTaskScan},
+    note_tasks::{
+        self, sase_blocks::SaseBlock, BlockIdLookup, NoteTask, NoteTaskScan,
+    },
+    sase_opener::{machine_slug, AUTO_MACHINE},
     vault_block_merge::{self, BlockUnit, Excerpt},
     vault_links::NoteIndex,
     vault_rewrite,
@@ -138,6 +144,18 @@ pub(in crate::native) struct RefuseTask {
     pub(in crate::native) row: Option<String>,
 }
 
+/// Write the machine that Bob picked where a task's `sase` block says
+/// `@auto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::native) struct PlaceTask {
+    pub(in crate::native) before: String,
+    pub(in crate::native) after: String,
+    /// Before the pick. The name makes it another one.
+    pub(in crate::native) intent_digest: String,
+    pub(in crate::native) machine: String,
+}
+
 /// What a request asked for when a dispatch change was queued.
 pub(super) fn asked(operation: &Operation) -> Option<&str> {
     match operation {
@@ -145,15 +163,17 @@ pub(super) fn asked(operation: &Operation) -> Option<&str> {
         Operation::AnchorTask(anchor) => Some(&anchor.intent_digest),
         Operation::ClaimTask(claim) => Some(&claim.intent_digest),
         Operation::RefuseTask(refuse) => Some(&refuse.intent_digest),
+        Operation::PlaceTask(place) => Some(&place.intent_digest),
     }
 }
 
-/// Whether the change is a claim that keeps every edit made to its task since.
+/// Whether the change keeps every edit made to its task since.
 pub(in crate::native) fn takes_edits(change: &Queued) -> bool {
-    matches!(
-        operation::known(change),
-        Some(Operation::ClaimTask(claim)) if claim.version >= TAKES_EDITS
-    )
+    match operation::known(change) {
+        Some(Operation::ClaimTask(claim)) => claim.version >= TAKES_EDITS,
+        Some(Operation::PlaceTask(_)) => true,
+        _ => false,
+    }
 }
 
 pub(super) fn asked_by(change: &Queued) -> Option<String> {
@@ -167,6 +187,7 @@ fn counted(operation: &Operation) -> Option<Twin> {
         Operation::RefuseTask(refuse) => refuse.twin,
         Operation::EditTask(_)
         | Operation::ClaimTask(_)
+        | Operation::PlaceTask(_)
         | Operation::InsertReading(_) => None,
     }
 }
@@ -215,8 +236,14 @@ pub(super) fn problem(
                 None
             }
         }
-        Operation::ClaimTask(_) if !has_id => {
+        Operation::ClaimTask(_) | Operation::PlaceTask(_) if !has_id => {
             Some("it names no task".to_string())
+        }
+        Operation::PlaceTask(place) => {
+            let name = place.machine.as_str();
+            (name == AUTO_MACHINE
+                || machine_slug(name).as_deref() != Some(name))
+            .then(|| format!("{name:?} is not a machine"))
         }
         Operation::ClaimTask(claim) => {
             let folder = configured_folder();
@@ -304,6 +331,9 @@ pub(super) fn plan(
         Operation::RefuseTask(refuse) => {
             refused(evidence, change, refuse, &path, &text, &scan)
         }
+        Operation::PlaceTask(place) => {
+            placed(evidence, change, place, &path, &text, &scan)
+        }
         Operation::EditTask(_) | Operation::InsertReading(_) => {
             return Plan::Newer;
         }
@@ -365,7 +395,7 @@ fn anchored(
     };
     check_owner(change, &found)?;
     let after = add_block_id(text, found.task.line_index, id);
-    made(evidence, &found, after, Vec::new(), true)
+    made(evidence, &found, after, Vec::new(), Touches::Id)
 }
 
 fn refused(
@@ -396,7 +426,60 @@ fn refused(
         evidence.settings(),
         wanted.row.as_deref(),
     );
-    made(evidence, &found, after, Vec::new(), false)
+    made(evidence, &found, after, Vec::new(), Touches::Rows)
+}
+
+/// A name in the block is the answer, whoever wrote it. That may be somebody
+/// who knew better than the pick.
+fn placed(
+    evidence: &Evidence<'_>,
+    change: &Queued,
+    wanted: &PlaceTask,
+    path: &str,
+    text: &str,
+    scan: &NoteTaskScan,
+) -> Step<Plan> {
+    let found = Found {
+        path: path.to_string(),
+        text,
+        scan,
+        task: by_id(change, path, scan)?,
+    };
+    let line = found.task.line_index;
+    if names_machine(scan.sase_block(line)) {
+        return Ok(Plan::Done {
+            path: path.to_string(),
+        });
+    }
+    check_open(change, &found)?;
+    let Some(after) = scan.place_machine(text, line, &wanted.machine) else {
+        return hold(format!(
+            "The task no longer said @auto when {}'s change arrived.",
+            change.host
+        ));
+    };
+    check_owner(change, &found)?;
+    let touches = Touches::Machine(&wanted.machine);
+    made(evidence, &found, after, Vec::new(), touches)
+}
+
+fn names_machine(block: &SaseBlock) -> bool {
+    block.machine().is_some_and(|name| name != AUTO_MACHINE)
+}
+
+/// Whether the task of a pick names a machine, whatever else was edited in it
+/// before or since.
+pub(super) fn is_placed(
+    evidence: &Evidence<'_>,
+    record: &ChangeRecord,
+) -> bool {
+    operation::find(evidence, record).is_ok_and(|(_, block)| {
+        let text = &block.excerpt.text;
+        let scan = note_tasks::scan(text, evidence.settings());
+        scan.tasks()
+            .first()
+            .is_some_and(|task| names_machine(scan.sase_block(task.line_index)))
+    })
 }
 
 fn claimed(
@@ -466,7 +549,7 @@ fn claimed(
         link_agent(text, found.task, folder, &claim.link, None, &claim.pickup)
             .contents
     };
-    made(evidence, &found, after, also, false)
+    made(evidence, &found, after, also, Touches::Rows)
 }
 
 /// Whether the task of a claim has the link and the pickup, whatever else was
@@ -614,21 +697,42 @@ fn check_intent(change: &Queued, found: &Found<'_>, digest: &str) -> Step<()> {
     ))
 }
 
+/// What a change may do around the `sase` block of its task. Every other block
+/// stays as it is, and so does this one, but for a picked machine.
+enum Touches<'a> {
+    /// The task line and the rows under it.
+    Rows,
+    /// The line gets its block ID.
+    Id,
+    /// This name takes the place of `@auto`.
+    Machine(&'a str),
+}
+
 fn made(
     evidence: &Evidence<'_>,
     found: &Found<'_>,
     after: String,
     mut files: Vec<(String, Vec<u8>)>,
-    is_anchor: bool,
+    touches: Touches<'_>,
 ) -> Step<Plan> {
     let line = found.task.line_index;
     if after != found.text {
-        agent_tags::check_sase_block_preservation_with_anchor(
-            found.text,
-            &after,
-            is_anchor.then_some(line),
-            evidence.settings(),
-        )
+        let settings = evidence.settings();
+        match touches {
+            Touches::Machine(machine) => {
+                agent_tags::check_sase_block_preservation_with_machine(
+                    found.text, &after, line, machine, settings,
+                )
+            }
+            Touches::Rows | Touches::Id => {
+                agent_tags::check_sase_block_preservation_with_anchor(
+                    found.text,
+                    &after,
+                    matches!(touches, Touches::Id).then_some(line),
+                    settings,
+                )
+            }
+        }
         .map_err(Plan::Hold)?;
         files.insert(0, (found.path.clone(), after.clone().into_bytes()));
     }

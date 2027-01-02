@@ -73,6 +73,11 @@ requests do not have the key. `known` is still `false` and `source` is still `bl
 so a reader from before this key refuses that one task as an unknown machine and
 handles every other request as before.
 
+`bob agents place` and the [note queue](../vault-git-sync.md#queue-records) change
+`place_task` version 1 are additions. An enrolled machine with an older Bob does not
+list `place_task`, and servers then refuse to pick instead of queueing a change that it
+cannot make.
+
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the

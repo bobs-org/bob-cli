@@ -103,6 +103,18 @@ pub(crate) fn canonical_opener_info(machine: Option<&str>) -> String {
     }
 }
 
+/// A fence with `machine` where its opener says `@auto`. Every other byte
+/// stays. `None` when the opener says anything else.
+pub(crate) fn place_machine(fence: &str, machine: &str) -> Option<String> {
+    let opener = fence.lines().next()?.trim_end();
+    let at = opener.rfind('@')?;
+    let info = &opener[opener.rfind(['`', '~'])? + 1..];
+    (parse_sase_opener(info).machine() == Some(AUTO_MACHINE)).then(|| {
+        let (before, after) = (&fence[..=at], &fence[opener.len()..]);
+        format!("{before}{machine}{after}")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +182,29 @@ mod tests {
                 "{info:?}"
             );
             assert!(!is_sase_info(info), "{info:?}");
+        }
+    }
+
+    #[test]
+    fn a_machine_takes_the_place_of_auto_and_of_nothing_else() {
+        let place = |fence: &str| place_machine(fence, "apollo");
+        for (fence, placed) in [
+            ("```sase @auto\n\t```", "```sase @apollo\n\t```"),
+            (
+                "~~~~  SASE   @Auto \t\r\n@auto ```\r\n~~~~\r\n",
+                "~~~~  SASE   @apollo \t\r\n@auto ```\r\n~~~~\r\n",
+            ),
+        ] {
+            assert_eq!(place(fence).as_deref(), Some(placed));
+        }
+        for fence in [
+            "```sase\n@auto\n```",
+            "```sase @athena\n```",
+            "```sase @auto now\n```",
+            "```text @auto\n```",
+            "",
+        ] {
+            assert_eq!(place(fence), None, "{fence:?}");
         }
     }
 

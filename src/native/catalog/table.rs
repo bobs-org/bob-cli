@@ -2259,6 +2259,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
         reason: "Agent Card abandon of a run; never a Command Mode gesture",
     },
     Excluded {
+        path: &["agents", "place"],
+        reason: "Host-side machine pick for the SASE bridge, pinned to \
+                 agents.writer; never a Command Mode gesture",
+    },
+    Excluded {
         path: &["agents", "redo"],
         reason: "Agent Card change request on a returned run; never a \
                  Command Mode gesture",

@@ -86,7 +86,11 @@ impl Projection {
             && change.target.block.is_some()
             && matches!(
                 operation::known(change),
-                Some(Operation::RefuseTask(_) | Operation::ClaimTask(_))
+                Some(
+                    Operation::RefuseTask(_)
+                        | Operation::ClaimTask(_)
+                        | Operation::PlaceTask(_)
+                )
             )
         {
             let local = Evidence::gather(vault, child_env, std::iter::empty());

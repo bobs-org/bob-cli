@@ -267,6 +267,7 @@ pub(crate) enum NativeCommand {
     AgentsCapacity,
     AgentsDrop,
     AgentsList,
+    AgentsPlace,
     AgentsRedo,
     AgentsRefuse,
     AgentsRequests,
@@ -442,6 +443,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         }
         NativeCommand::AgentsDrop => agents::drop_cli::run_drop(args),
         NativeCommand::AgentsList => agents::cli::run_list(args),
+        NativeCommand::AgentsPlace => agents::place_cli::run_place(args),
         NativeCommand::AgentsRedo => agents::redo_cli::run_redo(args),
         NativeCommand::AgentsRefuse => agents::refuse_cli::run_refuse(args),
         NativeCommand::AgentsRequests => {

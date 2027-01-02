@@ -58,6 +58,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob agents capacity`](agents.md#bob-agents-capacity) | Show free agent room on every configured machine |
 | [`bob agents drop`](agents.md#bob-agents-drop) | Drop an agent run, or file it in its task's Agent Log |
 | [`bob agents list`](agents.md#bob-agents-list) | List agent notes with state, task, project, and run (default) |
+| [`bob agents place`](agents.md#bob-agents-place) | Pick a machine for a requested task that says @auto |
 | [`bob agents redo`](agents.md#bob-agents-redo) | Request changes on a returned agent run |
 | [`bob agents refuse`](agents.md#bob-agents-refuse) | Show or clear why dispatch refused a requested task |
 | [`bob agents relink`](agents.md#bob-agents-relink) | Rewrite only the evidence links in one agent note |

@@ -595,3 +595,92 @@ fn a_queued_change_for_an_old_machine_name_reaches_its_task() {
         "{reason}"
     );
 }
+
+fn place(machine: &str) -> Queued {
+    let bed = |machine: &str| {
+        format!("{BED} ^weed-bed\n\t```sase @{machine}\n\t#plan\n\t```")
+    };
+    let operation = Operation::PlaceTask(PlaceTask {
+        before: bed("auto"),
+        after: bed(machine),
+        intent_digest: digest(&bed("auto")),
+        machine: machine.to_string(),
+    });
+    change("q-place", &[], Some("weed-bed"), operation)
+}
+
+#[test]
+fn a_picked_machine_goes_onto_an_edited_task_unless_it_names_one() {
+    let edited = |mark: &str, machine: &str| {
+        format!(
+            "- [{mark}] #task Weed both beds #agent ^weed-bed\n\t- Mind the peas\n\t```sase{machine}\n\t#commit\n\t```\n- [ ] #task Mow ^mow\n\t```sase @auto\n\t#plan\n\t```\n"
+        )
+    };
+    let with = |text: &str| outcome(&garden(text), &place("apollo"));
+    assert_eq!(with(&edited(" ", " @auto")), Ok(edited(" ", " @apollo")));
+    // Whoever wrote a name knew what they wanted, even on a finished task.
+    for (mark, machine) in
+        [(" ", " @athena"), (" ", " @zeus"), ("x", " @apollo")]
+    {
+        let vault = garden(&edited(mark, machine));
+        let plan = vault.plan(&place("apollo"));
+        assert!(matches!(plan, Plan::Done { .. }), "{machine}: {plan:?}");
+    }
+    let late = "when apollo's change arrived.";
+    for (text, reason) in [
+        (
+            edited("x", " @auto"),
+            "The task was completed before apollo's change arrived."
+                .to_string(),
+        ),
+        (
+            edited(" ", ""),
+            format!("The task no longer said @auto {late}"),
+        ),
+        (
+            edited(" ", " @auto").replace(" ^weed-bed", ""),
+            "The task is no longer in garden.".to_string(),
+        ),
+    ] {
+        assert_eq!(with(&text), Err(reason));
+    }
+    for machine in ["auto", "Apollo", "two words", ""] {
+        let reason = outcome(&garden(""), &place(machine)).expect_err("held");
+        assert!(reason.ends_with("is not a machine."), "{reason}");
+    }
+    // By its title too, because some IDs are in many notes.
+    let shed =
+        |machine: &str| edited(" ", machine).replace("both beds", "a bed");
+    let moved = garden("# Garden\n");
+    moved.put("shed.md", &shed(" @auto"));
+    let Plan::Make { path, files, .. } = moved.plan(&place("apollo")) else {
+        panic!("it follows its task");
+    };
+    assert_eq!(path, "shed.md");
+    assert_eq!(files[0].1, shed(" @apollo").into_bytes());
+}
+
+/// Only a merge that brings `@auto` back has lost the pick.
+#[test]
+fn a_pick_that_somebody_overruled_is_not_lost() {
+    let text = |machine: &str| {
+        format!(
+            "- [ ] #task Weed both beds #agent ^weed-bed\n\t```sase @{machine}\n\t#plan\n\t```\n"
+        )
+    };
+    let vault = garden(&text("auto"));
+    vault.enroll();
+    vault.append(&[place("apollo")]);
+    let made = || delivery::unpublished(&vault.root, &vault.env).unwrap();
+    assert_eq!(delivery::drain(vault.writer()).unwrap().made.len(), 1);
+    assert_eq!(vault.read("garden.md"), text("apollo"));
+    let before = made();
+    assert_eq!(before.len(), 1);
+    vault.put("garden.md", &text("athena"));
+    vault.commit();
+    assert!(delivery::keep(vault.writer(), made()).unwrap().is_empty());
+    vault.put("garden.md", &text("auto"));
+    vault.commit();
+    assert_eq!(made().len(), 0);
+    assert_eq!(delivery::keep(vault.writer(), before).unwrap().len(), 1);
+}

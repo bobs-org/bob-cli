@@ -1394,3 +1394,145 @@ fn a_queue_that_cannot_be_read_stops_dispatch() {
     fs::create_dir(athena.vault.join(path)).unwrap();
     assert_eq!(refused(athena, &["requests"]), (1, "io_error".to_string()));
 }
+
+const WAITED: &str = "- [ ] #task Water the beds #agent ^water-beds
+\t- Not at noon
+\t```sase @auto
+\t#plan
+\t```
+";
+
+/// A garden whose beds wait for a machine, which will be apollo because the
+/// default machine takes no automatic work.
+fn beds_on_auto(fleet: &Fleet) {
+    share(fleet, &GARDEN.replace(BEDS_LINE, WAITED));
+    for host in [&fleet.mac, &fleet.athena, &fleet.apollo] {
+        let config = host.root.join("config.yml");
+        let text = fs::read_to_string(&config).unwrap();
+        let manual = "color: blue, capacity_pacing: false";
+        fs::write(&config, text.replace("color: blue", manual)).unwrap();
+    }
+}
+
+fn place_args(record: &Value) -> Vec<String> {
+    let (locator, digest) =
+        (text(record, "locator"), text(record, "intent_digest"));
+    ["place", "-t", &locator, "-e", &digest, "-o", "dispatch"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+fn place(host: &Host) -> Value {
+    let record = request(host, "Water the beds");
+    agents(host, &strs(&place_args(&record)))
+}
+
+#[test]
+fn a_picked_machine_starts_the_task_before_the_mac_has_it() {
+    let fleet = Fleet::enrolled("agents-place");
+    beds_on_auto(&fleet);
+    let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);
+    let garden = athena.read("garden.md");
+    let found = request(athena, "Water the beds");
+    assert_eq!(found["machine"]["auto"], true);
+    assert_eq!(
+        refused(apollo, &strs(&place_args(&found))),
+        is((2, "wrong_machine"))
+    );
+    let placed = place(athena);
+    assert_eq!(placed["machine"], "apollo", "{placed}");
+    assert_eq!(placed["changed"], true);
+    assert_eq!(placed["queued"], true);
+    assert_eq!(
+        athena.read("garden.md"),
+        garden,
+        "only the Mac writes notes"
+    );
+    assert_eq!(queued(athena), ["place_task"]);
+
+    // The next record is what the report said, and a retry does nothing.
+    let record = request(athena, "Water the beds");
+    for key in ["locator", "line", "digest", "intent_digest"] {
+        assert_eq!(record[key], placed[key], "{key}");
+    }
+    assert_ne!(record["intent_digest"], found["intent_digest"]);
+    assert_eq!(record["machine"]["owner"], "apollo");
+    for record in [&found, &record] {
+        let again = agents(athena, &strs(&place_args(record)));
+        assert_eq!(again["changed"], false);
+        assert_eq!(again["queued"], true);
+        assert_eq!(again["machine"], "apollo");
+        assert_eq!(again["machine_pick"], Value::Null);
+    }
+    assert_eq!(queued(athena), ["place_task"]);
+
+    athena.sync();
+    apollo.sync();
+    let beds = "garden.md#^water-beds";
+    assert_eq!(request(apollo, "Water the beds")["machine"]["owned"], true);
+    assert_eq!(claim(apollo, beds, "bob-7", ONE)["queued"], true);
+    apollo.sync();
+
+    // The Mac wakes up with an edit of its own in the same task.
+    let edited = garden.replace("Not at noon", "Not at noon, nor at night");
+    mac.write("garden.md", &edited);
+    mac.sync();
+    let made = mac.read("garden.md");
+    assert!(made.contains(
+        "- [/] #task Water the beds [[agents/2026/bob-7|🤖 bob-7]] ^water-beds
+\t- Not at noon, nor at night
+\t```sase @apollo
+\t#plan
+\t```
+"
+    ), "{made}");
+    assert_eq!(mac.delivered().len(), 2);
+    assert!(items(&mac.conflicts()).is_empty());
+    athena.sync();
+    assert_eq!(athena.read("garden.md"), made);
+    assert_eq!(athena.status()["pending"], 0);
+}
+
+#[test]
+fn a_machine_typed_while_a_pick_is_queued_stays() {
+    let fleet = Fleet::enrolled("agents-place-typed");
+    beds_on_auto(&fleet);
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    assert_eq!(place(athena)["machine"], "apollo");
+    let typed = mac.read("garden.md").replace("@auto", "@athena");
+    mac.write("garden.md", &typed);
+    mac.sync();
+    athena.sync();
+    // Both the Mac and the queue agree before the change is made.
+    let record = request(athena, "Water the beds");
+    assert_eq!(record["machine"]["name"], "athena");
+    athena.sync();
+    mac.sync();
+    assert_eq!(mac.read("garden.md"), typed);
+    assert_eq!(mac.delivered().len(), 1);
+    assert!(items(&mac.conflicts()).is_empty());
+}
+
+#[test]
+fn a_server_never_writes_a_picked_machine_itself() {
+    let old = Fleet::enrolled("agents-place-old-mac");
+    beds_on_auto(&old);
+    with_an_old_mac(&old);
+    let nobody = Fleet::new("agents-place-nobody");
+    beds_on_auto(&nobody);
+    for fleet in [&old, &nobody] {
+        let athena = &fleet.athena;
+        let garden = athena.read("garden.md");
+        let record = request(athena, "Water the beds");
+        assert_eq!(
+            refused(athena, &strs(&place_args(&record))),
+            is((2, "note_queue_cannot_place"))
+        );
+        assert_eq!(athena.read("garden.md"), garden);
+        assert!(queued(athena).is_empty());
+    }
+    // The Mac says what it can make once it runs this Bob again.
+    old.mac.sync();
+    old.athena.sync();
+    assert_eq!(place(&old.athena)["queued"], true);
+}

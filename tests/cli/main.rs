@@ -5,6 +5,7 @@ mod agents;
 mod agents_capacity;
 mod agents_claim;
 mod agents_log;
+mod agents_place;
 mod agents_queue;
 mod agents_refuse;
 mod agents_today;

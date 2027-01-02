@@ -359,6 +359,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
 | `bob agents drop -a STEM --log [--keep-recipe]` | Files a run that is over in its task's Agent Log ([log a run](#drop-log)). Agents are refused |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first; shows `@<owner>` after the project for dispatch notes when at least two machines are configured |
+| `bob agents place -t LOCATOR -e DIGEST -o dispatch` | Picks the machine of a requested task that says `@auto`; only on the default machine ([placing a waiting task](#place)) |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [owner-checked](#writer-pin) ([refuse](#refuse)) |
 | `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
@@ -1415,6 +1416,7 @@ the default machine, and its record has `auto: true`:
 
 `known` stays `false`, so a bridge that does not know `auto` refuses that one task
 instead of launching it without a machine. Every other record leaves the key out.
+[`bob agents place`](#place) picks the machine once nothing holds the task.
 
 ```yaml
 agents:
@@ -1475,6 +1477,7 @@ On each listed machine, a vault sync that brings in a change to a task of an
 agent touches the [agent task marker](vault-git-sync.md#agent-task-marker), a
 file that a dispatch loop can watch.
 
+`bob agents place` runs only on the default machine, whatever the task says.
 `bob agents anchor`, a [claim](#claim), `bob agents refuse`, and guarded
 attachment or image reads check ownership against task bytes read under the
 vault lock. `bob agents update -O dispatch` checks the claim note's
@@ -1786,6 +1789,58 @@ them out. A fifth, `BOB_VAULT_REWRITE_TEST_DIE_AFTER=N`, ends a
 [queued write](#queued) after `N` files, with exit 70. The next command that
 uses the vault finishes or undoes it.
 
+## Placing a waiting task {#place}
+
+A task that says `sase @auto` has no machine yet. Once nothing holds it, the
+dispatch bridge on the default machine asks Bob to pick one:
+
+```bash
+bob agents place -t garden.md#^water-beds -e 3f2a9c01b7de -o dispatch
+```
+
+```text { .no-copy title="Output" }
+✓ garden.md#^water-beds runs on ● apollo · auto · 40% free
+```
+
+Bob writes the name in place of `auto`, in one guarded write under the vault lock.
+Nothing else in the note changes. The name makes it a new
+[intent digest](#requests), so dispatch reads an edited task and launches it by the
+normal path. Pass the `locator` and `intent_digest` of the task's requests record.
+
+1. **Who may pick.** Only the default machine (`agents.writer`), because two servers
+   could pick differently and both launch.
+2. **Whether the name can be queued.** A machine in `notes.servers`
+   [queues](#queued) the name for the enrolled machine. While that machine cannot make
+   a `place_task` change, or none is enrolled, place refuses. It never falls back to
+   writing the note, as the other dispatch writes do.
+3. **Capacity.** Bob uses a reading at most 20 seconds old, and asks the gateways for a
+   new one before it takes the lock.
+4. **Whether anything holds the task.** With every queued change counted, the task must
+   have a block ID, match `-e`, be open, not Blocked, and tagged `#agent`, and every task
+   it [waits for](#waiting-requests) must be finished. An open TODO does not matter.
+5. **The pick.** It follows the [capacity pacing](#capacity-pacing) rule. Every other
+   tagged task that can start now and names a machine first takes one unit there, so
+   agents released together spread out.
+
+A block that names a machine already is reported with `changed: false`, whatever `-e`
+says, so a retry is safe and a name you typed stays.
+
+| Case | Result |
+| --- | --- |
+| Pacing is off | The default machine, or the first one that allows automatic work. `reason` is `pacing_off` |
+| No usable reading | The same machine. `reason` is `unchecked` |
+| Every machine has `capacity_pacing: false` | Exit 2, `capacity_pacing_excluded` |
+| This is not the default machine | Exit 2, `wrong_machine`, or `not_writer` on one that is not configured |
+| The enrolled machine cannot make the change, or none is enrolled | Exit 2, `note_queue_cannot_place` |
+| The task is Blocked, untagged, or still waits | Exit 2, `task_held` |
+| The task asks for something else by now | Exit 3, `digest_mismatch` |
+| It is closed, has no block ID, or does not say `@auto` | Exit 2, `task_closed`, `task_not_anchored`, or `not_auto` |
+| An earlier queued change is in the way, or the note changed meanwhile | Exit 1, `note_queue_pending` or `stale_note` |
+
+A refusal writes nothing. An excluded list, the wrong machine, and an enrolled machine
+that is too old stay until you change something. The others can pass by themselves, so
+dispatch tries again later.
+
 ## Refuse {#refuse}
 
 `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch` explains, inline,
@@ -1840,7 +1895,8 @@ therefore leave the task's note alone. They check the same things and report the
 same result, with `queued: true`, but put the change in the
 [note queue](vault-git-sync.md#note-queue). The enrolled machine makes it when it
 next syncs. Every other machine writes the note at once, and so does a server
-while the enrolled machine cannot make that type of change.
+while the enrolled machine cannot make that type of change. [`place`](#place) is the
+exception: it refuses then.
 [Turning it on](vault-git-sync.md#turning-it-on) has the steps.
 
 ```bash
@@ -1856,6 +1912,8 @@ bob agents refuse -t garden.md#^water-beds -r 'not open for dispatch' -F 'add Ga
   syncs, so whatever you edit in the meantime stays and needs no answer. An anchor
   or a refusal is held after such an edit. So is a claim that was queued while the
   enrolled machine had a Bob without [`claim_task` version 2](vault-git-sync.md#queue-records).
+- **Picked machines.** A queued name also goes onto the task as it is then. If the block
+  names a machine by that time, that name stays and there is nothing to answer.
 - **Retries.** The same command again queues nothing new, before and after the
   change is made, and after Bob is updated on the enrolled machine. A claim logs
   one pickup, with the time of the first try.
@@ -1863,7 +1921,7 @@ bob agents refuse -t garden.md#^water-beds -r 'not open for dispatch' -F 'add Ga
 
 ### Reading what is queued {#queued-reads}
 
-On every machine, `requests`, `anchor`, `bind`, and `refuse` see the notes with all
+On every machine, `requests`, `anchor`, `bind`, `place`, and `refuse` see the notes with all
 queued changes already in them. Locators, lanes, agent links, digests, and
 `note_revision` are the ones the note will have, so the output of one command is
 the input of the next. A record that is ahead of its note has `queued: true`.
@@ -1884,7 +1942,7 @@ commands see.
 | Situation | What happens |
 | --- | --- |
 | An anchor or claim is held or cannot be made yet | `requests` leaves its request out and says why in `warnings[]`. A targeted read still finds the task by any locator its note has |
-| You run `anchor`, `refuse`, or `bind` on such a task | Exit 1 (`note_queue_pending`). Answer it in [`bob conflicts`](conflicts.md) |
+| You run `anchor`, `place`, `refuse`, or `bind` on such a task | Exit 1 (`note_queue_pending`). Answer it in [`bob conflicts`](conflicts.md) |
 | You answer, show, decline, or file a question by a block ID that is held or cannot be made yet | Exit 1 (`note_queue_pending`) |
 | You [file](questions.md#filing) a question that is still to get its queued block ID | Exit 1 (`note_queue_pending`). Try again after the next sync |
 | A bind by hand names a task with a queued change | Exit 1 (`note_queue_pending`), unless it [adopts](#claim) the queued claim |
@@ -1907,7 +1965,7 @@ every successful one the configured `agent_wait_labels[]`.
 `agents.machines` does not list it.
 Other agent commands remain on schema 1. `anchor`, `bind`, `refuse`, and each
 request add `queued: true` when the change is [not in the note yet](#queued), and
-have no such key otherwise.
+have no such key otherwise. `place` always says `queued`.
 
 | Command | Shape |
 | --- | --- |
@@ -1917,6 +1975,7 @@ have no such key otherwise.
 | `bob agents capacity` | `now`, optional [`auto`](#capacity-pacing), `machines[]` with `name`, `label`, `hue`, `status`, `tone`, `glance`, `fill`, `headline`, `detail`, `note`, `free_percent`, optional [`auto_note`](#capacity-pacing), `used`, `limit`, `free`, `room`, `queued`, `warnings[]`, `as_of`, `stale_at`, and `stale` ([capacity JSON](#capacity-json)) |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note`, and with `--log` also [`log`](#drop-log-json) |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes or invalid machine routing |
+| `bob agents place` | `changed`, `queued`, `locator`, `machine`, `machine_pick` (`{source, reason, hue, summary}`, or null when the block named a machine already), `path`, `line`, `digest`, `intent_digest`. Both digests are the ones after the pick |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, `todos[]`, and `logged_runs[]`), `warnings[]` |

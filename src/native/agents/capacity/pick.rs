@@ -60,6 +60,17 @@ pub(crate) enum PickReason {
     Unchecked,
 }
 
+impl PickReason {
+    /// As it is in JSON.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Room => "room",
+            Self::Queue => "queue",
+            Self::Unchecked => "unchecked",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MachinePick<'a> {
     pub(crate) machine: &'a AgentMachine,
@@ -121,6 +132,13 @@ pub(crate) fn pacing_machines(
         }
         CapacityPacing::On => {}
     }
+    automatic_machines(config)
+}
+
+/// The machine list, once at least one row allows automatic work.
+fn automatic_machines(
+    config: &AgentsConfig,
+) -> Result<&[AgentMachine], PickRefusal<'_>> {
     let machines = match &config.machines {
         MachinesPin::Configured(rows) => rows,
         MachinesPin::Invalid(message) => {
@@ -132,6 +150,22 @@ pub(crate) fn pacing_machines(
         return Err(PickRefusal::AllExcluded);
     }
     Ok(machines)
+}
+
+/// The machine for a task that has to go somewhere while pacing is off: the
+/// default one when it allows automatic work, else the first that does. An
+/// unchecked [`pick_machine`] comes to the same.
+pub(crate) fn fallback_machine(
+    config: &AgentsConfig,
+) -> Result<&AgentMachine, PickRefusal<'_>> {
+    let default = config.writer.host().map(host_slug);
+    let machines = automatic_machines(config)?;
+    let mut allowed = machines.iter().filter(|it| it.capacity_pacing);
+    allowed
+        .clone()
+        .find(|it| default.as_deref() == Some(it.name.as_str()))
+        .or_else(|| allowed.next())
+        .ok_or(PickRefusal::AllExcluded)
 }
 
 /// Count one earlier agent of the draft against the machine it names, or

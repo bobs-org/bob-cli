@@ -227,33 +227,33 @@ arrives. See [snapshot JSON](../snapshots.md#json) and [exit codes](../snapshots
 accept `-f json`, return `ok`, and use `schema_version: 1` except
 `bob agents requests` (schema 3, or 4 while
 [`relations.agent_wait_labels`](configuration.md#relations) is set, adding
-[`waits_for[]`](../agents.md#waiting-requests) to every request; successful
-answers include top-level `agent_wait_labels[]`).
+[`waits_for[]`](../agents.md#waiting-requests) to every request; successes
+include top-level `agent_wait_labels[]`).
 
 | Command | Result |
 | --- | --- |
 | `bob agents requests` | Open `#agent` (or retired `#agent_plan`/`#agent_research`) tasks in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports retired spellings even beside `#agent`. Rows carry [`machine`](../agents.md#writer-pin) (optional `auto`), `sase_block`, [TODOs](../task-todos.md#json) (`todo_count`, `todos[]`), and `question` ([answer state](../questions.md#requests), or null). `count` includes Blocked; `eligible` excludes it. |
 | `bob agents requests -t LOCATOR` or `-n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) accept untagged or closed tasks (closed has `todo_count` 0). `-t` also reads `done/` (`archived: true`, `eligible: false`). `PATH` is vault-relative; lines are 1-based. |
 | `bob agents requests -t LOCATOR -f json -m` | One `request`, `warnings[]`, and linked emails in [`mail[]`](#agent-request-mail). |
-| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]` (same schema on errors). |
-| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]` (same schema on errors). |
+| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, bounded `attachment`, and `warnings[]` (same schema on errors). |
+| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, bounded `image`, and `warnings[]` (same schema on errors). |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
 | `bob agents list`, `show` | `agents[]` or one `agent_note` with `owner`, `owned` (`host` stays the hostname), evidence, timeline, `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`, `agent_count`; `show` has [`saved_recipe`](../agents.md#saved-block) and [`contributions[]`](../agents.md#contributions-json). |
-| `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
+| `bob agents anchor`, `place`, `refuse` | `changed`, locator, path, line, digests. `anchor` adds note revision, `refuse` also action and row, `place` [`machine_pick`](../agents.md#place). |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Bind reports task link and lane; update reports state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents capacity` | `now`, ordered [`machines[]`](../agents.md#capacity-json), optional [`auto`](../agents.md#capacity-pacing); `-d` gives [one day](../agents.md#capacity-day). |
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, and `task_left_open: "gmail"` only when it leaves a [Gmail Task](../agents.md#accept-email) open. `redo` adds `change_request`. |
 
-Each request has boolean `eligible`. `snapshot.reqs[].created_at`
+Requests have boolean `eligible`. `snapshot.reqs[].created_at`
 requires a valid creation minute. Area and project entries in
 `parent_chain[]` include
 [`agent_instructions`](../agents.md#agent-instructions)
 (`{state, items[], diagnostics[]}`) when set. `logged_runs[]` lists
 [logged runs](../agents.md#request-logged-runs).
 
-`queued: true` marks [pending writes](../agents.md#queued) on individual
-requests or at top level for `anchor`, `bind` and `refuse`. Manual bindings
+`queued: true` marks [pending writes](../agents.md#queued) on
+requests or at top level for `anchor`, `bind`, `place` and `refuse`. Manual bindings
 are never queued.
 [Version 2 claims](../vault-git-sync.md#queue-records) preserve later edits
 to the same eligible task. Version 1 may hold changed requests for review.

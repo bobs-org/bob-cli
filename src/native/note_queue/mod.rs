@@ -217,6 +217,7 @@ impl Queue {
                                 | operation::Operation::AnchorTask(_)
                                 | operation::Operation::ClaimTask(_)
                                 | operation::Operation::RefuseTask(_)
+                                | operation::Operation::PlaceTask(_)
                         )
                     )
                     && target

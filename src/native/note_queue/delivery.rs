@@ -655,6 +655,10 @@ fn split_by_effect(
                 &records[&made.change.event],
                 &claim,
             ),
+            // The name may be one that somebody typed.
+            Some(Operation::PlaceTask(_)) => {
+                dispatch::is_placed(&evidence, &records[&made.change.event])
+            }
             _ => evidence.is_settled(&records[&made.change.event]),
         }
     }))

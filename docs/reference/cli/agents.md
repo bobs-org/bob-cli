@@ -22,6 +22,7 @@ Commands:
   capacity  Show free agent room on every configured machine
   drop      Drop an agent run, or file it in its task's Agent Log
   list      List agent notes with state, task, project, and run (default)
+  place     Pick a machine for a requested task that says @auto
   redo      Request changes on a returned agent run
   refuse    Show or clear why dispatch refused a requested task
   relink    Rewrite only the evidence links in one agent note
@@ -44,6 +45,7 @@ Examples:
   bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents drop -a bob-cli-k3 --log  File a finished run in its task's Agent Log
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents place -t work.md#^x -e DIGEST -o dispatch  Pick a machine for @auto
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
@@ -406,6 +408,61 @@ Exit codes:
   2  usage or configuration error
 
 See docs/agents.md.
+```
+
+## bob agents place
+
+Pick a machine for a requested task that says @auto
+
+```text title="bob agents place --help"
+Pick the machine for one requested task whose sase block says @auto, and write its name in place of auto, in one guarded write under the vault lock. The task must have a block ID, be tagged #agent, be open and not Blocked, and wait for nothing that is unfinished. Pass its intent_digest from bob agents requests as --expect. An open TODO does not matter. The pick is the one %sase:auto makes in bob capture, from a capacity reading at most 20 seconds old, after one unit is promised for every other task whose agent can start now on a machine it names. With agents.capacity_pacing off, or without a usable reading, the default machine gets the task, or the first one that allows automatic work. A block that names a machine already is reported unchanged. Only the default machine (agents.writer) may pick. A machine in notes.servers queues the name for the enrolled machine, and refuses while that machine cannot make a place_task change. See docs/agents.md#place.
+
+Usage: bob agents place [OPTIONS] --expect <DIGEST> --origin <ORIGIN> --task <LOCATOR>
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -e, --expect <DIGEST>
+          The record's intent_digest; exit 3 when the task's differs
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -o, --origin <ORIGIN>
+          Who writes: dispatch (only on the default machine)
+
+          [possible values: dispatch]
+
+  -t, --task <LOCATOR>
+          Task: path#^id, note:block-id, or [[note#^block-id]]
+
+Examples:
+  bob agents place -t work.md#^gkeep-images -e 3f2a9c01b7de -o dispatch
+  bob agents place -t work.md#^gkeep-images -e 3f2a9c01b7de -o dispatch -f json
+
+Environment:
+  BOB_AGENTS_CURL  Replace curl for gateway requests (default: curl on PATH)
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.writer is the default machine, agents.machines lists the ones to pick from
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  HOSTNAME         This host's name, compared with agents.machines
+  NO_COLOR         Disable colored output
+  XDG_STATE_HOME   Capacity cache base (default ~/.local/state)
+
+Exit codes:
+  0  placed, or the block names a machine already
+  1  vault I/O failure, lock busy, the note changed mid-write, or a queued change is in the way
+  2  usage or configuration error, not the default machine, every machine excluded, an enrolled machine that is too old, bad locator, or a task that is missing, closed, held, or not @auto
+  3  the task's intent digest no longer matches
+
+See docs/agents.md#place.
 ```
 
 ## bob agents redo
@@ -959,3 +1016,4 @@ See docs/agents.md.
 
 - [Agent notes](../../agents.md)
 - [Agent notes](../../agents.md#capacity)
+- [Agent notes](../../agents.md#place)

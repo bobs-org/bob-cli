@@ -76,6 +76,27 @@ impl NoteTaskScan {
             .flat_map(|owner| &owner.candidates)
             .map(|&index| &self.markdown.fences[index])
     }
+
+    /// `contents` with `machine` in place of the `@auto` of a task's block.
+    /// `None` when that block says anything else.
+    pub(crate) fn place_machine(
+        &self,
+        contents: &str,
+        task_line: usize,
+        machine: &str,
+    ) -> Option<String> {
+        if self.sase_block(task_line).machine()
+            != Some(sase_opener::AUTO_MACHINE)
+        {
+            return None;
+        }
+        let bytes = self.sase_fences(task_line).next()?.bytes.clone();
+        let fence =
+            sase_opener::place_machine(&contents[bytes.clone()], machine)?;
+        let (before, after) =
+            (&contents[..bytes.start], &contents[bytes.end..]);
+        Some(format!("{before}{fence}{after}"))
+    }
 }
 
 pub(super) fn by_owner(

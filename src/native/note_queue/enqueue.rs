@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::{
     dispatch,
-    event::{self, Target},
+    event::{self, Enrolled, Target},
     installation,
     operation::{self, Operation},
     Applier, Queue, Queued, State, Streams,
@@ -43,20 +43,12 @@ pub(in crate::native) fn route(
     path: &str,
     operation: &Operation,
 ) -> Result<Route, String> {
-    let own = installation::read(vault).map_err(|error| {
-        format!("cannot tell whether this machine is enrolled: {error}")
-    })?;
     // It has everybody's changes and makes them itself.
-    if let (Applier::One(applier), Some(own)) = (queue.streams.applier(), own)
-        && applier.installation == own
-    {
+    if is_applier(vault, &queue.streams)? {
         return Ok(Route::Direct);
     }
-    let servers = config::load_notes_config(&config::config_path())
-        .map_err(|error| error.to_string())?
-        .servers;
-    let is_queueing = servers.iter().any(|server| server == host)
-        && version(&queue.streams, operation.kind()).is_some();
+    let is_queueing =
+        is_server(host)? && version(&queue.streams, operation.kind()).is_some();
     if is_queueing {
         return Ok(Route::Queue);
     }
@@ -76,6 +68,53 @@ pub(in crate::native) fn route(
             change.host
         )),
     })
+}
+
+fn is_applier(vault: &Path, streams: &Streams) -> Result<bool, String> {
+    let own = installation::read(vault).map_err(|error| {
+        format!("cannot tell whether this machine is enrolled: {error}")
+    })?;
+    Ok(matches!(
+        (streams.applier(), own),
+        (Applier::One(applier), Some(own)) if applier.installation == own
+    ))
+}
+
+fn is_server(host: &str) -> Result<bool, String> {
+    let notes = config::load_notes_config(&config::config_path())
+        .map_err(|error| error.to_string())?;
+    Ok(notes.servers.iter().any(|server| server == host))
+}
+
+/// Why `host` has to queue a change of this type and cannot, for a change that
+/// must not become the direct write that [`route`] allows until the enrolled
+/// machine can make it. `None` when there is no such problem.
+pub(in crate::native) fn cannot_queue(
+    vault: &Path,
+    streams: &Streams,
+    host: &str,
+    kind: &str,
+) -> Result<Option<String>, String> {
+    if is_applier(vault, streams)? || !is_server(host)? {
+        return Ok(None);
+    }
+    let standing = streams.standing();
+    if standing.is_empty() {
+        return Ok(Some(format!(
+            "{host} queues changes to notes, and no machine is enrolled to make them; run bob vault-sync enroll on the Mac"
+        )));
+    }
+    let versions = operation::supported().remove(kind).unwrap_or_default();
+    let can_make = |machine: &&&Enrolled| {
+        versions.iter().any(|it| machine.can_make(kind, *it))
+    };
+    let too_old = standing.iter().find(|machine| !can_make(machine));
+    Ok(too_old.map(|machine| {
+        format!(
+            "Bob on {} cannot make a queued {kind} change yet; update it there and sync both machines",
+            machine.host
+        )
+    }))
 }
 
 /// The version in which a change of this type is queued: the newest one that

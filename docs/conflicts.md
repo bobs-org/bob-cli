@@ -265,7 +265,7 @@ nothing or everything differs. A whole file has no rows.
 The rows compare the change with the block in the note now. A held
 [`claim_task` version 2](vault-git-sync.md#queue-records) keeps every later edit, so while it
 cannot be made, its rows show only what it does itself: the task it was queued for, before and
-after.
+after. So does a held `place_task`.
 
 `destructive` choices take something out of the vault or replace it, so a client shows what
 they would do before it sends one. A `warning` names a side effect, such as asking an agent
