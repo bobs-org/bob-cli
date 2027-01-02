@@ -499,7 +499,8 @@ fn a_draft_follows_a_moved_request_but_prefers_its_original_note() {
             operation.clone(),
         )]);
         let full = Projection::read(&vault.root, &vault.env).unwrap();
-        let draft = Projection::for_draft(&vault.root, &vault.env).unwrap();
+        let draft =
+            Projection::for_draft(&vault.root, || vault.env.clone()).unwrap();
         let path = if moved { "shed.md" } else { "garden.md" };
         assert!(full.text(path).unwrap().contains("busy · wait"));
         for note in ["garden.md", "shed.md"] {

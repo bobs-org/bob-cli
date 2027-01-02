@@ -194,10 +194,35 @@ SASE_AUTO_LANES = (
     CaptureLane("parse-sase-auto", "parse", sigil=SASE_AUTO_DRAFT),
     CaptureLane("dry-run-sase-auto", "dry-run", sigil=SASE_AUTO_DRAFT),
 )
+# Two agents in the `--note-vault` vault. The first one waits for a task there.
+# The second seems free until the last item says that it waits too, so Bob plans
+# this draft twice.
+SASE_AUTO_HELD_DRAFT = (
+    'Fix sink @work^sink ~work:ship|"starts after" %o:agent %sase:auto\n\n'
+    "Fix tap @work^tap %o:agent %sase:auto\n\n"
+    'Find the leak @work^leak ~~-|"starts after"'
+)
+SASE_AUTO_HELD_LANE = CaptureLane(
+    "dry-run-sase-auto-held", "dry-run", sigil=SASE_AUTO_HELD_DRAFT
+)
 # A note filed on an existing task. Its cost follows the size of the task's
 # note, so it checks the target and the preview before it times anything.
 NOTE_EDIT_LANE = CaptureLane("dry-run-note-edit", "dry-run", "link")
 NOTE_EDIT_DRAFT = "@work+ship TODO: verify"
+# The throwaway vault of `--note-vault` can pick a machine, and keeps `@auto`
+# on an agent that waits.
+NOTE_VAULT_CONFIG = """\
+plan:
+agents:
+  writer: athena
+  capacity_pacing: true
+  capacity_pacing_waits: true
+  machines:
+    - {name: athena, label: one, color: blue}
+    - {name: apollo, label: two, color: orange}
+relations:
+  agent_wait_labels: [starts after]
+"""
 LANE_BY_NAME = {
     lane.name: lane
     for lane in (
@@ -207,6 +232,7 @@ LANE_BY_NAME = {
         CLIP_NOW_LANE,
         NOTE_EDIT_LANE,
         *SASE_AUTO_LANES,
+        SASE_AUTO_HELD_LANE,
     )
 }
 # Stands in for a controlled draft in a report, which may be shared.
@@ -1151,13 +1177,15 @@ def make_note_vault(folder: Path, lines: int) -> Dict[str, str]:
         "\n".join(head + siblings) + "\n", encoding="utf-8"
     )
     config = folder / "config.yml"
-    config.write_text("plan:\n", encoding="utf-8")
+    config.write_text(NOTE_VAULT_CONFIG, encoding="utf-8")
     subprocess.run(["git", "init", "--quiet", str(vault)], check=True)
     env = os.environ.copy()
     env.pop("BOB_DAY_FILE", None)
     env["BOB_DIR"] = str(vault)
     env["BOB_CONFIG_FILE"] = str(config)
     env["XDG_CACHE_HOME"] = str(folder / "cache")
+    # Without a saved reading, every machine pick is the same fallback.
+    env["XDG_STATE_HOME"] = str(folder / "state")
     return env
 
 
@@ -1230,6 +1258,8 @@ def build_parser() -> argparse.ArgumentParser:
             "clipboard is never read. "
             "Optional machine lanes: parse-sase-auto and dry-run-sase-auto use "
             "`%sase:auto` (requires agents.capacity_pacing in config). "
+            "dry-run-sase-auto-held needs --note-vault: one agent waits behind "
+            "a link, and a later item makes the other wait. "
             "Vault-specific ids are taken from capture-complete before timing. "
             "--link-draft supplies a controlled draft for parse-link, dry-run-link "
             "and dry-run-note-edit. "
@@ -1478,6 +1508,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 def run(args: argparse.Namespace, source_env: Dict[str, str]) -> int:
     try:
         selected = selected_lanes(args.only)
+        if SASE_AUTO_HELD_LANE in selected and args.note_vault is None:
+            raise BenchError("dry-run-sase-auto-held needs --note-vault")
         if NOTE_EDIT_LANE in selected and not args.link_draft:
             raise BenchError(
                 "dry-run-note-edit needs --link-draft or --note-vault"

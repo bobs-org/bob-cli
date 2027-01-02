@@ -436,6 +436,24 @@ class BenchCaptureTests(unittest.TestCase):
             ],
         )
 
+    def test_held_lane_runs_only_in_the_throwaway_vault(self):
+        lane = bench_capture.SASE_AUTO_HELD_LANE
+        self.assertNotIn(lane, bench_capture.LANES)
+        with tempfile.TemporaryDirectory() as temp:
+            env = bench_capture.make_note_vault(Path(temp), 45)
+            work = (Path(env["BOB_DIR"]) / "work.md").read_text(encoding="utf-8")
+            config = Path(env["BOB_CONFIG_FILE"]).read_text(encoding="utf-8")
+        self.assertEqual(len(work.splitlines()), 45)
+        self.assertIn("capacity_pacing_waits: true", config)
+        draft = bench_capture.lane_argv(lane, SimpleNamespace())[-1]
+        self.assertIn("- [ ] #task Ship ^ship\n", work)
+        self.assertIn("~work:ship|", draft)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            result = bench_capture.main(["-o", lane.name, "-b", "bob"])
+        self.assertEqual(result, 1)
+        self.assertIn("needs --note-vault", stderr.getvalue())
+
     def test_only_selection_keeps_canonical_order(self):
         selected = bench_capture.selected_lanes(
             ["capture-targets,parse-plain", "complete-plus"]

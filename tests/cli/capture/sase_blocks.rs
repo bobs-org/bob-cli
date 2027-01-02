@@ -750,7 +750,7 @@ fn machine_menu_appends_cached_capacity_without_fetching_or_locking() {
     );
 }
 
-const PACING: &str = concat!(
+pub(super) const PACING: &str = concat!(
     "agent:\n  name_env: [BOB_TEST_AGENT_NAME]\n",
     "gaps:\n  track_empty: false\n",
     "themes:\n  FIX: blue\n  WORK: red\n",
@@ -759,12 +759,12 @@ const PACING: &str = concat!(
     "    - {name: apollo, label: server, color: orange, gateway_url: https://apollo.example}\n",
 );
 
-struct AutoVault {
-    temp: tempfile::TempDir,
+pub(super) struct AutoVault {
+    pub(super) temp: tempfile::TempDir,
 }
 
 impl AutoVault {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         use super::agent_links::{DAY, OPEN_DAY};
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -786,7 +786,7 @@ impl AutoVault {
         Self { temp }
     }
 
-    fn command(&self) -> std::process::Command {
+    pub(super) fn command(&self) -> std::process::Command {
         let root = self.temp.path();
         let vault = root.join("vault");
         let mut command = bob_command();
@@ -807,7 +807,7 @@ impl AutoVault {
         command
     }
 
-    fn capture(&self, draft: &str, preview: bool) -> Value {
+    pub(super) fn capture(&self, draft: &str, preview: bool) -> Value {
         let mut command = self.command();
         if preview {
             command.arg("--dry-run");
@@ -819,7 +819,7 @@ impl AutoVault {
     }
 
     /// Live for pacing, older than the capacity command's fetch interval.
-    fn cache(&self, athena: u64, apollo: u64) {
+    pub(super) fn cache(&self, athena: u64, apollo: u64) {
         let row = |name: &str, free: u64| {
             serde_json::json!({
                 "name": name, "gateway_url": format!("https://{name}.example"),

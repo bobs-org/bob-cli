@@ -100,6 +100,10 @@ span has no hue. A capture reports the resolved name in `machine` and adds
 an optional [`machine_pick`](json-capture.md#sase-block-recipes). Saved notes
 use the existing named fence format. With pacing off, the reserved word
 returns `capacity_pacing_off`. Write `%sase: auto` for literal recipe text.
+The setting `agents.capacity_pacing_waits` is an addition that is off by default. With it
+on, a capture can also report `machine: "auto"` and a `machine_pick` with the `reason`
+`waiting` and no `hue`, and save `sase @auto`. Readers of saved notes from before
+[agent requests](#agent-requests) had `auto` refuse such a task.
 
 Grammar 68 is a breaking change: beneath a `!note:block-id`
 question, `- record:: no` closes it without a record. `record::no`, without the space, was a plain

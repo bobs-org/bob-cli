@@ -60,7 +60,7 @@ impl<'a> DraftVault<'a> {
                 .into_iter()
                 .map(|(path, text)| (slash_path(&path), text))
                 .collect(),
-            queued: Projection::for_draft(root, &ob::child_env()),
+            queued: Projection::for_draft(root, ob::child_env),
         }
     }
 
@@ -104,6 +104,14 @@ pub(crate) enum End<'a> {
     },
     /// The text of a task that no note has yet.
     New(&'a str),
+}
+
+/// How to find one task in its note.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TaskAt<'a> {
+    BlockId(&'a str),
+    /// Zero-based.
+    Line(usize),
 }
 
 /// What one link means for its source's agent.
@@ -168,6 +176,28 @@ impl DraftWaits<'_> {
             return Vec::new();
         };
         self.waits.waits_for(&mut self.notes, path, &contents, line)
+    }
+
+    /// Whether a task asks for an agent that cannot start yet: the task is
+    /// Blocked, or something it waits for is unfinished.
+    pub(crate) fn is_held(&mut self, path: &Path, task: TaskAt<'_>) -> bool {
+        let found = match task {
+            TaskAt::BlockId(id) => {
+                self.waits.task_with_id(&mut self.notes, path, id)
+            }
+            TaskAt::Line(line) => {
+                let place = Place::new(path, line);
+                self.waits
+                    .task_at(&mut self.notes, &place)
+                    .map(|(lane, text)| (place, lane, text))
+            }
+        };
+        let Some((place, lane, text)) = found else {
+            return false;
+        };
+        !agent_tags::line_tags(&text).is_empty()
+            && (lane == Lane::Blocked
+                || !unfinished(&self.waits_for(path, place.line)).is_empty())
     }
 
     /// What a link from `source` to `target` means under a label that holds

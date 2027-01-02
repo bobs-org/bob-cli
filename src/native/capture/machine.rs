@@ -1,12 +1,18 @@
 //! Resolve automatic SASE addresses before planning any writes. Replanning
 //! shares the reading and its clock, but counts promises from zero again.
+//!
+//! With `agents.capacity_pacing_waits`, an agent that cannot start yet keeps
+//! `@auto`, and its machine is picked later. Only the planned notes show what
+//! holds an agent, so [`super::agent_waits::guess`] says it first, and the
+//! planner plans again when [`super::agent_waits::judge`] disagrees.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 
 use super::{
-    agent_needs, request_context, CaptureError, ParsedCaptureItem, Styler,
+    agent_needs, plan::existing_edit_target, request_context, CaptureError,
+    ParsedCaptureItem, Styler,
 };
 use crate::native::{
     agents::capacity::{
@@ -18,6 +24,7 @@ use crate::native::{
     capture_language::{SaseBlockIntent, SaseMachine},
     config::AgentsConfig,
     pomodoro_homes::Hue,
+    sase_opener::AUTO_MACHINE,
     writer_pin::host_slug,
 };
 
@@ -32,18 +39,36 @@ pub(super) struct CaptureMachine {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct MachinePickJson {
     source: &'static str,
-    reason: PickReason,
-    hue: Hue,
+    /// A [`PickReason`], or `waiting`.
+    reason: &'static str,
+    /// None until a machine is picked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hue: Option<Hue>,
     summary: String,
+}
+
+impl MachinePickJson {
+    /// The pick of an agent that cannot start yet.
+    fn later() -> Self {
+        Self {
+            source: "auto",
+            reason: "waiting",
+            hue: None,
+            summary: "picked when it can start".to_owned(),
+        }
+    }
 }
 
 impl CaptureMachine {
     pub(super) fn print_pick(&self) {
         if let Some(pick) = &self.machine_pick {
             let styler = Styler::detect();
+            let mark = match pick.hue {
+                Some(hue) => styler.xterm256(hue.xterm(), "●"),
+                None => styler.dim("○"),
+            };
             println!(
-                "  runs on {} {} · {}",
-                styler.xterm256(pick.hue.xterm(), "●"),
+                "  runs on {mark} {} · {}",
                 self.machine,
                 styler.dim(&pick.summary),
             );
@@ -66,20 +91,55 @@ fn snapshot(config: &AgentsConfig, preview: bool) -> CapacitySnapshot {
     CapacitySnapshot { doc, now }
 }
 
+/// The draft positions of the agents that cannot start yet.
+pub(super) type Held = BTreeSet<usize>;
+
+fn wants_pick(item: &ParsedCaptureItem) -> bool {
+    let set = item.parsed.sase_block.set();
+    set.is_some_and(|set| set.machine == SaseMachine::Auto)
+}
+
+/// The draft positions whose agent may be held, which changes a pick. Empty
+/// unless the setting is on and an item that may be tagged says `%sase:auto`.
+/// An existing task can have its tag already, which only its note shows.
+pub(super) fn may_be_held(
+    items: &[ParsedCaptureItem],
+    config: &AgentsConfig,
+) -> Vec<usize> {
+    let may_be_tagged = |item: &ParsedCaptureItem| {
+        agent_needs::tags_agent(item)
+            || existing_edit_target(&item.parsed).is_ok()
+    };
+    if !config.capacity_pacing_waits
+        || !items.iter().any(|it| wants_pick(it) && may_be_tagged(it))
+    {
+        return Vec::new();
+    }
+    // An agent behind the last pick changes no pick.
+    let last = items.iter().rposition(wants_pick).unwrap_or_default();
+    (0..=last).filter(|at| may_be_tagged(&items[*at])).collect()
+}
+
 /// Keyed by draft position, before planning can expand or combine items.
+/// The agents in `held` get no machine yet and take no room from the others.
 pub(super) fn resolve(
     items: &mut [ParsedCaptureItem],
     config: &AgentsConfig,
     preview: bool,
+    held: &Held,
     warnings: &mut Vec<String>,
 ) -> Result<HashMap<usize, MachinePickJson>, CaptureError> {
     let mut picks = HashMap::new();
-    let Some(last) = items.iter().rposition(|item| {
-        item.parsed
-            .sase_block
-            .set()
-            .is_some_and(|set| set.machine == SaseMachine::Auto)
-    }) else {
+    for &position in held {
+        if let SaseBlockIntent::Set(set) =
+            &mut items[position].parsed.sase_block
+            && set.machine == SaseMachine::Auto
+        {
+            set.machine = SaseMachine::Named(AUTO_MACHINE.to_owned());
+            picks.insert(position, MachinePickJson::later());
+        }
+    }
+    let Some(last) = items.iter().rposition(wants_pick) else {
         return Ok(picks);
     };
     let reading = request_context::capacity(|| snapshot(config, preview));
@@ -113,13 +173,16 @@ pub(super) fn resolve(
                 position,
                 MachinePickJson {
                     source: "auto",
-                    reason: pick.reason,
-                    hue: pick.machine.color,
+                    reason: pick.reason.as_str(),
+                    hue: Some(pick.machine.color),
                     summary: pick.summary(preview),
                 },
             );
         }
-        if position < last && agent_needs::tags_agent(item) {
+        if position < last
+            && agent_needs::tags_agent(item)
+            && !held.contains(&position)
+        {
             let set = item.parsed.sase_block.set();
             let named = set.and_then(|set| set.machine.name());
             promise_unit(&mut promised, config, named);

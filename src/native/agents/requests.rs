@@ -39,7 +39,9 @@ use std::{
     sync::LazyLock,
 };
 
-pub(crate) use draft::{AgentWaitJson, DraftVault, End, LinkWait, Tagged};
+pub(crate) use draft::{
+    AgentWaitJson, DraftVault, End, LinkWait, Tagged, TaskAt,
+};
 pub(crate) use export::ExportKind;
 use instructions::ChainInstructions;
 pub(crate) use logged::LoggedRunRecord;

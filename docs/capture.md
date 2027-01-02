@@ -1447,6 +1447,17 @@ Bob writes the chosen name (`sase @apollo`), even for a recipe without
 A draft fence can also start with ```` ```sase @auto ````. Case doesn't matter.
 To start the recipe itself with the word “auto”, write `%sase: auto`.
 
+With `agents.capacity_pacing_waits` on, an agent that can't start yet keeps
+`sase @auto`, and Bob [picks its machine later](agents.md#pacing-waits):
+
+```bash
+bob capture --dry-run 'Write the docs @work^docs %o:agent ~work:parser|"starts after" %sase:auto'
+```
+
+```text
+runs on ○ auto · picked when it can start
+```
+
 With two or more machines, `bob capture-complete` answers at the colon with
 the `sase_machine` context, the MACHINE menu. Its rows are the configured
 machines. The default one (`agents.writer`) comes first, and the rest keep

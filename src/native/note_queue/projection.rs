@@ -64,16 +64,18 @@ impl Projection {
 
     /// Draft waits read only projected text. If no change can run, there
     /// can be no such text. In particular, explaining a hold requires a
-    /// search for moved tasks, but a held change never edits a note.
+    /// search for moved tasks, but a held change never edits a note. It can
+    /// take a shell to build `child_env`, so an empty queue never asks for it.
     pub(in crate::native) fn for_draft(
         vault: &Path,
-        child_env: &ChildEnv,
+        child_env: impl FnOnce() -> ChildEnv,
     ) -> Option<Self> {
         let queue = Queue::read(vault).ok()?;
         let pending = queue.pending();
         if pending.iter().all(|(_, state)| *state == State::Held) {
             return None;
         }
+        let child_env = &child_env();
 
         // A single dispatch change cannot depend on an earlier edit
         // moving its task. Evidence::target always prefers a candidate

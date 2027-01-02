@@ -1589,7 +1589,8 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 
 Store a recipe inline, on an indented `%sase:` line or in a child fence.
 Name a [machine](../capture.md#machine-menu) after `:` or let Bob choose
-with `%sase:auto` or `sase @auto`. A space starts recipe text.
+with `%sase:auto` or `sase @auto`. [Waiting agents](../agents.md#pacing-waits) can
+get theirs later. A space starts recipe text.
 `%o:agent` requests dispatch. `%sase!` clears unless it redirects a live request.
 
 ```text

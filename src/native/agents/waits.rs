@@ -436,6 +436,17 @@ impl<'a> Waits<'a> {
         Some((place, task.lane, task.line))
     }
 
+    /// The lane and the line of the task at a place.
+    pub(crate) fn task_at(
+        &mut self,
+        vault: &mut dyn NoteSource,
+        place: &Place,
+    ) -> Option<(Lane, String)> {
+        self.note(vault, &place.path)?;
+        let task = self.task(place)?;
+        Some((task.lane, task.line))
+    }
+
     /// Use this text for the note at `path`. A line number of the caller's
     /// belongs to it, and not to an older text that some link has led to.
     fn keep(&mut self, path: &Path, contents: &str) {

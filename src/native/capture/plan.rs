@@ -1,9 +1,12 @@
 //! Batch/item planning and capture formatting helpers.
+use super::agent_waits::DraftedTask;
 use super::keep_moving_net::KeepMovingTrace;
 use super::label_facts::{
     check_label_descriptions, describe_relation_updates, LabelFacts,
     OneOffForm, TypedLabel,
 };
+use super::machine::Held;
+use super::todo_rows::FoundBy;
 use super::*;
 use crate::native::block_ids_in_use::BlockIdsInUse;
 use crate::native::capture_language::draft_refs::{
@@ -84,6 +87,9 @@ pub(super) fn effective_clip_requests(
 }
 
 pub(super) struct PlannedCaptureBatch {
+    /// The agents that cannot start yet, when this plan took others for them
+    /// and has to be made again.
+    pub(super) held_instead: Option<Held>,
     /// SHA-256 of the ordered JSON string array of clipboard values selected
     /// by all clip sites. Absent when no clipboard values were selected.
     pub(super) clip_sha256: Option<String>,
@@ -369,15 +375,25 @@ fn plan_capture_batch_inner(
     sase_blocks: bool,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
     let _request_scope = super::request_context::RequestScope::enter();
+    // Plan, and once more when the guess which agents wait was wrong. Only a
+    // draft asks for a pick, so typed items are never planned again here.
     let plan = |typed_items, bare| {
-        plan_capture_batch_once(
-            request,
-            routing,
-            config_path,
-            typed_items,
-            sase_blocks,
-            bare,
-        )
+        let once = |typed_items, held: Option<&Held>| {
+            plan_capture_batch_once(
+                request,
+                routing,
+                config_path,
+                typed_items,
+                sase_blocks,
+                bare,
+                held,
+            )
+        };
+        let batch = once(typed_items, None)?;
+        match &batch.held_instead {
+            Some(held) => once(None, Some(held)),
+            None => Ok(batch),
+        }
     };
     let batch = plan(typed_items, BareClose::File)?;
     if keeps_bare_filing(request, &batch)? {
@@ -394,6 +410,7 @@ fn plan_capture_batch_once(
     typed_items: Option<Vec<ParsedCaptureItem>>,
     sase_blocks: bool,
     bare: BareClose,
+    held: Option<&Held>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
     // One shared lazy request context per dry-run: a single settings read,
     // a single theme Catalog, and a single resolver index across the
@@ -501,10 +518,31 @@ fn plan_capture_batch_once(
             super::transfer::prefer_missing_source(error, request, &options)
         })?
     };
+    let now = bob_env::current_datetime();
+    let today = now.date();
+    let mut dependency_ctx =
+        DependencyContext::with_now(&request.bob_dir, today, now);
+    // A plan that is told which agents wait has nothing left to judge.
+    let may_be_held = match held {
+        Some(_) => Vec::new(),
+        None => {
+            super::machine::may_be_held(&parsed_draft.items, &agents_config)
+        }
+    };
+    let held = match held {
+        Some(held) => held.clone(),
+        None => super::agent_waits::guess(
+            &dependency_ctx,
+            &request.bob_dir,
+            &parsed_draft.items,
+            &may_be_held,
+        ),
+    };
     let mut machine_picks = super::machine::resolve(
         &mut parsed_draft.items,
         &agents_config,
         request.dry_run,
+        &held,
         &mut parsed_draft.warnings,
     )?;
     parsed_draft
@@ -681,16 +719,12 @@ fn plan_capture_batch_once(
         parsed_draft.global.map(|global| GlobalDestinationSummary {
             route: global.route,
         });
-    let now = bob_env::current_datetime();
-    let today = now.date();
     let roll_seed = config::roll_seed();
     let mut planner = CaptureBatchPlanner::default();
     if !request.dry_run {
         planner.id_reservations =
             collect_done::BlockIdReservations::for_vault(&request.bob_dir);
     }
-    let mut dependency_ctx =
-        DependencyContext::with_now(&request.bob_dir, today, now);
     let mut questions = DraftQuestions::file(
         request,
         &parsed_items,
@@ -2136,12 +2170,24 @@ fn plan_capture_batch_once(
         &mut items,
     );
     describe_relation_updates(&label_facts, &mut items);
-    super::agent_waits::judge_links(
+    let drafted = drafted_tasks(
+        &may_be_held,
+        &draft_identities,
+        &draft_item_at,
+        &items,
+        &applied.moves,
+        &planner,
+        &request.bob_dir,
+    );
+    let judged = super::agent_waits::judge(
         &dependency_ctx,
         &planner,
         &request.bob_dir,
         &mut items,
+        &drafted,
     );
+    let held_instead =
+        (!may_be_held.is_empty() && judged != held).then_some(judged);
     warnings.extend(label_warnings);
     // Last, so every move, repair, and settle above has already landed.
     warnings.extend(super::unresolved_links::unresolved_block_link_warnings(
@@ -2192,6 +2238,7 @@ fn plan_capture_batch_once(
         refuse_repeated_pasted_ids(&planner, &request.bob_dir)?;
     }
     Ok(PlannedCaptureBatch {
+        held_instead,
         clip_sha256: clip_snapshot.digest(),
         items,
         task_lineage,
@@ -3538,6 +3585,60 @@ fn new_tasks(
         }
     }
     tasks
+}
+
+/// Where the task of each item at `positions` is staged. An item without one
+/// is left out.
+fn drafted_tasks(
+    positions: &[usize],
+    identities: &DraftIdentities,
+    draft_item_at: &HashMap<usize, usize>,
+    items: &[PlannedCaptureItem],
+    routed: &[RoutedTaskMove],
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+) -> Vec<DraftedTask> {
+    let task_at = |position: usize| {
+        let planned = *draft_item_at.get(&position)?;
+        let result = &items[planned].result;
+        let named = identities
+            .get(&DraftOccurrence::item(position))
+            .map(|task| (task.home.clone(), task.block_id.clone()))
+            // No draft reference can name an existing task whose recipe
+            // the item edits, nor one of several that it selects.
+            .or_else(|| {
+                let id = result.block_id.clone()?;
+                Some((PathBuf::from(&result.relative_target), id))
+            });
+        let (note, found_by) = match named {
+            Some((home, id)) => {
+                let landed = routed.iter().find_map(|moved| {
+                    (moved.source == bob_dir.join(&home)
+                        && moved.old_block_id.as_ref() == Some(&id))
+                    .then_some((&moved.dest_relative, &moved.new_block_id))
+                });
+                match landed {
+                    Some((dest, new_id)) => {
+                        let id = new_id.clone().unwrap_or(id);
+                        (PathBuf::from(dest), FoundBy::BlockId(id))
+                    }
+                    None => (home, FoundBy::BlockId(id)),
+                }
+            }
+            None => {
+                let mut followed = planner.followed_tasks().iter();
+                let task = followed.find(|task| task.item == planned)?;
+                let note = task.note.strip_prefix(bob_dir).ok()?;
+                (note.to_path_buf(), FoundBy::Line(task.line))
+            }
+        };
+        Some(DraftedTask {
+            position,
+            note,
+            found_by,
+        })
+    };
+    positions.iter().filter_map(|at| task_at(*at)).collect()
 }
 
 /// Note and block ID of every task that this item's own `*` makes wait for
@@ -6135,7 +6236,7 @@ fn refuse_machine_clear(
 }
 
 /// The route and block ID an existing-task edit targets.
-fn existing_edit_target(
+pub(super) fn existing_edit_target(
     parsed: &ParsedCaptureText,
 ) -> Result<(&str, &str), CaptureError> {
     let route = parsed.route.as_deref().ok_or_else(|| {

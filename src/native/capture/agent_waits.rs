@@ -1,15 +1,28 @@
 //! What a draft means for the agents that wait (`docs/task-relations.md` §24).
 //!
 //! A new link with a label that holds agents says what it waits for, and a
-//! completion says which agents nothing holds any more. Both ask dispatch's
-//! own rule, over the notes as the draft leaves them.
+//! completion says which agents nothing holds any more. An agent that cannot
+//! start yet also gets no machine yet. All of them ask dispatch's own rule,
+//! over the notes as the draft leaves them.
 
-use super::{relation_sources::staged_markdown_overlay, *};
+use std::cell::{LazyCell, RefCell};
+
+use super::{
+    agent_needs::tags_agent,
+    machine::Held,
+    plan::{existing_edit_target, relative_target},
+    relation_sources::staged_markdown_overlay,
+    todo_rows::FoundBy,
+    *,
+};
 use crate::native::agents::{
     links::configured_folder,
-    requests::{task_lane, AgentWaitJson, DraftVault, End, Lane, Tagged},
+    requests::{
+        task_lane, AgentWaitJson, DraftVault, End, Lane, Tagged, TaskAt,
+    },
     waits::{title_of, State, WaitRule},
 };
+use crate::native::capture_language::RelationDirection;
 use crate::native::relation_labels::relation_label_key;
 use crate::native::task_complete::relation_successors::copy;
 
@@ -27,14 +40,74 @@ pub(super) struct AgentStartJson {
     pub(super) after: Vec<RelationTargetJson>,
 }
 
-/// Fill in `agent_wait` on every new link whose label holds agents. Runs once
+/// Which of the items at `positions` cannot start yet, as far as the draft and
+/// the notes before it show. [`judge`] has the last word: the draft can also
+/// finish a task, block one, or move it.
+pub(super) fn guess(
+    ctx: &DependencyContext,
+    bob_dir: &Path,
+    items: &[ParsedCaptureItem],
+    positions: &[usize],
+) -> Held {
+    // Most items link nothing, and need neither the setting nor a note.
+    let vault =
+        LazyCell::new(|| DraftVault::new(bob_dir, [], ctx.agent_waits()));
+    let waits = LazyCell::new(|| RefCell::new(vault.waits()));
+    let holds = |relation: &ParsedRelation| {
+        let key = relation.label.as_deref().map(relation_label_key);
+        let Some(label) = key
+            .filter(|_| relation.direction == RelationDirection::To)
+            .and_then(|key| ctx.agent_waits().name_of(&key))
+        else {
+            return false;
+        };
+        let target = End::Task {
+            path: &relative_target(Some(&relation.note)),
+            block_id: &relation.block_id,
+        };
+        relation.draft_ref.is_some()
+            || waits
+                .borrow_mut()
+                .link(label, End::New(""), target)
+                .is_none_or(|link| link.wait.state != State::Finished)
+    };
+    let is_held = |item: &ParsedCaptureItem| {
+        let parsed = &item.parsed;
+        let was_held = existing_edit_target(parsed).is_ok_and(|(route, id)| {
+            let note = relative_target(Some(route));
+            waits.borrow_mut().is_held(&note, TaskAt::BlockId(id))
+        });
+        was_held
+            || tags_agent(item)
+                && (!parsed.dependencies.is_empty()
+                    || parsed.relations.iter().any(holds))
+    };
+    positions
+        .iter()
+        .copied()
+        .filter(|at| is_held(&items[*at]))
+        .collect()
+}
+
+/// The task of one drafted item, in the note that it ends up in.
+pub(super) struct DraftedTask {
+    /// Its item's place in the draft.
+    pub(super) position: usize,
+    /// Vault-relative.
+    pub(super) note: PathBuf,
+    pub(super) found_by: FoundBy,
+}
+
+/// Fill in `agent_wait` on every new link whose label holds agents, and
+/// return which of `tasks` ask for an agent that cannot start yet. Runs once
 /// every write of the draft is staged.
-pub(super) fn judge_links(
+pub(super) fn judge(
     ctx: &DependencyContext,
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
     items: &mut [PlannedCaptureItem],
-) {
+    tasks: &[DraftedTask],
+) -> Held {
     let mut updates = items
         .iter_mut()
         .flat_map(|item| &mut item.result.relation_updates)
@@ -46,9 +119,12 @@ pub(super) fn judge_links(
                 )
         })
         .peekable();
-    // A draft without such a link never reads the setting.
-    if updates.peek().is_none() || ctx.agent_waits().is_empty() {
-        return;
+    // A draft with neither never reads the setting. A Blocked task is held
+    // whatever the setting says.
+    if tasks.is_empty()
+        && (updates.peek().is_none() || ctx.agent_waits().is_empty())
+    {
+        return Held::new();
     }
     let rule = ctx.agent_waits();
     let staged = staged_markdown_overlay(bob_dir, planner)
@@ -87,6 +163,17 @@ pub(super) fn judge_links(
             message,
         });
     }
+    tasks
+        .iter()
+        .filter(|task| {
+            let at = match &task.found_by {
+                FoundBy::BlockId(id) => TaskAt::BlockId(id),
+                FoundBy::Line(line) => TaskAt::Line(*line),
+            };
+            waits.is_held(&task.note, at)
+        })
+        .map(|task| task.position)
+        .collect()
 }
 
 /// The source of a link, also when this capture creates it.

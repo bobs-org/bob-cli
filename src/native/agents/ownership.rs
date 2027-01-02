@@ -326,6 +326,7 @@ mod tests {
             evidence_link_hosts: Vec::new(),
             run_log: false,
             capacity_pacing: Default::default(),
+            capacity_pacing_waits: false,
             writer,
             machines: MachinesPin::Configured(vec![
                 AgentMachine {

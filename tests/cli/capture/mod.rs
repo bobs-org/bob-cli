@@ -159,6 +159,7 @@ mod root_home;
 mod route_scopes;
 mod routing;
 mod row_ids;
+mod sase_auto_waits;
 mod sase_blocks;
 mod sase_shortcut;
 mod section_create;

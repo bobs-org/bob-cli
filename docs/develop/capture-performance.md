@@ -76,6 +76,10 @@ machine work only when the config lists at least two `agents.machines`.
 `parse-sase-auto` and `dry-run-sase-auto` time `Fix sink %o:agent %sase:auto`.
 They run only with `--only`, because Bob refuses that draft unless the config
 turns on [capacity pacing](../agents.md#capacity-pacing).
+`dry-run-sase-auto-held` previews two agents that
+[get their machine later](../agents.md#pacing-waits). One waits behind a link. The other
+looks free until the last item of the draft makes it wait, so Bob plans that draft
+twice. It runs only with `--note-vault`, whose config turns the setting on.
 In a config with an [agent signature](../records.md#agent-signed-notes), Bob also
 refuses it to an agent, so an agent has to time it in a throwaway vault.
 `complete-percent` opens the directive menu (`Fix sink %`), and `complete-clip`
@@ -1617,6 +1621,55 @@ These ran 120 times each in a throwaway vault with one small note:
 
 **The 20% gate passes.** No p50 rises more than 4%, and no p95 more than 11%,
 against either the build before or the parent.
+
+## Keeping `auto` for an agent that waits {#machine-wait-cost}
+
+With [`agents.capacity_pacing_waits`](../agents.md#pacing-waits) on, a dry run has to know
+which tagged tasks can't start. The lane is the capture dry-run preview, budgeted at
+150 ms on the Mac. Bob first guesses from the draft and the saved notes. After planning,
+it judges every guess on the staged notes, and plans again, once, only if one was wrong.
+A draft without a tagged `%sase:auto`, or a config without the setting, skips all of it.
+
+Two things keep this cheap:
+
+- An item with no link and no existing task opens no note for its guess.
+- The wait rule builds the environment for sync commands only when a queued change can
+  run. That used to start a shell for every preview of a link that holds an agent, and
+  cost about 4 ms.
+
+apollo release A/B, 2027-01-02, on a busy host, so these are floors. "Before" is
+`a616bfe0b`, and the control is a second copy of it. Commands ran 80 times each in random
+order after 3 warmups, in the throwaway vaults of `--note-vault`, with the setting on.
+Each cell is p50 / p95 in ms:
+
+| Lane | Lines | Before | Control | After | Bytes, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `parse-sase-auto` | 45 | 8.9 / 10.2 | 8.8 / 11.5 | 9.0 / 11.3 | 595 → 595 |
+| `dry-run-sase-auto` | 45 | 15.2 / 17.9 | 15.1 / 19.6 | 15.7 / 20.9 | 1802 → 1802 |
+| `dry-run-plain` | 45 | 13.1 / 17.0 | 13.3 / 17.9 | 13.2 / 18.0 | 1205 → 1205 |
+| `dry-run-sase-auto-held` | 45 | 29.0 / 39.8 | 29.0 / 38.3 | 35.8 / 44.5 | 6903 → 6784 |
+| `parse-sase-auto` | 1,014 | 9.3 / 13.7 | 9.5 / 11.6 | 9.6 / 12.8 | 595 → 595 |
+| `dry-run-sase-auto` | 1,014 | 15.8 / 20.2 | 16.1 / 21.3 | 16.6 / 22.5 | 1802 → 1802 |
+| `dry-run-plain` | 1,014 | 13.7 / 17.9 | 13.6 / 18.0 | 14.0 / 18.3 | 1205 → 1205 |
+| `dry-run-sase-auto-held` | 1,014 | 191.2 / 269.5 | 193.7 / 257.3 | 329.8 / 473.2 | 6919 → 6800 |
+
+**The 20% gate passes for the two lanes that existed.** Their p50 rises at most 5%, and
+their p95 at most 17% (7% against the control). `dry-run-sase-auto-held` is new: the older
+Bob picks a machine for both agents and plans once.
+
+**A wrong guess doubles the preview.** In a small note that stays well under 150 ms. In a
+note of 1,014 lines, three linked items were over the budget before, and planning them
+twice takes 1.7 times as long. That takes a later item that changes what an earlier agent
+waits for. A right guess costs at most 7% at p50, 30 runs each, at
+1,014 lines:
+
+| Draft | Before | After |
+| --- | ---: | ---: |
+| A new agent behind an open task | 135.1 / 208.8 | 136.4 / 210.2 |
+| A new agent that is free | 94.5 / 163.8 | 97.6 / 154.5 |
+| `%o:agent %sase:auto` on an existing task | 109.4 / 185.1 | 116.9 / 184.5 |
+
+The Mac was not measured. Time these lanes there before turning the setting on.
 
 ## Finding a task in either note {#idea-note-lookup}
 

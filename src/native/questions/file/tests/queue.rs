@@ -180,7 +180,7 @@ fn a_queued_or_held_id_never_authorizes_a_write() {
         let projection =
             Projection::read(&fixture.root(), &ob::child_env()).unwrap();
         assert_eq!(projection.text("dev.md").is_some(), !held);
-        let draft = Projection::for_draft(&fixture.root(), &ob::child_env());
+        let draft = Projection::for_draft(&fixture.root(), ob::child_env);
         assert_eq!(draft.is_some(), !held);
         if held {
             // The original, ID-less key still resolves on disk. The

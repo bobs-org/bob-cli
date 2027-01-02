@@ -1751,6 +1751,33 @@ the output has no `auto` or `auto_note`.
 The [capacity pacing study](https://github.com/bugyi-life/dev--research/blob/main/202612/capacity_pacing_auto_machine/capacity_pacing_auto_machine__final.md)
 explains why Bob checks room first and when a queue matters.
 
+### Agents that cannot start yet {#pacing-waits}
+
+A machine picked now says little about a task that starts hours later. Set
+`agents.capacity_pacing_waits: true` (off by default, and ignored while pacing is off)
+to let such a task keep `sase @auto` when you save it:
+
+| The task | What the capture saves |
+| --- | --- |
+| Is tagged `#agent` and waits for an unfinished task | `sase @auto` |
+| Is tagged `#agent` and Blocked | `sase @auto` |
+| Is tagged `#agent` and can start now | The picked machine |
+| Is not tagged `#agent` | The picked machine |
+
+The preview says `runs on ○ auto · picked when it can start`. Once nothing holds the
+task, the default machine [picks one](#place).
+
+Bob decides from the notes as the whole draft leaves them, by the rule that
+[holds the agent](#waiting-requests). An open task whose agent is done holds nothing. A
+task that waits promises no unit on any machine, even on one you named, so the other
+tasks of the draft see the machines as they are. A machine that a task names already
+stays when you add a link; type `%sase:auto` on the task again to have it picked later.
+
+A value that is not `true` or `false` makes `%sase:auto` refuse with `config_invalid`
+while pacing is on. Turn the setting on only after every machine has a Bob and a dispatch bridge that can read
+`@auto`. After you turn it off, new captures name a machine at once, and tasks that say
+`@auto` still get theirs.
+
 ## Anchor {#anchor}
 
 `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` gives

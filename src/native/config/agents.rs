@@ -35,6 +35,9 @@ pub(crate) struct AgentsConfig {
     pub(crate) machines: MachinesPin,
     /// Only automatic picks depend on this setting.
     pub(crate) capacity_pacing: CapacityPacing,
+    /// `agents.capacity_pacing_waits`: whether a capture leaves `@auto` on an
+    /// agent that cannot start yet. Only matters while pacing is on.
+    pub(crate) capacity_pacing_waits: bool,
     /// `agents.run_log`: whether `bob agents drop --log` may file runs in
     /// Agent Logs. Off when missing.
     pub(crate) run_log: bool,
@@ -175,6 +178,7 @@ impl Default for AgentsConfig {
             writer: WriterPin::Unset,
             machines: MachinesPin::Unset,
             capacity_pacing: CapacityPacing::Off,
+            capacity_pacing_waits: false,
             run_log: false,
         }
     }
@@ -273,14 +277,8 @@ pub(super) fn agents_config(
     };
     let writer = parse_writer(&mapping, path);
     let machines = parse_machines(&mapping, path, &writer);
-    let capacity_pacing = match mapping.get("capacity_pacing") {
-        None | Some(serde_yaml::Value::Bool(false)) => CapacityPacing::Off,
-        Some(serde_yaml::Value::Bool(true)) => CapacityPacing::On,
-        Some(_) => CapacityPacing::Invalid(format!(
-            "agents.capacity_pacing in {} must be true or false",
-            path.display()
-        )),
-    };
+    let (capacity_pacing, capacity_pacing_waits) =
+        parse_capacity_pacing(&mapping, path);
     let evidence_link_hosts = parse_evidence_link_hosts(&mapping, path)?;
     let run_log = parse_run_log(&mapping, path)?;
     let key = serde_yaml::Value::String("folder".to_owned());
@@ -290,6 +288,7 @@ pub(super) fn agents_config(
                 writer,
                 machines,
                 capacity_pacing,
+                capacity_pacing_waits,
                 evidence_link_hosts,
                 run_log,
                 ..AgentsConfig::default()
@@ -322,8 +321,30 @@ pub(super) fn agents_config(
         writer,
         machines,
         capacity_pacing,
+        capacity_pacing_waits,
         run_log,
     })
+}
+
+/// `agents.capacity_pacing` and `agents.capacity_pacing_waits`. While pacing
+/// is off, nothing reads the second one, mistake or not.
+fn parse_capacity_pacing(
+    mapping: &serde_yaml::Mapping,
+    path: &Path,
+) -> (CapacityPacing, bool) {
+    let switch = |key: &str| match mapping.get(key) {
+        None => Ok(false),
+        Some(serde_yaml::Value::Bool(is_on)) => Ok(*is_on),
+        Some(_) => Err(CapacityPacing::Invalid(format!(
+            "agents.{key} in {} must be true or false",
+            path.display()
+        ))),
+    };
+    match (switch("capacity_pacing"), switch("capacity_pacing_waits")) {
+        (Ok(false), _) => (CapacityPacing::Off, false),
+        (Ok(true), Ok(waits)) => (CapacityPacing::On, waits),
+        (Err(invalid), _) | (_, Err(invalid)) => (invalid, false),
+    }
 }
 
 /// `agents.run_log`: a plain boolean, off when absent or null.
@@ -932,6 +953,28 @@ agents:
             parse(two_machines()).unwrap().capacity_pacing,
             CapacityPacing::Off
         );
+    }
+
+    #[test]
+    fn waiting_agents_are_a_second_switch_behind_pacing() {
+        let read = |keys: &str| {
+            let text = two_machines()
+                .replace("  writer:", &format!("{keys}  writer:"));
+            let config = parse(&text).expect("config");
+            (config.capacity_pacing, config.capacity_pacing_waits)
+        };
+        let on = "  capacity_pacing: true\n";
+        let waits = "  capacity_pacing_waits: true\n";
+        assert_eq!(read(on), (CapacityPacing::On, false));
+        assert_eq!(read(&format!("{on}{waits}")), (CapacityPacing::On, true));
+        assert_eq!(read(waits), (CapacityPacing::Off, false));
+        let bad = "  capacity_pacing_waits: soon\n";
+        assert_eq!(read(bad), (CapacityPacing::Off, false));
+        let invalid = CapacityPacing::Invalid(
+            "agents.capacity_pacing_waits in /config.yml must be true or false"
+                .to_owned(),
+        );
+        assert_eq!(read(&format!("{on}{bad}")), (invalid, false));
     }
 
     #[test]

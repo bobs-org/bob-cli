@@ -89,15 +89,16 @@ record notes: its **value is written into the vault**
 - `agents.folder` ([agent notes](../agents.md#species)) defaults to `agents`.
 - `agents.writer` names the [default owner](../agents.md#writer-pin).
   `sase @machine` overrides it. Updates follow the claim's `dispatch_host` while listed.
-- `agents.capacity_pacing` enables [automatic picks](../agents.md#capacity-pacing)
-  (default `false`). Each machine's `capacity_pacing` defaults to `true`.
+- `agents.capacity_pacing` enables [automatic picks](../agents.md#capacity-pacing).
+  `agents.capacity_pacing_waits` [delays some](../agents.md#pacing-waits). Both default
+  to `false`; each machine's `capacity_pacing`, to `true`.
 - `agents.machines` (absent/null for single-host dispatch) requires unique
   lowercase `name` slugs, `label` and `color` (blue, orange, aqua, yellow,
-  magenta, green, violet or red). Optional fields include `hosts` (unshared
+  magenta, green, violet or red). Optional: `hosts` (unshared
   [hostnames](../agents.md#machine-hosts)), `key` (unique letter from the name),
   `gateway_url` (string) and [`sleeps`](../agents.md#capacity-day)
-  (default `false`). Bob reserves `auto` in `name` and `hosts`.
-  A configured writer must be listed and leads the menu. Only listed machines touch the
+  (default `false`). `auto` is reserved in `name` and `hosts`.
+  Any writer must be listed and leads the menu. Only listed machines touch the
   [agent task marker](../vault-git-sync.md#agent-task-marker) during sync.
 - Dispatch errors include `config_invalid`, `not_writer` (unset/unauthorized)
   and `wrong_machine` (different owner). List, show and manual binds need no ownership.

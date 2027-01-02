@@ -318,8 +318,9 @@ add `machine_pick`.
 }
 ```
 
-`reason` is `room`, `queue` (all full) or `unchecked` (fallback).
-`unchecked` previews promise another check. Unchecked saves add a warning.
+`reason` is `room`, `queue` (all full), `unchecked` (previews
+promise another check, saves warn) or [`waiting`](../agents.md#pacing-waits)
+(`machine: "auto"`, no `hue`).
 
 `capture-parse` emits `sase_block_payload` spans for opaque payload lines
 (zero-width on blank lines) and `directive` spans for `%sase:` / `%sase!` /
