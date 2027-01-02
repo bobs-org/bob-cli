@@ -232,7 +232,7 @@ answers include top-level `agent_wait_labels[]`).
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Open `#agent` (or retired `#agent_plan`/`#agent_research`) tasks in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports retired spellings even beside `#agent`. Rows carry `machine`, `sase_block`, [TODOs](../task-todos.md#json) (`todo_count`, `todos[]`), and `question` ([answer state](../questions.md#requests), or null). `count` includes Blocked; `eligible` excludes it. |
+| `bob agents requests` | Open `#agent` (or retired `#agent_plan`/`#agent_research`) tasks in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports retired spellings even beside `#agent`. Rows carry [`machine`](../agents.md#writer-pin) (optional `auto`), `sase_block`, [TODOs](../task-todos.md#json) (`todo_count`, `todos[]`), and `question` ([answer state](../questions.md#requests), or null). `count` includes Blocked; `eligible` excludes it. |
 | `bob agents requests -t LOCATOR` or `-n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) accept untagged or closed tasks (closed has `todo_count` 0). `-t` also reads `done/` (`archived: true`, `eligible: false`). `PATH` is vault-relative; lines are 1-based. |
 | `bob agents requests -t LOCATOR -f json -m` | One `request`, `warnings[]`, and linked emails in [`mail[]`](#agent-request-mail). |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]` (same schema on errors). |

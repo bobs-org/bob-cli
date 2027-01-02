@@ -20,6 +20,7 @@ use crate::native::{
     },
     config::AgentMachine,
     note_tasks::sase_blocks::SaseBlock,
+    sase_opener::AUTO_MACHINE,
     task_agent_ids::{line_links_in, AgentLinkFact},
     task_todos::is_tagged,
     walks::agents::{has_task_tag, AgentNotes, Reading, Run},
@@ -202,19 +203,35 @@ impl Rank {
 
 // --------------------------------------------------------------- machines
 
-/// A machine as a mark names it. Without a color, nothing in the settings has
-/// this name.
+/// A machine as a mark names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Machine {
     name: String,
-    hue: Option<&'static str>,
+    kind: MachineKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MachineKind {
+    /// Configured, with its color.
+    Known(&'static str),
+    /// Nothing in the settings has this name.
+    Unknown,
+    /// `@auto`: Bob picks the machine once the agent can start.
+    Auto,
 }
 
 impl Machine {
     fn known(row: &AgentMachine) -> Self {
         Self {
             name: row.name.clone(),
-            hue: Some(row.color.name()),
+            kind: MachineKind::Known(row.color.name()),
+        }
+    }
+
+    fn auto() -> Self {
+        Self {
+            name: AUTO_MACHINE.to_owned(),
+            kind: MachineKind::Auto,
         }
     }
 
@@ -226,7 +243,7 @@ impl Machine {
         }
         Self {
             name: shown,
-            hue: None,
+            kind: MachineKind::Unknown,
         }
     }
 
@@ -256,13 +273,16 @@ impl Machine {
     }
 
     fn is_unknown(&self) -> bool {
-        self.hue.is_none()
+        self.kind == MachineKind::Unknown
     }
 
     fn paint(&self, mark: Mark) -> Mark {
         Mark {
             text: Some(format!("@{}", self.name)),
-            hue: self.hue,
+            hue: match self.kind {
+                MachineKind::Known(hue) => Some(hue),
+                MachineKind::Unknown | MachineKind::Auto => None,
+            },
             text_warning: self.is_unknown(),
             ..mark
         }
@@ -287,27 +307,32 @@ impl Request {
     ) -> Option<Self> {
         let machines = routing.nameable()?;
         let asked = fact.machine.as_deref();
-        let machine = Machine::named(
-            machines,
-            asked.or(routing.record.default.as_deref())?,
-        );
+        let machine = match asked {
+            Some(AUTO_MACHINE) => Machine::auto(),
+            _ => Machine::named(
+                machines,
+                asked.or(routing.record.default.as_deref())?,
+            ),
+        };
         let name = &machine.name;
-        let clause = if machine.is_unknown() {
-            format!(
-                "unknown machine \"{name}\", fix the name on the sase block"
-            )
+        let blocked = if lane == Lane::Blocked {
+            " once unblocked"
         } else {
-            let default = if asked.is_none() {
-                " (default machine)"
-            } else {
-                ""
-            };
-            let blocked = if lane == Lane::Blocked {
-                " once unblocked"
-            } else {
-                ""
-            };
-            format!("will run on {name}{default}{blocked}")
+            ""
+        };
+        let clause = match machine.kind {
+            MachineKind::Unknown => format!(
+                "unknown machine \"{name}\", fix the name on the sase block"
+            ),
+            MachineKind::Auto => format!("Bob will pick a machine{blocked}"),
+            MachineKind::Known(_) => {
+                let default = if asked.is_none() {
+                    " (default machine)"
+                } else {
+                    ""
+                };
+                format!("will run on {name}{default}{blocked}")
+            }
         };
         Some(Self { machine, clause })
     }

@@ -1131,7 +1131,7 @@ Each record carries:
 | `archived` | `true` when `-t` found the task in the `done/` archive; otherwise absent |
 | `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, frontmatter `sase_project` or null, and, on an area or project note that sets it, [`agent_instructions`](#agent-instructions) |
-| `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
+| `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row. `auto: true` is there only when the block says [`@auto`](#writer-pin) |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. A well-formed named fence stays `present`; the machine is reported separately |
 | `todo_count`, `todos[]` | The [TODOs](task-todos.md) still in the task, as `{line, kind, header, text}` in document order; `0` and `[]` for a closed task. No digest depends on them |
 | `question` | For a [question task](questions.md#requests), its answer's `state` (`declined` when it needs no record), `signer`, `stamp`, and `digest`, never the text; null for any other task |
@@ -1405,6 +1405,16 @@ selects a configured owner with `sase @apollo`; a missing machine uses the
 default. An unknown explicit name is owned by the default and is reported as
 `known: false` so the bridge can write one refusal row there. The default is
 resolved when a request is read and stays attached to that request.
+
+`sase @auto` says that no machine has been picked yet. Such a request also belongs to
+the default machine, and its record has `auto: true`:
+
+```json
+{"name": "auto", "source": "block", "known": false, "auto": true, "owner": "athena", "owned": true}
+```
+
+`known` stays `false`, so a bridge that does not know `auto` refuses that one task
+instead of launching it without a machine. Every other record leaves the key out.
 
 ```yaml
 agents:

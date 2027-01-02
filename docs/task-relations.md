@@ -3764,8 +3764,9 @@ An agent is listed when:
 - the command turns a task Done that B waits for (directly or along a
   [replacement chain](#242-replacements)), by any of its ways to complete a task;
 - every other task that B waits for is `finished`; and
-- dispatch would start B now. So B is not Blocked or closed, and it has no open
-  [TODO](task-todos.md) and no `⚠️ AGENT:` row.
+- dispatch would start B now. So B is not Blocked or closed, and it has no
+  `⚠️ AGENT:` row. An open [TODO](task-todos.md) holds nothing: dispatch starts B
+  and tells its agent about the TODO.
 
 `after[]` has the tasks that this command completed along B's wait paths, once
 per task. The line about the last of them ends with ` · starts 1 agent`, or
@@ -3799,6 +3800,16 @@ has each reason in plain words, such as `Its agent failed`, and a `starts` line
 | `no_agent`, `agent_dropped`, `agent_logged` | `Starts when you check it off, or when an agent finishes it` |
 | `agent_failed`, `agent_partial`, `agent_declined`, `agent_unknown` | `Check it off to start this agent anyway` |
 | `target_*`, `not_a_task`, `loop` | None — the link has to be fixed first |
+
+While B's `sase` block says [`@auto`](agents.md#writer-pin), no machine has been
+picked, so the sentence names none:
+
+| State of B | Sentence |
+| --- | --- |
+| Waiting | `Bob will pick a machine after “Fix the parser” lands` |
+| Blocked | `Bob will pick a machine once unblocked` |
+| Blocked and waiting | `Bob will pick a machine once unblocked and “Fix the parser” lands` |
+| Nothing holds it | `Bob is picking a machine` |
 
 In the waiting chip's tooltip, the `starts` line appears after the reasons and
 before `Click to open it`. With several unfinished waits, the tooltip shows one

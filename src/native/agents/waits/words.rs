@@ -46,15 +46,20 @@ pub(crate) fn chip(waits: &[Wait]) -> Option<Chip> {
     })
 }
 
-/// `Will run on apollo after “Fix the parser” lands`, or `None` when no
+/// `Will run on apollo after “Fix the parser” lands`, or for `@auto`
+/// `Bob will pick a machine after “Fix the parser” lands`. `None` when no
 /// machine will run it.
 pub(crate) fn launch_sentence(
     machine: &MachineOwnership,
     is_blocked: bool,
     waits: &[Wait],
 ) -> Option<String> {
-    let name = machine.name.as_deref().filter(|_| machine.known)?;
-    let mut text = format!("Will run on {name}");
+    let mut text = if machine.auto {
+        "Bob will pick a machine".to_owned()
+    } else {
+        let name = machine.name.as_deref().filter(|_| machine.known)?;
+        format!("Will run on {name}")
+    };
     if machine.source == "default" {
         text.push_str(" (default machine)");
     }
@@ -65,6 +70,9 @@ pub(crate) fn launch_sentence(
         }
     });
     text.push_str(&match (is_blocked, lands) {
+        (false, None) if machine.auto => {
+            return Some("Bob is picking a machine".to_owned());
+        }
         (false, None) => String::new(),
         (false, Some(lands)) => format!(" after {lands}"),
         (true, None) => " once unblocked".to_owned(),

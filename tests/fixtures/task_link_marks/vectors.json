@@ -1696,6 +1696,70 @@
           }
         ]
       }
+    },
+    {
+      "id": "TM16",
+      "about": "A machine that is not picked yet has no color and no warning.",
+      "notes": {
+        "bob.md": "- [ ] #task Fix the parser #agent ^fix\n\t```sase @auto\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@auto",
+            "label": "Armed for SASE dispatch · Bob will pick a machine"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM17",
+      "about": "A Blocked task says when Bob picks.",
+      "notes": {
+        "bob.md": "- [?] #task Fix the parser #agent ^fix\n\t```sase @auto\n\tGo.\n\t```\n"
+      },
+      "expect": {
+        "winner": null,
+        "state": "requested",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "text": "@auto",
+            "label": "Armed for SASE dispatch · Bob will pick a machine once unblocked"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM18",
+      "about": "A run keeps its own machine while Bob has yet to pick the next one.",
+      "notes": {
+        "bob.md": "- [/] #task Fix the parser [[agents/2026/agent-example|🤖 agent-example]] #agent ^fix\n\t```sase @auto\n\tGo.\n\t```\n",
+        "agents/2026/agent-example.md": "---\nagent: \"agent-example\"\nrun: \"run-7\"\norigin: \"dispatch\"\nstate: \"running\"\nstate_since: \"2026-12-29T22:31:00-05:00\"\nevidence: 0\ndispatch_host: \"apollo\"\n---\n"
+      },
+      "expect": {
+        "winner": "agents/2026/agent-example",
+        "state": "running",
+        "marks": [
+          {
+            "kind": "agent",
+            "place": "after",
+            "order": 40,
+            "glyph": "robot",
+            "badge": "dot",
+            "text": "@apollo",
+            "hue": "orange",
+            "label": "agent-example · Running on apollo · since 22:31 · Armed again, Bob will pick a machine"
+          }
+        ]
+      }
     }
   ],
   "walks_defaults": {

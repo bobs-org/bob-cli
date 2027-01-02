@@ -9,6 +9,10 @@
 /// bare opener or a single `@machine` token.
 pub(crate) const INVALID_SASE_OPENER: &str = "invalid_sase_opener";
 
+/// The reserved machine word of a task whose machine Bob picks once its agent
+/// can start. No `agents.machines` row can have this name.
+pub(crate) const AUTO_MACHINE: &str = "auto";
+
 /// How a fence info string relates to the SASE recipe language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SaseOpener {

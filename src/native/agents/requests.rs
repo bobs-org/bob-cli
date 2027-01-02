@@ -2177,7 +2177,8 @@ impl<'c> NoteView<'c> {
     }
 
     /// Nothing in a tagged task's own block keeps its agent from starting:
-    /// its lane, a retired tag, a refusal that still stands, or a TODO.
+    /// its lane, a retired tag, or a refusal that still stands. An open TODO
+    /// does not count, because dispatch starts that task too.
     fn can_start(&self, task: &NoteTask) -> bool {
         let tags = agent_tags::line_tags(self.line(task.line_index));
         let is_refused = self.anatomy.iter().any(|row| {
@@ -2187,7 +2188,6 @@ impl<'c> NoteView<'c> {
         task_lane(task).is_eligible()
             && tags.iter().all(|tag| tag.tag == agent_tags::AGENT_TAG)
             && !is_refused
-            && self.todos(task).is_empty()
     }
 
     /// The rows a request on the task at `task_line` carries: everything it

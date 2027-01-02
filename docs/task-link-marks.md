@@ -186,7 +186,7 @@ every field that does not apply.
 | `badge` | The pip in the glyph's corner: `ask`, `cross`, `check`, `ring`, `dot` or `dashed` |
 | `symbol` | An SF Symbol for a client without its own drawing of `glyph` |
 | `text` | Text to draw exactly as sent, such as `@apollo`, `⚠ TODO 2` or `🔑 1` |
-| `hue` | The machine's color name from [`agents.machines`](reference/configuration.md#agents) |
+| `hue` | The machine's color name from [`agents.machines`](reference/configuration.md#agents). `@auto` has neither a `hue` nor a `text_warning` |
 | `text_warning` | `true` when `text` names a machine that nothing in the settings has |
 | `tone` | Color of the glyph: `accent`, `good`, `warn` or `bad`. Without it, quiet ink |
 | `badge_tone` | Color of the pip when it differs from `tone` |
@@ -224,6 +224,9 @@ into Checking without asking Bob again.
 The label has the plugin tooltip's facts except three that Obsidian reads from its own
 state or from more notes: what the agent [waits for](reference/plugins/agent-waits.md),
 the run's progress and summary, and whether a change to the task was sent.
+
+A waiting task whose block says `sase @auto` shows `@auto` in quiet ink. Its label says
+`Bob will pick a machine`, and adds `once unblocked` on a Blocked task.
 
 Without a usable `agents.machines` list, no mark names a machine. The robot stays.
 

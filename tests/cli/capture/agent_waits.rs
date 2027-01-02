@@ -283,11 +283,11 @@ fn only_an_agent_that_nothing_else_holds_starts() {
             demo("[?] #task Record the demo #agent [dependsOn:: lex]", link),
             one,
         ),
-        // Dispatch asks about unfinished points before it starts an agent.
+        // An unfinished point holds nothing. Dispatch tells the agent of it.
         (
             "todo",
             demo(tagged, &format!("{link}\n  - TODO: a host")),
-            none,
+            one,
         ),
         // Dispatch starts an agent for a task in progress too.
         (

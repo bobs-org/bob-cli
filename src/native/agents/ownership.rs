@@ -8,6 +8,7 @@ use crate::native::{
         agents::WriterPin,
     },
     note_tasks::sase_blocks::SaseBlock,
+    sase_opener::AUTO_MACHINE,
     vault_sync::hostname_slug,
     writer_pin,
 };
@@ -23,8 +24,13 @@ pub(crate) struct MachineOwnership {
     /// Whether `name` is a valid configured target (or the implicit legacy
     /// writer when `agents.machines` is unset).
     pub(crate) known: bool,
-    /// The machine that owns this request. Unknown names fall back to the
-    /// default so only that machine can write the refusal row.
+    /// The block says `@auto`: Bob picks the machine once nothing holds the
+    /// agent. `known` stays false, so a reader without this key refuses the
+    /// task instead of launching it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto: bool,
+    /// The machine that owns this request. Unknown names and `@auto` fall back
+    /// to the default, so only that machine can write the refusal row or pick.
     pub(crate) owner: Option<String>,
     pub(crate) owned: bool,
 }
@@ -145,6 +151,7 @@ impl MachineRouting {
             name,
             source,
             known,
+            auto: written == Some(AUTO_MACHINE),
             owned: owner.as_deref() == Some(&self.record.current_host),
             owner,
         }
@@ -390,6 +397,41 @@ mod tests {
         assert!(!unknown.known);
         assert_eq!(unknown.owner.as_deref(), Some("athena"));
         assert!(unknown.owned);
+        for other in [&default, &named_apollo, &unknown] {
+            assert!(!other.auto);
+            let record = serde_json::to_value(other).unwrap();
+            assert!(record.get("auto").is_none(), "{record}");
+        }
+    }
+
+    /// The default machine owns the request of a task whose machine is not
+    /// picked yet, and an older reader sees a name that nobody configured.
+    #[test]
+    fn auto_belongs_to_the_default_machine() {
+        let on = |host: &str| {
+            MachineRouting::from_config(
+                &config(WriterPin::Host("athena".to_owned())),
+                host.to_owned(),
+            )
+        };
+        let auto = named("auto");
+        for (host, owned) in [("athena", true), ("apollo", false)] {
+            assert_eq!(
+                serde_json::to_value(on(host).for_block(&auto)).unwrap(),
+                serde_json::json!({
+                    "name": "auto",
+                    "source": "block",
+                    "known": false,
+                    "auto": true,
+                    "owner": "athena",
+                    "owned": owned,
+                })
+            );
+        }
+        assert_eq!(
+            on("apollo").require_block_owner(&auto).unwrap_err().code,
+            "wrong_machine"
+        );
     }
 
     #[test]

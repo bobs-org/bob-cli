@@ -3242,6 +3242,143 @@
           }
         }
       ]
+    },
+    {
+      "id": "AW32",
+      "title": "A task that says @auto has no machine until nothing holds it",
+      "steps": [
+        {
+          "name": "waiting, Blocked, both, free, two targets, no link, another case, and no tag",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Fix the lexer ^c\n- [x] #task Fix the linter ^d\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @auto\n\t#plan\n\t```\n- [?] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** starts after [[#^d]]\n\t```sase @auto\n\t#plan\n\t```\n- [?] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @auto\n\t#plan\n\t```\n- [ ] #task Write the docs #agent ^b4\n\t- 🪢 **LINKS:** starts after [[#^d]]\n\t```sase @auto\n\t#plan\n\t```\n- [ ] #task Write the docs #agent ^b5\n\t- 🪢 **LINKS:** starts after [[#^a]] • starts after [[#^c]]\n\t```sase @auto\n\t#plan\n\t```\n- [ ] #task Write the docs #agent ^b6\n\t```sase @auto\n\t#plan\n\t```\n- [ ] #task Write the docs #agent ^b7\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @AUTO\n\t#plan\n\t```\n- [ ] #task Write the docs ^b8\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @auto\n\t#plan\n\t```\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Bob will pick a machine after “Fix the parser” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^d",
+                  "title": "Fix the linter",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Bob will pick a machine once unblocked"
+            },
+            "work.md#^b3": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Bob will pick a machine once unblocked and “Fix the parser” lands"
+            },
+            "work.md#^b4": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^d",
+                  "title": "Fix the linter",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Bob is picking a machine"
+            },
+            "work.md#^b5": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^c",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” +1 · not started",
+                "amber": false
+              },
+              "sentence": "Bob will pick a machine after “Fix the parser” and 1 more land"
+            },
+            "work.md#^b6": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Bob is picking a machine"
+            },
+            "work.md#^b7": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Bob will pick a machine after “Fix the parser” lands"
+            },
+            "work.md#^b8": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": null
+            }
+          }
+        }
+      ]
     }
   ]
 }

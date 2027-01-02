@@ -1765,6 +1765,38 @@ fn requests_text_shows_what_holds_a_task() {
     );
 }
 
+/// A task that waits with `sase @auto` has no machine to name yet.
+#[test]
+fn requests_say_that_bob_picks_the_machine_of_an_auto_task() {
+    let vault = waits_vault("auto");
+    let post = "- [ ] #task Write the post";
+    let auto = format!("\t```sase @auto\n\t#plan\n\t```\n{post}");
+    write_note(vault.path(), "work.md", &WAITS_NOTE.replace(post, &auto));
+    let run = |args: &[&str]| {
+        let output = agents_with_config(vault.path(), args, WAITS_CONFIG);
+        assert_success(&output);
+        output
+    };
+    let text = stdout(&run(&["requests", "-t", "work:docs"]));
+    assert!(
+        text.contains("Bob will pick a machine after “Fix the parser” lands\n"),
+        "{text}"
+    );
+    let listed = json(&run(&["requests", "-f", "json"]));
+    assert_eq!(
+        listed["requests"][0]["machine"],
+        serde_json::json!({
+            "name": "auto",
+            "source": "block",
+            "known": false,
+            "auto": true,
+            "owner": "bob-image-test",
+            "owned": true,
+        })
+    );
+    assert!(listed["requests"][1]["machine"].get("auto").is_none());
+}
+
 /// A read of a file has the same version as the record beside it.
 #[test]
 fn requests_file_reads_say_what_the_task_waits_for() {

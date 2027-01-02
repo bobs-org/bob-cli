@@ -65,6 +65,14 @@ system temporary directory.
 Old top-level spellings remain as hidden aliases. See
 [Migration notes](../develop/migration-notes.md).
 
+## Agent requests
+
+`bob agents requests` keeps its schema version and adds `auto: true` to the
+[`machine`](../agents.md#writer-pin) of a task whose block says `sase @auto`. Other
+requests do not have the key. `known` is still `false` and `source` is still `block`,
+so a reader from before this key refuses that one task as an unknown machine and
+handles every other request as before.
+
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
