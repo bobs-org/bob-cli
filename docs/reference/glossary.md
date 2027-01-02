@@ -203,7 +203,10 @@ kicker name the species; the title comes from the eligible H1, first alias, or
 file name, and parent links form clickable crumbs. An authored `summary` is
 the subtitle. The card shows only authored policy values and live readouts:
 the Ready count and cap, direct Today count, inbox pill when Bob reports it,
-and local lint. Missing report data stays absent, never zero. It does not show
+and local lint. When the area has an [Idea Note](#idea-note), an Ideas row under the
+chips links to it with live Tasks-backed counts for each occupied priority level
+and any tasks due today (or just the link until Tasks has loaded), and folds
+with the card. Missing report data stays absent, never zero. It does not show
 inherited policies or subtree counts.
 
 Area Settings require `props_contract_v1` on top of `props_v1`. One shared
@@ -237,7 +240,11 @@ sub-project, the project) they belong to. Every `#task` belongs in exactly one a
 project note by residence, the file holding its checkbox line; a [Task Link](#task-link) or embed
 elsewhere never moves it. Area notes hold the ongoing tasks, usually under `## Tasks`,
 that belong to no finite project; the inboxes (`inbox`, `mac_inbox`, `gkeep_inbox`) are
-area notes whose tasks await triage. The only exceptions are each daily note's templated `^gtd` task, [Event Task](#event-task) rows under `## Events`, and closed tasks that `bob task archive` moved into `done/`; move any other stray task with Ctrl+Shift+M.
+area notes whose tasks await triage. The only exceptions are each daily note's templated `^gtd` task, [Event Task](#event-task) rows
+under `## Events`, parked tasks stored in an area or project's [Idea Note](#idea-note) (which
+still belong to that owner; see [Idea Notes Share One Home](../develop/decisions.md#idea-notes-share-one-home)), and closed
+tasks that `bob task archive` moved into `done/`; move any other stray task with
+Ctrl+Shift+M.
 Root-level area notes are `@route` capture targets, and every area note gets the
 per-note Ready cap and `## Tasks` status grouping. `offclock: true|false` sets the clock default for tasks on the root walk beneath it; `offclock_types` sets the clock off only for tasks whose effective type is listed. When both keys are present, `offclock_types` decides (see [Off-Clock Note Defaults Filter By Task Type](../develop/decisions.md#off-clock-note-defaults-filter-by-task-type) and [Off-Clock Follows Tag Then Note Default](../develop/decisions.md#off-clock-follows-tag-then-note-default)).
 Each area or project also lists its descendant albums in a machine-owned `## Albums`
@@ -942,6 +949,45 @@ whole gap; see [Gap Fill Tokens Pin The Clock](../develop/decisions.md#gap-fill-
 
 A task wired to a saved Gmail thread: a checkbox `#task` whose own line, or a direct link-only child bullet, carries a wikilink to a saved mail note (frontmatter `type: "[[mail]]"` or a string `gmail_thread_id`). The link is the wire — the task's residence never matters, one thread may wire several Gmail Tasks, and any task status qualifies. Born from `bob gmail sync` filing a labelled thread (one task row routed by its routing label, falling back to the Gmail [Inbox File](#inbox-file)), a [Capture](#capture) whose Gmail URL swaps to the labelled link, **Bob Mail: Task from this email**, or any hand-written task line that links a mail note. Every _open_ Gmail Task watches its thread: your counted send holds it with exact `#awaiting_reply` plus one `[scheduled::]` nudge date, and a reply or bounce lifts the hold ([Awaiting A Gmail Reply Is A Tagged Schedule Hold](../develop/decisions.md#gmail-reply-wait-is-a-tagged-hold)). After all effective linkers close, a counted reply or bounce reopens the newest closed task with the exact reply link (subject to the documented date guard and refusals; `docs/gmail.md#reopen`). Its row wears the display-only reply badge, no-reply pill, and also-replied tooltip pip (`docs/mail-link-marks.md`); with the cursor anywhere on the row — or on a link-only `[[note#^id]]` Task Link bullet pointing at it — the vault's Meta+Enter `bob-navigation-hotkeys:open-reference-pdf-in-highlights` command opens the thread in the browser from the mail note's `gmail_url` via bob-mail's `api.mailOpen` (with the vim normal-mode `<M-CR>` / `<M-Enter>` mapping as fallback), and a muted `⌘↵ Gmail` chip on the cursor row shows exactly when that delivery path is live. The gesture is read-only: it never writes, stamps [Task Freshness](#task-freshness), or advances the `]s` walk. Not the mail note itself (the saved snapshot), not an [Event Task](#event-task), and not a Pomodoro [Task Link](#task-link) to the task; `#awaiting_reply` is a hold a Gmail Task may wear, never what makes it one. A task that merely mentions a thread in a nested note bullet is not a Gmail Task and does not watch. See `docs/gmail.md#watch`.
 
+### Idea Note {#idea-note}
+
+*Aliases: ideas note.*
+
+The second note of a large [Area Note](#area-note) or [Project Note](#project-note) that holds the owner's
+**parked** tasks: open, top-level tasks that are Blocked and carry one valid priority
+(P1–P4). For example, `sase.md` names `sase_ideas.md` with
+`idea_note: "[[sase_ideas]]"`, and the idea note points back with `parent: "[[sase]]"`
+and carries only `type: "[[idea_note]]"`. Reading follows the idea note's `parent:` so a
+removed key never orphans tasks, while moving requires both links to agree — without the
+owner's key, nothing moves.
+
+It is storage, never a home. Its tasks still belong to the owner for [Task Type](#task-type),
+clock (`offclock`, `offclock_types`), [Root Parent](#root-parent), Stats, `task_refresh`, and
+project blocking, cancel, reopen, and open-task counts; the Ready cap still counts only
+the owner's main note. Both notes share one block-ID space. [Capture](#capture) targets the
+owner (`@sase_ideas`, `bob task move`, and `bob ref reparent` into an idea note are
+refused), `@owner+id` and `owner:id` find a task in either note, and pickers and walks
+label parked tasks `owner › ideas`.
+
+`bob ideas sync` (run every 15 minutes by `bob tick` with `--settle 10m` on the moving
+machine, or run by hand) is the only automatic mover; `bob ideas enable` and `disable`
+(and the `=` settings editor's **Idea note** row) turn a pair on or off. It places each
+top-level task whole by what it is now, never by which gesture changed it, and groups
+the idea note under `## Tasks` into `### Due today` and each occupied priority heading,
+sorted soonest first. A task goes home when it is no longer Blocked, loses its priority,
+or closes. One already in the idea note that is Ready, scheduled for today, and not
+stamped fresh today stays under `Due today` until it is answered or the day ends.
+`^prj`, recurring, `#agent`, and `#ref` tasks never move there.
+
+The owner's [Area Card](#area-card) or [Project Card](#project-card) shows an Ideas row linking to the note
+with open counts for each occupied priority level (and `due` when tasks wait in
+`Due today`), and the idea note gets a small `IDEAS` [Property Card](#property-card) with a link back
+to its owner, the open total, the same counts, and the next scheduled date after today.
+
+Not a [Notebook](#notebook), which holds note bullets and never holds tasks, and not a `done/`
+archive, which holds closed ones (closed tasks go home before `bob task archive` moves
+them). See `docs/idea-notes.md` and [Idea Notes Share One Home](../develop/decisions.md#idea-notes-share-one-home).
+
 ### Inbox File {#inbox-file}
 
 *Aliases: inbox note.*
@@ -1354,9 +1400,13 @@ WIP, SCHEDULED, BLOCKED, DONE, or CANCELED lifecycle. The task stays directly
 below the card as its editable control; the card never rewrites or duplicates
 it. Missing or invalid `^prj` rows show repair guidance.
 
-The card shows authored policy values, project open and Today readouts, local
-lint, and report-backed blocking reasons or close dates when available.
-Unavailable reports hide those details instead of showing zero. Project
+The card shows authored policy values, project open and Today readouts
+(covering a paired [Idea Note](#idea-note) too), local lint, and report-backed blocking
+reasons or close dates when available. When the project has an [Idea Note](#idea-note),
+an Ideas row under the chips links to it with live Tasks-backed counts for each
+occupied priority level and any tasks due today (or just the link until Tasks
+has loaded), and folds with the card. Unavailable reports hide those details
+instead of showing zero. Project
 Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [Cabinet](#cabinet) shows `created` and
 every top-level key as the foot. Child cabinets render above it: Areas,

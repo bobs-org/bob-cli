@@ -12,9 +12,13 @@ WIP, SCHEDULED, BLOCKED, DONE, or CANCELED lifecycle. The task stays directly
 below the card as its editable control; the card never rewrites or duplicates
 it. Missing or invalid `^prj` rows show repair guidance.
 
-The card shows authored policy values, project open and Today readouts, local
-lint, and report-backed blocking reasons or close dates when available.
-Unavailable reports hide those details instead of showing zero. Project
+The card shows authored policy values, project open and Today readouts
+(covering a paired [[idea-note]] too), local lint, and report-backed blocking
+reasons or close dates when available. When the project has an [[idea-note]],
+an Ideas row under the chips links to it with live Tasks-backed counts for each
+occupied priority level and any tasks due today (or just the link until Tasks
+has loaded), and folds with the card. Unavailable reports hide those details
+instead of showing zero. Project
 Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [[cabinet]] shows `created` and
 every top-level key as the foot. Child cabinets render above it: Areas,

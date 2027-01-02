@@ -9,7 +9,10 @@ kicker name the species; the title comes from the eligible H1, first alias, or
 file name, and parent links form clickable crumbs. An authored `summary` is
 the subtitle. The card shows only authored policy values and live readouts:
 the Ready count and cap, direct Today count, inbox pill when Bob reports it,
-and local lint. Missing report data stays absent, never zero. It does not show
+and local lint. When the area has an [[idea-note]], an Ideas row under the
+chips links to it with live Tasks-backed counts for each occupied priority level
+and any tasks due today (or just the link until Tasks has loaded), and folds
+with the card. Missing report data stays absent, never zero. It does not show
 inherited policies or subtree counts.
 
 Area Settings require `props_contract_v1` on top of `props_v1`. One shared
