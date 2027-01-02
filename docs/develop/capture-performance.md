@@ -1669,7 +1669,15 @@ waits for. A right guess costs at most 7% at p50, 30 runs each, at
 | A new agent that is free | 94.5 / 163.8 | 97.6 / 154.5 |
 | `%o:agent %sase:auto` on an existing task | 109.4 / 185.1 | 116.9 / 184.5 |
 
-The Mac was not measured. Time these lanes there before turning the setting on.
+**The Mac stays inside the 150 ms budget.** Measured on `hypnos` with the CI build of
+`4522f1d88` before the setting went on, 2027-01-02. The 45-line vault had 40 runs, the
+1,014-line one 20. Each cell is p50 / p95 in ms:
+
+| Lane | 45 lines | 1,014 lines |
+| --- | ---: | ---: |
+| `parse-sase-auto` | 8.1 / 11.0 | not timed |
+| `dry-run-sase-auto` | 11.6 / 13.5 | 11.6 / 14.2 |
+| `dry-run-sase-auto-held` | 21.3 / 24.0 | 133.8 / 139.6 |
 
 ## Finding a task in either note {#idea-note-lookup}
 

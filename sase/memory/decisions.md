@@ -209,9 +209,9 @@ place.
       many default agents it could start now, not its usage; a reading that cannot be
       trusted shows `–` or `!`, never room and never zero.
 40. **Capacity Pacing Picks At Capture** (`capacity-pacing-picks-at-capture`)
-    - For `%sase:auto`, bob picks the machine once, when the capture is saved, and
-      writes its real name; room comes before percentage free, and the queue counts only
-      when all are full.
+    - _[partly superseded by `waiting-agents-pick-late`]_ For `%sase:auto`, bob picks
+      the machine once, when the capture is saved, and writes its real name; room comes
+      before percentage free, and the queue counts only when all are full.
 41. **Capacity Stays Out Of The Obsidian Footer** (`capacity-stays-out-of-the-footer`)
     - Obsidian's status bar shows no machine capacity; Bob Mac Capture's menu bar item
       is the one that is always visible, and Obsidian shows room only where a machine is
@@ -882,7 +882,10 @@ place.
      - _[partly superseded by `decisions:vault-root-file-is-configured`]_ The untyped,
        parentless, taskless root.md hub is identified by its exact path, with one Root
        Card owner, and @root refuses tasks.
-198. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
+198. **Waiting Agents Pick Late** (`waiting-agents-pick-late`)
+     - A `#agent` task that can't start yet keeps `sase @auto`, and the default machine
+       picks its machine once nothing holds it.
+199. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
      - After a review answer, the next note shows within 0.5 s (median) and 1 s (worst)
        of the answer's notice, with five tabs open; background refreshes wait for the
        landing, and a miss gets a follow-up bead.

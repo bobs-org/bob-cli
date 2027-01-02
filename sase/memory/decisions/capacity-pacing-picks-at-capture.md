@@ -8,8 +8,9 @@ aliases:
   - capacity pacing record
   - auto machine pick
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-31
+  superseded_by: decisions/waiting-agents-pick-late
 ---
 
 **Applies to.** `%sase:auto` wherever bob reads it: previews and saves in `bob capture`,
@@ -64,3 +65,6 @@ This departs from clause 3 of [[decisions:capacity-glance-shows-room]], and only
 `%sase:auto`. Readings come from [[decisions:bob-reads-capacity-from-the-gateway]],
 [[decisions:mac-capture-is-a-thin-client]] still has bob write the words, and
 [[decisions:machine-owns-agent-request]] still decides where a named task runs.
+
+Superseded in part: clause 1, for waiting tasks only. A tagged task that can't start yet
+keeps `@auto` and gets its machine later; see [[decisions:waiting-agents-pick-late]].
