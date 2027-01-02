@@ -1,5 +1,5 @@
 {
-  "description": "Agent wait vectors AW1… (docs/task-relations.md §24). Each vector is one vault: its steps overlay notes (null deletes) and the bob config on the previous step. waits maps the locator of a task to everything it waits for, exactly as `bob agents requests -f json` reports it: null when no label holds an agent. chip is the text after its #agent tag and whether that is amber, and sentence is the tag's tooltip; both are null when they are not drawn. A step with an error expects that code instead of an answer, in a message that holds names. reasons gives the state of each reason code, and its words in the chip's tooltip.",
+  "description": "Agent wait vectors AW1… (docs/task-relations.md §24). Each vector is one vault: its steps overlay notes (null deletes) and the bob config on the previous step. waits maps the locator of a task to everything it waits for, exactly as `bob agents requests -f json` reports it: null when no label holds an agent. chip is the text after its #agent tag and whether that is amber, and sentence is the tag's tooltip; both are null when they are not drawn. A step with an error expects that code instead of an answer, in a message that holds names. reasons gives the state of each reason code, its words in the chip's tooltip, and the starts line saying what will start the agent (null where there is none).",
   "defaults": {
     "now": "2026-12-15T09:00:00",
     "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after]\n"
@@ -8,102 +8,122 @@
     {
       "reason": "task_done",
       "state": "finished",
-      "words": "It is checked off"
+      "words": "It is checked off",
+      "starts": null
     },
     {
       "reason": "agent_done",
       "state": "finished",
-      "words": "Its work has landed"
+      "words": "Its work has landed",
+      "starts": null
     },
     {
       "reason": "agent_active",
       "state": "waiting",
-      "words": "Its agent is still working"
+      "words": "Its agent is still working",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "agent_requested",
       "state": "waiting",
-      "words": "Its agent has not started yet"
+      "words": "Its agent has not started yet",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "redo_pending",
       "state": "waiting",
-      "words": "Its redo has not started yet"
+      "words": "Its redo has not started yet",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "agent_unreadable",
       "state": "waiting",
-      "words": "Its agent note can't be read yet"
+      "words": "Its agent note can't be read yet",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "no_agent",
       "state": "not_started",
-      "words": "No agent works on it"
+      "words": "No agent works on it",
+      "starts": "Starts when you check it off, or when an agent finishes it"
     },
     {
       "reason": "agent_dropped",
       "state": "not_started",
-      "words": "Its agent was dropped"
+      "words": "Its agent was dropped",
+      "starts": "Starts when you check it off, or when an agent finishes it"
     },
     {
       "reason": "agent_logged",
       "state": "not_started",
-      "words": "Its last run was logged"
+      "words": "Its last run was logged",
+      "starts": "Starts when you check it off, or when an agent finishes it"
     },
     {
       "reason": "agent_asks",
       "state": "needs_you",
-      "words": "Its agent has a question"
+      "words": "Its agent has a question",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "agent_failed",
       "state": "needs_you",
-      "words": "Its agent failed"
+      "words": "Its agent failed",
+      "starts": "Check it off to start this agent anyway"
     },
     {
       "reason": "agent_partial",
       "state": "needs_you",
-      "words": "Its agent did only part of it"
+      "words": "Its agent did only part of it",
+      "starts": "Check it off to start this agent anyway"
     },
     {
       "reason": "agent_declined",
       "state": "needs_you",
-      "words": "Its agent declined it"
+      "words": "Its agent declined it",
+      "starts": "Check it off to start this agent anyway"
     },
     {
       "reason": "agent_unknown",
       "state": "needs_you",
-      "words": "Its agent ended without a result"
+      "words": "Its agent ended without a result",
+      "starts": "Check it off to start this agent anyway"
     },
     {
       "reason": "request_refused",
       "state": "needs_you",
-      "words": "Its own agent can't start"
+      "words": "Its own agent can't start",
+      "starts": "Starts when its agent is done, or when you check it off"
     },
     {
       "reason": "target_canceled",
       "state": "refused",
-      "words": "It was canceled"
+      "words": "It was canceled",
+      "starts": null
     },
     {
       "reason": "target_missing",
       "state": "refused",
-      "words": "It can't be found"
+      "words": "It can't be found",
+      "starts": null
     },
     {
       "reason": "target_ambiguous",
       "state": "refused",
-      "words": "Its link matches more than one task"
+      "words": "Its link matches more than one task",
+      "starts": null
     },
     {
       "reason": "not_a_task",
       "state": "refused",
-      "words": "It isn't a task"
+      "words": "It isn't a task",
+      "starts": null
     },
     {
       "reason": "loop",
       "state": "refused",
-      "words": "It waits for this task too"
+      "words": "It waits for this task too",
+      "starts": null
     }
   ],
   "vectors": [

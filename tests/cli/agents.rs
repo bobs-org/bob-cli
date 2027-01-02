@@ -1716,11 +1716,53 @@ fn requests_text_shows_what_holds_a_task() {
     assert!(
         text.contains(
             "Waits for\n  ⧗ starts after “Fix the parser” (work.md#^fix) · \
-             Its agent failed\n"
+             Its agent failed · Check it off to start this agent anyway\n"
         ),
         "{text}"
     );
     assert!(!text.contains("Fix the lexer"), "{text}");
+
+    // With color on, the starts hint prints dimmed next to the reason.
+    let config_path = vault.path().join("bob-config.yml");
+    let colored = bob_command()
+        .args(["agents", "requests", "-t", "work:docs"])
+        .env("BOB_DIR", vault.path())
+        .env("BOB_CONFIG_FILE", &config_path)
+        .env("HOSTNAME", "bob-image-test")
+        .env("BOB_NOW", "2026-12-14 19:05")
+        .env("TZ", "UTC")
+        .env_remove("NO_COLOR")
+        .env("CLICOLOR_FORCE", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.path().join("vault.lock"))
+        .output()
+        .expect("run colored bob agents requests");
+    assert_success(&colored);
+    let colored_text = stdout(&colored);
+    assert!(
+        colored_text.contains(
+            "Its agent failed\u{1b}[2m · Check it off to start this agent \
+             anyway\u{1b}[0m\n"
+        ),
+        "{colored_text}"
+    );
+
+    // Refused waits omit any starts hint because the link must be fixed first.
+    write_note(
+        vault.path(),
+        "work.md",
+        &WAITS_NOTE.replace(
+            "- [/] #task Fix the parser",
+            "- [-] #task Fix the parser",
+        ),
+    );
+    let refused = run(&["requests", "-t", "work:docs"]);
+    assert!(
+        refused.contains(
+            "Waits for\n  ⧗ starts after “Fix the parser” (work.md#^fix) · \
+             It was canceled\n"
+        ),
+        "{refused}"
+    );
 }
 
 /// A read of a file has the same version as the record beside it.

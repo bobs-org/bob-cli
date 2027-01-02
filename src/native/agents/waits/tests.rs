@@ -133,6 +133,7 @@ fn every_reason_has_its_state_its_words_and_a_vector() {
                 "reason": reason,
                 "state": reason.state(),
                 "words": reason.words(),
+                "starts": reason.starts(),
             })
         })
         .collect();

@@ -494,7 +494,7 @@ fn wait_sentence(request: &Request) -> Option<String> {
 }
 
 /// One line for each task that still holds this one, most urgent first.
-fn wait_lines(request: &Request) -> Vec<String> {
+fn wait_lines(request: &Request, styler: &Styler) -> Vec<String> {
     unfinished(request.waits_for.as_deref().unwrap_or_default())
         .into_iter()
         .map(|wait| {
@@ -504,7 +504,12 @@ fn wait_lines(request: &Request) -> Vec<String> {
                 .map(|locator| format!(" ({locator})"))
                 .unwrap_or_default();
             let words = wait.reason.words();
-            format!("{} “{}”{place} · {words}", wait.label, wait.title)
+            let starts = wait
+                .reason
+                .starts()
+                .map(|starts| styler.dim(&format!(" · {starts}")))
+                .unwrap_or_default();
+            format!("{} “{}”{place} · {words}{starts}", wait.label, wait.title)
         })
         .collect()
 }
@@ -742,7 +747,7 @@ fn detail_text(
             ));
         }
     }
-    let waits = wait_lines(request);
+    let waits = wait_lines(request, styler);
     if !waits.is_empty() {
         out.push_str(&format!("{}\n", styler.bold("Waits for")));
         for wait in waits {

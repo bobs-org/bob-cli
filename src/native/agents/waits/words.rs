@@ -119,4 +119,35 @@ impl Reason {
             Self::Loop => "It waits for this task too",
         }
     }
+
+    /// What will start the waiting agent, or `None` when the wait is finished
+    /// or the link has to be fixed first.
+    pub(crate) fn starts(self) -> Option<&'static str> {
+        match self {
+            Self::AgentActive
+            | Self::AgentRequested
+            | Self::RedoPending
+            | Self::AgentUnreadable
+            | Self::AgentAsks
+            | Self::RequestRefused => {
+                Some("Starts when its agent is done, or when you check it off")
+            }
+            Self::NoAgent | Self::AgentDropped | Self::AgentLogged => Some(
+                "Starts when you check it off, or when an agent finishes it",
+            ),
+            Self::AgentFailed
+            | Self::AgentPartial
+            | Self::AgentDeclined
+            | Self::AgentUnknown => {
+                Some("Check it off to start this agent anyway")
+            }
+            Self::TaskDone
+            | Self::AgentDone
+            | Self::TargetCanceled
+            | Self::TargetMissing
+            | Self::TargetAmbiguous
+            | Self::NotATask
+            | Self::Loop => None,
+        }
+    }
 }

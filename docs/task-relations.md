@@ -3790,7 +3790,21 @@ A chip cuts the title at 28 characters, `…` included. The tag's tooltip has th
 full title: `Will run on apollo after “Fix the parser” lands`, or
 `after “Fix the parser” and 1 more land`, or on a Blocked task
 `once unblocked and “Fix the parser” lands`. The `reasons` table of the vectors
-has each reason in plain words, such as `Its agent failed`.
+has each reason in plain words, such as `Its agent failed`, and a `starts` line
+(`null` when finished or refused) that says what will start the waiting agent:
+
+| Reasons | `starts` line |
+| --- | --- |
+| `agent_active`, `agent_requested`, `redo_pending`, `agent_unreadable`, `agent_asks`, `request_refused` | `Starts when its agent is done, or when you check it off` |
+| `no_agent`, `agent_dropped`, `agent_logged` | `Starts when you check it off, or when an agent finishes it` |
+| `agent_failed`, `agent_partial`, `agent_declined`, `agent_unknown` | `Check it off to start this agent anyway` |
+| `target_*`, `not_a_task`, `loop` | None — the link has to be fixed first |
+
+In the waiting chip's tooltip, the `starts` line appears after the reasons and
+before `Click to open it`. With several unfinished waits, the tooltip shows one
+line instead (`Starts once each is done or checked off`), or leaves it out if
+any wait is `refused`. In `bob agents requests -t`, each unfinished wait prints
+its `starts` line dimmed next to the reason.
 
 A new link from B to A gets one sentence:
 
